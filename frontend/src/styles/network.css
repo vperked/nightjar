@@ -1,9 +1,6 @@
-/* Network */
-
 .readout-link:hover {
   color: var(--ink);
 }
-/* The meter: download and upload side by side, the chart under them at full width. */
 .net-live {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -64,7 +61,6 @@
   border-radius: 999px;
   transition: width 0.4s ease-out;
 }
-/* A live bar's fill is the whole bar, slid left to its value (see fill in Network.tsx). */
 .net-link-bar > span.net-fill,
 .net-bar > span.net-fill {
   inset: 0;
@@ -105,7 +101,6 @@
   height: 4px;
   margin: 4px 0 0 auto;
 }
-/* Interface cards: one per interface, the watched one outlined. */
 .ifaces {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -152,7 +147,6 @@
   font-size: 12px;
   color: var(--ink-3);
 }
-/* Two fixed columns, so a rate growing a digit never moves the other or wraps the card. */
 .iface-rates {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -201,7 +195,6 @@
     font-size: 26px;
   }
 }
-/* On a phone, each figure is a line: label left, value right. */
 @media (max-width: 560px) {
   .net-stats {
     display: grid;
@@ -227,9 +220,6 @@
   gap: 12px;
 }
 
-/* The attack watch. */
-/* The attack watch. The calm sentence sits right under the heading: a note's own padding and margin
-   would leave a gap bigger than the sentence itself. */
 .attack-calm {
   margin: 0;
   padding: 0;
@@ -278,7 +268,6 @@
 .attack-sources {
   margin-top: 4px;
 }
-/* Who is involved in an attack, and who is blocked: an address with what it did, then numbers on the right. */
 .attack-list-head {
   color: var(--ink-3);
   font-size: 12px;
@@ -357,7 +346,6 @@
   margin-top: 6px;
 }
 
-/* Defense: what the firewall is doing about attacks. */
 .attack-defense {
   display: grid;
   gap: 8px;
@@ -391,7 +379,6 @@
   padding: 4px 8px;
   font-size: 12.5px;
 }
-/* The ask before turning the defense off mid-attack takes the button's place at the end of the row. */
 .attack-defense-head .confirm {
   margin-left: auto;
   flex-wrap: wrap;
@@ -413,7 +400,6 @@
   display: grid;
   gap: 2px;
 }
-/* On a phone the numbers go under the address, and Unblock stays on the right. */
 @media (max-width: 560px) {
   .attack-row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -448,7 +434,6 @@
   line-height: 1.45;
 }
 
-/* Firewall: the rules set from the dashboard, a form to add one, and the open ports. */
 .fw {
   display: grid;
   gap: 14px;
@@ -456,8 +441,6 @@
 .fw .note {
   margin: 0;
 }
-/* What a rule does, as a small pill in its colour with its mark (a check, a bar across, a gauge).
-   --tone carries the colour to the row's accent bar and hit bar too. */
 .fw-is-allow,
 .fw-action.allow,
 .fw-drop-dot.allow {
@@ -495,7 +478,6 @@
   width: 13px;
   height: 13px;
 }
-/* A rule's ports, its rate, a dropped packet's port: a quiet chip beside the address. */
 .fw-tag {
   display: inline-block;
   padding: 1px 7px;
@@ -507,7 +489,6 @@
   line-height: 1.5;
   white-space: nowrap;
 }
-/* The rule form: one question a row (a label, then its answer), the rule in words at the foot. */
 .fw-new {
   margin-left: auto;
 }
@@ -637,7 +618,6 @@
 .fw-help {
   margin: 0;
 }
-/* The form fits the section it is in: stacked in a server page's column or on a phone. */
 .fw {
   container-type: inline-size;
 }
@@ -658,9 +638,6 @@
     flex: 1;
   }
 }
-/* The rules, in the order they are checked: their place and the arrows to move them, what each
-   does, who and which ports, its note, what it caught, and its buttons. An accent bar in the rule's
-   colour runs down its left edge. */
 .fw-rule-list {
   display: grid;
   gap: 6px;
@@ -759,7 +736,6 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-/* What the rule caught: a bar against the busiest rule shown, then the count. */
 .fw-rule-hits {
   display: flex;
   align-items: center;
@@ -793,8 +769,6 @@
   padding: 3px 8px;
   font-size: 12.5px;
 }
-/* With a pointer the buttons stay quiet until the row is pointed at; on a touch screen they are
-   always plain to see. */
 @media (hover: hover) {
   .fw-rule:hover {
     border-color: var(--rule-strong);
@@ -811,7 +785,6 @@
     color: var(--crit);
   }
 }
-/* On a phone the buttons go under the rule's words, and the arrows sit beside its place. */
 @container (max-width: 560px) {
   .fw-rule,
   .fw-rule:has(.fw-move) {
@@ -847,9 +820,6 @@
     flex-basis: 64px;
   }
 }
-/* The open ports as tiles: the port large, what listens on it, and how the network sees it, marked
-   by a dot (green let in by a rule, amber left to the machine's firewall, red shut by the default,
-   grey only from this machine). */
 .fw-ports ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(190px, 42%), 1fr));
@@ -877,7 +847,6 @@
 .fw-port.closed {
   --dot: var(--crit-mark);
 }
-/* Shut for everyone but the addresses a rule lets in ahead of the block. */
 .fw-port.some {
   --dot: var(--warn-mark);
 }
@@ -936,8 +905,6 @@
   padding: 2px 7px;
   font-size: 12px;
 }
-/* A port locked to its service: a quiet mark while its service holds it, red once another program
-   took it. */
 .fw-port-lock {
   display: inline-flex;
   align-items: center;
@@ -951,8 +918,6 @@
   color: var(--crit);
   font-weight: 500;
 }
-/* The locked ports, one row each: the port, the service it is locked to and how it stands, and what
-   can be done about it. */
 .fw-locks {
   display: grid;
   gap: 6px;
@@ -1014,7 +979,6 @@
     grid-row: 2;
   }
 }
-/* The default for traffic no rule decides: two choices, what stays open, and the change waiting. */
 .fw-default {
   display: grid;
   gap: 10px;
@@ -1044,15 +1008,11 @@
   color: var(--ink);
   font-size: 14px;
 }
-/* Chosen: a soft tint in the choice's colour and a filled dot, not a hard outline. --pick is the
-   colour: the ink by default, an action's own on the rule form. */
 .fw-choice {
   --pick: var(--ink-2);
-  /* --card is the card's own background, which the dot's gap shows. */
   --card: var(--bg-sunk);
   background: var(--card);
 }
-/* The dot is drawn like the page's radio dots (forms.css): a ring the colour fills from the middle. */
 .fw-choice strong::before {
   content: '';
   flex: none;
@@ -1141,7 +1101,6 @@
   justify-content: space-between;
   gap: 8px 12px;
 }
-/* What was dropped: who most, then the latest. */
 .fw-top ul,
 .fw-drops {
   display: grid;
@@ -1149,7 +1108,6 @@
   padding: 0;
   list-style: none;
 }
-/* Who was dropped most: their address, a bar against the most dropped, the count, and Block. */
 .fw-top li {
   display: grid;
   grid-template-columns: minmax(110px, 180px) minmax(40px, 1fr) auto minmax(4.5em, auto);
@@ -1201,7 +1159,6 @@
     margin-top: -2px;
   }
 }
-/* The latest drops: when, a dot in the colour of what dropped it (grey for the default), and what. */
 .fw-drops li {
   display: grid;
   grid-template-columns: 5.5em auto minmax(0, 1fr);
@@ -1259,8 +1216,6 @@
   font-size: 13.5px;
   color: var(--ink-2);
 }
-/* The firewall at a glance, above its sections: the figure tinted green where it is reassuring
-   (unmatched traffic dropped, no port open to anyone), amber where it asks for a look. */
 .fw-glance {
   margin: 4px 0 20px;
 }
@@ -1277,8 +1232,6 @@
 .fw-glance-warn .readout-value {
   color: var(--warn);
 }
-/* Block SSH: SSH's login state and the buttons share the row's end; the panel reuses the rule form's
-   look, with a list of keys whose long fingerprints may break anywhere on a phone. */
 .fw-new {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1296,7 +1249,6 @@
 .fw-ssh-state .confirm {
   padding-left: 2px;
 }
-/* On a phone the state takes its own line, and the two buttons share the next. */
 @container (max-width: 560px) {
   .fw-new {
     flex: 1 1 100%;
@@ -1325,8 +1277,6 @@
   gap: 8px;
   min-width: 0;
 }
-/* A key's line can wrap (long fingerprints), so the dot sits on its first line rather than the
-   middle; a drawn dot has no text baseline to align by. */
 .fw-ssh-key {
   align-items: flex-start;
 }
@@ -1345,7 +1295,6 @@
   resize: vertical;
 }
 
-/* A Secure preset's list of rules: one per line, set off from the text around it. */
 .fw-secure ul {
   gap: 6px;
   padding-left: 16px;

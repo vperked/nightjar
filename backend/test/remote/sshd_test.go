@@ -18,8 +18,6 @@ import (
 
 const testKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFloufjWe/SlT1cjuMRtrfu1swKcgY5YDp53eKuIR9oL test@nightjar"
 
-// sshdMachine is a pretend machine for SSH logins: sshd's folder, one account (named after whoever
-// can be given files: alice when run as root) and a fake sshd and systemctl.
 func sshdMachine(t *testing.T) (*sshd.Manager, string) {
 	t.Helper()
 	uid, gid := os.Getuid(), os.Getgid()
@@ -65,7 +63,6 @@ func TestAnAgentsSSHLoginsAreManagedThroughIt(t *testing.T) {
 	if err != nil || !v.PasswordLogin || v.KeysOnly || len(v.Users) != 1 || v.Users[0].Keys != 0 {
 		t.Fatalf("view: %+v %v", v, err)
 	}
-	// The agent's refusal comes back in its words.
 	var ae *remote.AgentError
 	if _, err := rm.SetKeysOnly(ctx, h.ID, true, "alice"); !errors.As(err, &ae) || !strings.Contains(err.Error(), "add a key for alice first") {
 		t.Fatalf("no key yet: %v", err)
@@ -86,7 +83,6 @@ func TestAnAgentsSSHLoginsAreManagedThroughIt(t *testing.T) {
 
 func TestAnAgentTooOldForSSHLoginsSaysToUpdateIt(t *testing.T) {
 	ctx := context.Background()
-	// An agent from before: readings, and nothing at the SSH paths.
 	s := agent.NewSampler("test")
 	s.Sample(ctx)
 	h := agent.Handler(s, token, nil, true)

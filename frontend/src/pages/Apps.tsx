@@ -7,12 +7,8 @@ import { Skeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toasts';
 import { AppsTabs, Seg } from '../components/ui';
 
-// The app store: torrent, media and home-server apps installed from their official releases, each
-// as its own systemd service. Apps swizzin or a package already installed show as installed and are left alone.
-
 const CATEGORIES = ['All', 'Download clients', 'Indexers', 'Automation', 'Media', 'Files and sync', 'Network', 'Self-hosting', 'Notifications'];
 
-// The usual torrent pipeline, left to right, shown as a strip with each app's state.
 const STACK: [string, string][] = [
   ['prowlarr', 'finds releases'],
   ['sonarr', 'shows'],
@@ -21,20 +17,16 @@ const STACK: [string, string][] = [
   ['unpackerr', 'unpacks'],
 ];
 
-// address is where an app's web interface answers, from this browser.
 function address(a: StoreApp): string | undefined {
   if (!a.installed || !a.port) return undefined;
   const host = window.location.hostname;
-  // swizzin puts its apps behind nginx at /<name>.
   if (a.by === 'swizzin') return `${window.location.protocol}//${host}/${a.id}/`;
   return `http://${host}:${a.port}`;
 }
 
-// Each app's logo, bundled so the store needs nothing from the internet to look right.
 const LOGOS = import.meta.glob<string>('../assets/apps/*.{svg,png}', { eager: true, import: 'default' });
 const logoOf = (id: string) => LOGOS[`../assets/apps/${id}.svg`] ?? LOGOS[`../assets/apps/${id}.png`];
 
-// Tile is an app's icon: its logo on a light tile tinted with its colour, or its initial without one.
 function Tile({ a, size = 44 }: { a: Pick<StoreApp, 'id' | 'name' | 'color'>; size?: number }) {
   const logo = logoOf(a.id);
   return (
@@ -56,16 +48,13 @@ function StateLine({ a }: { a: StoreApp }) {
   );
 }
 
-// opens says whether an app has a sheet to open: one to install, or one the store manages.
 const opens = (a: StoreApp) => (a.installed ? a.by === 'store' : a.available);
 
 function AppCard({ a, busy, onOpen }: { a: StoreApp; busy: boolean; onOpen: () => void }) {
   const url = address(a);
-  // A viewer can't install or remove, so the card opens no sheet.
   const canEdit = useCanEdit();
   const clickable = canEdit && opens(a) && !busy;
   return (
-    // The whole card opens the app's sheet; its own links and buttons keep doing what they say.
     <article
       className={`app-card ${a.installed ? 'is-installed' : ''}${clickable ? ' opens' : ''}`}
       onClick={(e) => {
@@ -105,7 +94,6 @@ function AppCard({ a, busy, onOpen }: { a: StoreApp; busy: boolean; onOpen: () =
   );
 }
 
-// Console shows a job's log, following new lines.
 function Console({ job }: { job: AppJob }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -126,12 +114,10 @@ function Console({ job }: { job: AppJob }) {
   );
 }
 
-// NtfyHookup points the monitor's alerts at a freshly installed ntfy server.
 function NtfyHookup({ a }: { a: StoreApp }) {
   const notify = useToast();
   const [busy, setBusy] = useState(false);
   const topic = useMemo(() => `nightjar-${Math.random().toString(36).slice(2, 10)}`, []);
-  // From the box itself (an SSH tunnel), the browser's host is no use to a phone.
   const host = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname) ? '<box-ip>' : window.location.hostname;
   const use = async () => {
     setBusy(true);
@@ -168,11 +154,7 @@ function InstallSheet({ a, job, user, onClose, onStarted }: { a: StoreApp; job: 
   const [purge, setPurge] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState('');
-  // starting is the action whose request is out: the buttons wait for it, so a double click does not
-  // send a second one (which the server would turn away as busy).
   const [starting, setStarting] = useState<'' | 'install' | 'remove'>('');
-  // The sheet follows a job that is running, or one started from it; an old finished job would
-  // otherwise hide the reinstall and remove buttons.
   const [followed, setFollowed] = useState(job && job.app === a.id && !job.finished ? job.id : 0);
   const mine = job && job.app === a.id && (!job.finished || job.id === followed) ? job : null;
   const running = !!mine && !mine.finished;
@@ -355,8 +337,6 @@ export function AppsPage() {
   const notify = useToast();
   const canEdit = useCanEdit();
 
-  // load reads the apps. A failure is kept until a read works again; the page shows it in place of
-  // the list only when there is no list yet.
   const load = useCallback(
     () =>
       api.apps().then(
@@ -373,7 +353,6 @@ export function AppsPage() {
     load();
   }, [load]);
 
-  // While a job runs, follow its log every second, one request at a time; when it ends, reload the apps.
   const running = !!job && !job.finished;
   const runningId = running ? job.id : 0;
   const latest = useRef({ job, data, load, notify });
@@ -393,7 +372,6 @@ export function AppsPage() {
       const next = r.job;
       const { data, load, notify } = latest.current;
       if (!next || next.id !== runningId) {
-        // The monitor restarted mid-job, which ends it.
         setJob(next);
         load();
         return;
@@ -420,7 +398,6 @@ export function AppsPage() {
       (a) => (category === 'All' || a.category === category) && (have === 'all' || a.installed === (have === 'installed')) && (!q || `${a.name} ${a.summary} ${a.category}`.toLowerCase().includes(q)),
     );
   }, [data, category, have, query]);
-  // How many apps each category holds, for its chip.
   const perCategory = useMemo(() => {
     const n = new Map<string, number>();
     for (const a of data?.apps ?? []) n.set(a.category, (n.get(a.category) ?? 0) + 1);
@@ -456,7 +433,6 @@ export function AppsPage() {
         </div>
       </div>
 
-      {/* A reload after an install or removal failed: the list shown is the one from before it. */}
       {error && (
         <p className="alert" role="alert">
           Could not reload the apps ({error}), so this list may be out of date.{' '}
@@ -547,7 +523,6 @@ export function AppsPage() {
           </button>
         </div>
       ) : (
-        // What is on this machine first, then what could be: each group under its own heading.
         [
           { title: 'On this machine', apps: shown.filter((a) => a.installed) },
           { title: 'More apps', apps: shown.filter((a) => !a.installed) },

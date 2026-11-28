@@ -22,6 +22,7 @@ func TestAgentsAreKeptOnTheDashboardsBuild(t *testing.T) {
 	build, canUpdate, posts := "old", true, 0
 	var got []byte
 	var gotHash string
+	var sampled float64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -33,11 +34,12 @@ func TestAgentsAreKeptOnTheDashboardsBuild(t *testing.T) {
 			posts++
 			got, _ = io.ReadAll(r.Body)
 			gotHash = r.Header.Get(agent.BuildHeader)
-			build = gotHash // it restarts on the new build
+			build = gotHash
 			w.Write([]byte("updated; restarting\n"))
 			return
 		}
-		json.NewEncoder(w).Encode(agent.Readings{Version: agent.Version, Agent: "test", Time: 1, Build: build, CanUpdate: canUpdate,
+		sampled++
+		json.NewEncoder(w).Encode(agent.Readings{Version: agent.Version, Agent: "test", Time: sampled, Build: build, CanUpdate: canUpdate,
 			System: collect.System{Hostname: "nas", Architecture: "arm64"}, CPU: agent.CPU{Percent: 1, Count: 1}})
 	}))
 	defer srv.Close()
@@ -73,14 +75,12 @@ func TestAgentsAreKeptOnTheDashboardsBuild(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// On the new build now: nothing more is sent.
 	m.PollAll(ctx)
 	m.PollAll(ctx)
 	mu.Lock()
 	if posts != 1 {
 		t.Fatalf("sent again to an agent already on the build: %d", posts)
 	}
-	// An agent installed before it could update itself is told to be reinstalled, once.
 	build, canUpdate = "older", false
 	mu.Unlock()
 	m.PollAll(ctx)
@@ -88,7 +88,6 @@ func TestAgentsAreKeptOnTheDashboardsBuild(t *testing.T) {
 		t.Fatal("say how to make it update itself")
 	}
 
-	// Turned off, agents are left as they are.
 	auto = false
 	mu.Lock()
 	build, canUpdate = "older", true

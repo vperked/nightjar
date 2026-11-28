@@ -45,7 +45,6 @@ func TestNotificationCenter(t *testing.T) {
 		t.Fatalf("nothing to mark should be refused, got %d", code)
 	}
 
-	// Rules: every area for every channel, then a change.
 	code, body = m.send(t, http.MethodGet, "/api/notifications/rules", "")
 	if code != http.StatusOK || len(body["channels"].([]any)) != 2 || body["rules"].(map[string]any)["updates"].(map[string]any)["ntfy"] != "all" {
 		t.Fatalf("rules: %d %v", code, body)
@@ -59,7 +58,6 @@ func TestNotificationCenter(t *testing.T) {
 		t.Fatalf("a bad level should be refused, got %d", code)
 	}
 
-	// Mutes show in the bell's summary until undone.
 	if code, body = m.send(t, http.MethodPost, "/api/notifications/mute", `{"subject":"unit:sonarr.service","label":"sonarr","minutes":60}`); code != http.StatusOK || len(body["mutes"].([]any)) != 1 {
 		t.Fatalf("mute: %d %v", code, body)
 	}

@@ -29,10 +29,9 @@ import (
 var diskLog = logx.Component("Disk")
 
 var (
-	allowedTempBases  = []string{"/tmp", "/var/tmp"}
-	allowedCacheBases = []string{"/var/cache"}
-	defaultCacheDirs  = []string{"/var/cache/apt/archives", "/var/cache/apt/pkgcache.bin", "/var/cache/apt/srcpkgcache.bin"}
-	// Emergency mode targets regenerable caches only, not all of /var/cache.
+	allowedTempBases   = []string{"/tmp", "/var/tmp"}
+	allowedCacheBases  = []string{"/var/cache"}
+	defaultCacheDirs   = []string{"/var/cache/apt/archives", "/var/cache/apt/pkgcache.bin", "/var/cache/apt/srcpkgcache.bin"}
 	emergencyCacheDirs = []string{"/var/cache/apt/archives", "/var/cache/pacman/pkg", "/var/cache/dnf", "/tmp", "/var/tmp"}
 	protectedNames     = map[string]bool{
 		".X11-unix": true, ".ICE-unix": true, ".font-unix": true, ".XIM-unix": true, ".Test-unix": true,
@@ -55,20 +54,17 @@ func isCleanupProtected(name string) bool {
 	return false
 }
 
-// Options configure the Cleaner.
 type Options struct {
-	AllowUnsafePaths     bool
-	AggressiveThreshold  float64
-	LogServicesToRestart []string
-	ManageNginxLogs      bool
-	NginxLogDir          string
-	NginxUserGroup       string
-	NginxServiceName     string
-	// Directories to clean; empty means the built-in lists. They must sit inside the allowed bases.
+	AllowUnsafePaths                        bool
+	AggressiveThreshold                     float64
+	LogServicesToRestart                    []string
+	ManageNginxLogs                         bool
+	NginxLogDir                             string
+	NginxUserGroup                          string
+	NginxServiceName                        string
 	TempDirs, CacheDirs, EmergencyCacheDirs []string
 }
 
-// Cleaner runs routine and emergency disk cleanup.
 type Cleaner struct {
 	Opts Options
 	Logs *LogMonitor
@@ -83,8 +79,6 @@ func withinBase(path string, bases []string) bool {
 	return false
 }
 
-// ResolveDirs keeps only candidates that resolve (without symlinks) inside the allowlist,
-// unless ALLOW_UNSAFE_CLEANUP_PATHS is on.
 func (c *Cleaner) ResolveDirs(candidates, allowed []string) []string {
 	var out []string
 	for _, raw := range candidates {
@@ -116,10 +110,6 @@ func (c *Cleaner) ResolveDirs(candidates, allowed []string) []string {
 	return out
 }
 
-// CleanTree removes stale regular files and symlinks under root without following links.
-// Every operation goes through os.Root, so a directory swapped for a symlink mid-walk cannot
-// redirect deletion elsewhere. Sockets, FIFOs and devices are left alone, other filesystems
-// are not crossed, and a directory is only removed once empty and older than maxAge.
 func CleanTree(root string, maxAge time.Duration, st *Stats, now time.Time) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -193,9 +183,6 @@ func deviceOf(info fs.FileInfo) uint64 {
 	return 0
 }
 
-// sameFilesystem says whether path sits on the filesystem mounted at mount: only cleaning there
-// can free space there. The device number alone is not enough: every btrfs subvolume has its own,
-// though all share one pool (openSUSE mounts @/var at /var, so /var/log looks apart from /).
 func sameFilesystem(mount, path string) bool {
 	m, err := os.Stat(mount)
 	if err != nil {
@@ -212,7 +199,6 @@ func sameFilesystem(mount, path string) bool {
 	return err == nil && SameBlockDevice(string(data), resolvePath(mount), resolvePath(path))
 }
 
-// resolvePath is path made absolute with its symlinks resolved, as far as that works.
 func resolvePath(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -224,10 +210,6 @@ func resolvePath(path string) string {
 	return abs
 }
 
-// SameBlockDevice says whether the mounts holding a and b (absolute, symlink-free paths) are of
-// one block device, per mountinfo (the text of /proc/self/mountinfo): two btrfs subvolumes, or a
-// bind mount and its origin. Mounts not backed by a /dev device (tmpfs, network shares, ZFS
-// datasets) never match here.
 func SameBlockDevice(mountinfo, a, b string) bool {
 	mounts := parseMountinfo(mountinfo)
 	ma, ok1 := containingMount(mounts, a)
@@ -235,14 +217,11 @@ func SameBlockDevice(mountinfo, a, b string) bool {
 	return ok1 && ok2 && strings.HasPrefix(ma.source, "/dev/") && ma.source == mb.source
 }
 
-// mountEntry is one line of mountinfo.
 type mountEntry struct {
 	point, source string
 	dev           uint64
 }
 
-// parseMountinfo reads /proc/self/mountinfo's format: "id parent major:minor root mountpoint
-// options [optional fields...] - fstype source superoptions".
 func parseMountinfo(data string) []mountEntry {
 	var out []mountEntry
 	for _, line := range strings.Split(data, "\n") {
@@ -268,8 +247,6 @@ func parseMountinfo(data string) []mountEntry {
 	return out
 }
 
-// containingMount is the mount path sits on: the longest mount point it is under, the last one
-// mounted when several share it.
 func containingMount(mounts []mountEntry, path string) (mountEntry, bool) {
 	var best mountEntry
 	found := false
@@ -282,7 +259,6 @@ func containingMount(mounts []mountEntry, path string) (mountEntry, bool) {
 	return best, found
 }
 
-// onMount keeps the paths on mount's filesystem.
 func onMount(mount string, paths []string) []string {
 	var out []string
 	for _, p := range paths {
@@ -293,7 +269,6 @@ func onMount(mount string, paths []string) []string {
 	return out
 }
 
-// or returns dirs, or def when dirs is empty.
 func or(dirs, def []string) []string {
 	if len(dirs) == 0 {
 		return def
@@ -316,10 +291,6 @@ func cleanTemp(dirs []string, maxAgeDays float64) Stats {
 	return st
 }
 
-// cleanLogs is a cleanup's log step, run only when the disk is filling. Rotated archives go first,
-// all of them but the protected ones: they are what the rotation already set aside. Live logs over
-// the size threshold are then trimmed to their newest part or, when aggressive, emptied, and only
-// then are the log daemons restarted, so they write to the files afresh.
 func (c *Cleaner) cleanLogs(aggressive, includeMonitored bool) Stats {
 	if c.Logs == nil {
 		return Stats{}
@@ -369,7 +340,7 @@ func (c *Cleaner) cleanLogs(aggressive, includeMonitored bool) Stats {
 			after, _ = c.Logs.JournalSize()
 		}
 		if after.Size == current.Size {
-			continue // nothing came off it: a protected archive kept whole, say
+			continue
 		}
 		st.LogsCleaned++
 		live++
@@ -396,9 +367,6 @@ func freeEnough(mount string, target float64) bool {
 	return p != nil && 100-*p >= target
 }
 
-// CleanDiskSpace works through logs, temp files and package caches until targetFreePercent is free.
-// Only what sits on mount's filesystem is touched: emptying /var/log cannot free a byte on a full
-// data disk.
 func (c *Cleaner) CleanDiskSpace(mount string, targetFreePercent float64) Stats {
 	var st Stats
 	initial := usagePercent(mount)
@@ -457,15 +425,10 @@ func (c *Cleaner) CleanDiskSpace(mount string, targetFreePercent float64) Stats 
 	return st
 }
 
-// aptLocks are what apt and dpkg lock while they work. Packages an update is installing sit in
-// apt's cache meanwhile, and deleting them under it breaks the update.
 var aptLocks = []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock", "/var/cache/apt/archives/lock"}
 
-// pacmanLock exists while pacman runs.
 const pacmanLock = "/var/lib/pacman/db.lck"
 
-// packagesBusy reports whether the package manager owning a cache is at work (an update applying,
-// say), so the cache is left alone. Tests replace it.
 var packagesBusy = func(cache string) bool {
 	switch {
 	case strings.Contains(cache, "/apt/") || strings.HasSuffix(cache, "/apt"):
@@ -481,9 +444,6 @@ var packagesBusy = func(cache string) bool {
 	return false
 }
 
-// lockHeld reports whether some process holds path locked, as apt and dpkg lock their files: with
-// fcntl record locks, which flock neither sees nor takes. A missing file is no lock; one that
-// cannot be looked at counts as locked, to be safe.
 func lockHeld(path string) bool {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
@@ -493,7 +453,6 @@ func lockHeld(path string) bool {
 		return true
 	}
 	defer unix.Close(fd)
-	// An open file description lock query: it reports traditional locks too, even this process's.
 	lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0}
 	if err := unix.FcntlFlock(uintptr(fd), unix.F_OFD_GETLK, &lk); err != nil {
 		return true
@@ -501,8 +460,6 @@ func lockHeld(path string) bool {
 	return lk.Type != unix.F_UNLCK
 }
 
-// cleanPackageCaches empties the given (already resolved) package caches, except those whose
-// package manager is at work.
 func cleanPackageCaches(paths []string) Stats {
 	var st Stats
 	for _, path := range paths {
@@ -539,8 +496,6 @@ func cleanPackageCaches(paths []string) Stats {
 	return st
 }
 
-// EmergencyClean runs every step at once: temp files older than an hour, every log, and regenerable
-// caches, of those on mount's filesystem.
 func (c *Cleaner) EmergencyClean(mount string) Stats {
 	var st Stats
 	initial := usagePercent(mount)
@@ -587,24 +542,18 @@ func (c *Cleaner) EmergencyClean(mount string) Stats {
 	return st
 }
 
-// CleanLogs is the log step for a filling log partition. Routinely it only removes rotated
-// archives, which the rotation has already set aside; the live logs are left whole, for whoever
-// has to find out what happened, and for the crash checks that read kern.log. Only when aggressive
-// (at DISK_AGGRESSIVE_CLEANUP_THRESHOLD) is every log but the protected ones emptied, and the log
-// daemons restarted to write to them afresh.
 func (c *Cleaner) CleanLogs(aggressive bool) Stats {
 	if c.Logs == nil {
 		return Stats{Errors: []string{"no log monitor"}}
 	}
 	if !aggressive {
 		st := c.Logs.CleanupRotated(true)
-		st.LogsCleaned, st.FilesRemoved = st.FilesRemoved, 0 // counted as logs, as cleanLogs counts them
+		st.LogsCleaned, st.FilesRemoved = st.FilesRemoved, 0
 		return st
 	}
 	return c.cleanLogs(true, false)
 }
 
-// RestartLogServices try-restarts LOG_SERVICES_TO_RESTART so daemons reopen truncated files.
 func (c *Cleaner) RestartLogServices() {
 	if runtime.GOOS != "linux" {
 		return
@@ -627,7 +576,6 @@ func (c *Cleaner) RestartLogServices() {
 	}
 }
 
-// nginxOwner looks up NGINX_USER_GROUP's user and group ids.
 func nginxOwner(userGroup string) (uid, gid int, ok bool) {
 	name, group, _ := strings.Cut(userGroup, ":")
 	u, err := user.Lookup(name)
@@ -643,8 +591,6 @@ func nginxOwner(userGroup string) (uid, gid int, ok bool) {
 	return uid, gid, err1 == nil && err2 == nil
 }
 
-// reclaimDir gives the directory r is open on back to root, without group or other write, when
-// it is not root's already. Earlier versions chowned the nginx log dir to the web user.
 func reclaimDir(r *os.Root, dir string) error {
 	d, err := r.Open(".")
 	if err != nil {
@@ -669,11 +615,6 @@ func reclaimDir(r *os.Root, dir string) error {
 	return nil
 }
 
-// SetupNginxLogs recreates nginx's log files and restarts it, when MANAGE_NGINX_LOGS is on.
-// The directory is kept root's (nginx opens its logs as root), and taken back from the web user
-// where an earlier version handed it over: were it the web user's, that user could plant a symlink
-// at a log's name and have root nginx open any file through it. The files are created without
-// following links and chowned through the open descriptor.
 func (c *Cleaner) SetupNginxLogs() {
 	o := c.Opts
 	if runtime.GOOS != "linux" || !o.ManageNginxLogs {
@@ -702,15 +643,12 @@ func (c *Cleaner) SetupNginxLogs() {
 		return
 	}
 	if err := reclaimDir(r, o.NginxLogDir); err != nil {
-		// Restarting nginx now would have root open logs where the web user can plant links.
 		diskLog.Error("could not give the nginx log dir back to root; not restarting "+o.NginxServiceName, "dir", o.NginxLogDir, "err", err)
 		r.Close()
 		return
 	}
 	uid, gid, owned := nginxOwner(o.NginxUserGroup)
 	for _, name := range []string{"error.log", "access.log"} {
-		// Anything but a plain file at a log's name (a symlink the web user planted while the folder
-		// was theirs) goes, so root nginx does not open some other file through it on the restart.
 		if info, err := r.Lstat(name); err == nil && !info.Mode().IsRegular() {
 			if err := r.Remove(name); err != nil {
 				diskLog.Error("could not remove a non-file at an nginx log's name; not restarting "+o.NginxServiceName, "file", name, "err", err)
@@ -719,7 +657,6 @@ func (c *Cleaner) SetupNginxLogs() {
 			}
 			diskLog.Warn("[CLEANUP] removed a link or other non-file at an nginx log's name", "file", name)
 		}
-		// O_EXCL never follows a link: an existing file, or a symlink in its place, is left alone.
 		f, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o640)
 		if err != nil {
 			continue
@@ -742,26 +679,17 @@ func (c *Cleaner) SetupNginxLogs() {
 	diskLog.Warn("    could not restart " + o.NginxServiceName)
 }
 
-// DirSize sums file sizes under path (without following symlinks), stopping at the deadline. The
-// deadline holds even when a stat hangs (a dead network mount): the walk is then left behind and
-// what it had counted is returned as partial. While a walk left behind has not returned, path is
-// not walked again (each would hang a thread as well): that is 0, partial. A timeout of 0 waits for
-// the whole walk.
 func DirSize(path string, timeout time.Duration) (size int64, partial bool) {
 	return dirSize(path, timeout, nil, 0)
 }
 
-// fileID names a file by device and inode, so hardlinks to it can be told apart from other files.
 type fileID struct{ dev, ino uint64 }
 
-// abandoned counts, per path, the walks dirSize gave up waiting for that are still running.
 var abandoned = struct {
 	sync.Mutex
 	walks map[string]int
 }{walks: map[string]int{}}
 
-// dirSize is DirSize that, given the mount table, does not descend into a filesystem other than
-// dev mounted below path.
 func dirSize(path string, timeout time.Duration, mounts map[string]uint64, dev uint64) (int64, bool) {
 	abandoned.Lock()
 	stuck := abandoned.walks[path] > 0
@@ -777,10 +705,8 @@ func dirSize(path string, timeout time.Duration, mounts map[string]uint64, dev u
 		defer cancel()
 	}
 	var total atomic.Int64
-	linked := map[fileID]struct{}{} // only the walk goroutine touches it
+	linked := map[fileID]struct{}{}
 	done := make(chan struct{})
-	// finished and left are guarded by abandoned's lock: whichever of the walk ending and the
-	// caller giving up comes second settles the count.
 	var finished, left bool
 	go func() {
 		defer close(done)
@@ -808,8 +734,6 @@ func dirSize(path string, timeout time.Duration, mounts map[string]uint64, dev u
 				return nil
 			}
 			if info, err := d.Info(); err == nil {
-				// A hardlinked file (an *arr import of a seeding torrent) is one set of blocks:
-				// count it once, as du does, or a media folder reads far bigger than its disk.
 				if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
 					id := fileID{uint64(st.Dev), st.Ino}
 					if _, dup := linked[id]; dup {
@@ -836,8 +760,6 @@ func dirSize(path string, timeout time.Duration, mounts map[string]uint64, dev u
 	}
 }
 
-// mountPoints maps each mount point to its device, from /proc/self/mountinfo, without touching the
-// mounts themselves (a stat on a dead network mount never returns). Nil where there is no such file.
 func mountPoints() map[string]uint64 {
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -850,7 +772,6 @@ func mountPoints() map[string]uint64 {
 	return out
 }
 
-// unescapeMount undoes mountinfo's octal escapes (\040 for a space).
 func unescapeMount(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
@@ -869,15 +790,11 @@ func unescapeMount(s string) string {
 	return b.String()
 }
 
-// DirEntry is one subdirectory and its size.
 type DirEntry struct {
 	Path string
 	Size int64
 }
 
-// LargestSubdirs sizes each immediate subdirectory of parent, largest first, in at most twice
-// perDirTimeout all told. When parent is a mount point the question is what fills that filesystem,
-// so other filesystems mounted below it (a NAS under /mnt, a second disk at /home) are left out.
 func LargestSubdirs(parent string, limit int, perDirTimeout time.Duration) []DirEntry {
 	entries, err := os.ReadDir(parent)
 	if err != nil {

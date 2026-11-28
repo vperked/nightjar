@@ -14,7 +14,6 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// Process is one process as shown in alerts and the dashboard.
 type Process struct {
 	PID           int32    `json:"pid"`
 	Name          string   `json:"name"`
@@ -27,7 +26,6 @@ type Process struct {
 	Cmdline       []string `json:"cmdline,omitempty"`
 }
 
-// ProcessOverview is one shared scan: counts plus the top consumers.
 type ProcessOverview struct {
 	Total     int            `json:"total"`
 	ByStatus  map[string]int `json:"by_status"`
@@ -35,8 +33,6 @@ type ProcessOverview struct {
 	TopMemory []Process      `json:"top_memory"`
 }
 
-// ProcessScanner keeps process handles between scans so CPU percent is measured over the interval,
-// and shares one scan between the alert loop and the dashboard.
 type ProcessScanner struct {
 	mu       sync.Mutex
 	handles  map[int32]*procHandle
@@ -49,13 +45,10 @@ type ProcessScanner struct {
 const sharedScanMaxAge = 2 * time.Second
 
 func NewProcessScanner() *ProcessScanner {
-	// Boot time only changes across a reboot, which restarts the monitor; without the cache every
-	// process's CPU reading re-reads /proc/stat.
 	process.EnableBootTimeCache(true)
 	return &ProcessScanner{handles: map[int32]*procHandle{}, cpuCount: float64(CPUCount())}
 }
 
-// Overview returns the top `limit` processes by CPU and memory, reusing a scan younger than 2s.
 func (s *ProcessScanner) Overview(limit int) ProcessOverview {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,7 +72,6 @@ func (s *ProcessScanner) scan(limit int) ProcessOverview {
 	if err != nil {
 		return overview
 	}
-	// One /proc/meminfo read per scan; MemoryPercent would re-read it for every process.
 	var memTotal float64
 	if vm, err := VirtualMemory(); err == nil {
 		memTotal = float64(vm.Total)
@@ -134,15 +126,11 @@ func (s *ProcessScanner) scan(limit int) ProcessOverview {
 	return overview
 }
 
-// procHandle is a process's handle and the start time it was made for.
 type procHandle struct {
 	*process.Process
 	start uint64
 }
 
-// handle returns the handle for pid and its status (nil when unknown); ok is false when the
-// process is gone. A handle caches its process's name and CPU times, so a PID taken by a new
-// process since the last scan gets a new one, or the newcomer is shown under the old name.
 func (s *ProcessScanner) handle(pid int32) (h *procHandle, status *string, ok bool) {
 	if runtime.GOOS != "linux" {
 		h = s.handles[pid]
@@ -163,8 +151,6 @@ func (s *ProcessScanner) handle(pid int32) (h *procHandle, status *string, ok bo
 		}
 		return h, status, true
 	}
-	// One read of /proc/<pid>/stat tells the process's state and when it started, in place of
-	// gopsutil's IsRunning and Status, which read the stat and status files again for each.
 	state, start, err := procStat(pid)
 	if err != nil {
 		return nil, nil, false
@@ -180,21 +166,15 @@ func (s *ProcessScanner) handle(pid int32) (h *procHandle, status *string, ok bo
 	return h, &state, true
 }
 
-// procRoot is where /proc is, which gopsutil reads too: HOST_PROC when set, for a container
-// watching its host.
 var procRoot = cmp.Or(os.Getenv("HOST_PROC"), "/proc")
 
 var errProcStat = errors.New("unreadable /proc/<pid>/stat")
 
-// procStat reads a process's state, named as gopsutil names it ("running", "sleep"…), and its
-// start time in clock ticks since boot, from /proc/<pid>/stat.
 func procStat(pid int32) (state string, start uint64, err error) {
 	data, err := os.ReadFile(procRoot + "/" + strconv.Itoa(int(pid)) + "/stat")
 	if err != nil {
 		return "", 0, err
 	}
-	// "pid (comm) S ppid …": the name may hold spaces and parentheses, so the fields start after
-	// the last ")". The state is field 3, the start time field 22.
 	i := bytes.LastIndexByte(data, ')')
 	if i < 0 {
 		return "", 0, errProcStat
@@ -210,7 +190,6 @@ func procStat(pid int32) (state string, start uint64, err error) {
 	return processStates[f[0][0]], start, nil
 }
 
-// processStates are gopsutil's names for the state letters; others are unknown ("").
 var processStates = map[byte]string{
 	'A': process.Daemon, 'D': process.Blocked, 'U': process.Blocked, 'E': process.Detached, 'I': process.Idle,
 	'L': process.Lock, 'O': process.Orphan, 'R': process.Running, 'S': process.Sleep, 'T': process.Stop,

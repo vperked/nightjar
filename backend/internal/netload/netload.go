@@ -1,6 +1,3 @@
-// Package netload is a live network meter for the dashboard: every interface's rates each second,
-// with peaks, averages and totals, and which programs and remote hosts the TCP traffic belongs to.
-// It samples only while someone is watching, then stops.
 package netload
 
 import (
@@ -20,26 +17,22 @@ import (
 )
 
 const (
-	// historyLen is five minutes of one-second samples.
 	historyLen = 300
-	// idleAfter stops sampling once nobody has asked for a while.
-	idleAfter = 45 * time.Second
-	topN      = 12
+	idleAfter  = 45 * time.Second
+	topN       = 12
 )
 
-// Sample is one second of traffic on an interface, in bytes per second.
 type Sample struct {
 	TS float64 `json:"ts"`
 	RX float64 `json:"rx"`
 	TX float64 `json:"tx"`
 }
 
-// Interface is one network interface's live state.
 type Interface struct {
 	Name    string `json:"name"`
 	Up      bool   `json:"up"`
-	Default bool   `json:"default"` // carries the default route
-	Virtual bool   `json:"virtual"` // loopback, bridges, containers, tunnels
+	Default bool   `json:"default"`
+	Virtual bool   `json:"virtual"`
 	Speed   int    `json:"speed_mbps,omitempty"`
 
 	RXRate    float64 `json:"rx_bps"`
@@ -50,27 +43,24 @@ type Interface struct {
 	TXPeak    float64 `json:"tx_peak"`
 	RXAvg     float64 `json:"rx_avg"`
 	TXAvg     float64 `json:"tx_avg"`
-	RXTotal   uint64  `json:"rx_total"` // since boot
+	RXTotal   uint64  `json:"rx_total"`
 	TXTotal   uint64  `json:"tx_total"`
-	Errors    uint64  `json:"errors"` // since boot, both directions
+	Errors    uint64  `json:"errors"`
 	Drops     uint64  `json:"drops"`
-	// NewErrors and NewDrops happened while watching.
-	NewErrors uint64 `json:"new_errors,omitempty"`
-	NewDrops  uint64 `json:"new_drops,omitempty"`
+	NewErrors uint64  `json:"new_errors,omitempty"`
+	NewDrops  uint64  `json:"new_drops,omitempty"`
 }
 
-// Talker is a program's share of the TCP traffic.
 type Talker struct {
 	Name        string  `json:"name"`
-	Unit        string  `json:"unit,omitempty"` // the systemd service it runs under
+	Unit        string  `json:"unit,omitempty"`
 	PIDs        []int   `json:"pids,omitempty"`
 	Connections int     `json:"connections"`
 	RX          float64 `json:"rx_bps"`
 	TX          float64 `json:"tx_bps"`
-	Source      string  `json:"source,omitempty"` // "tcp", or where else the numbers came from
+	Source      string  `json:"source,omitempty"`
 }
 
-// Host is a remote address's share of the TCP traffic.
 type Host struct {
 	Peer        string  `json:"peer"`
 	Process     string  `json:"process,omitempty"`
@@ -79,22 +69,19 @@ type Host struct {
 	TX          float64 `json:"tx_bps"`
 }
 
-// View is the meter's state for the dashboard.
 type View struct {
 	Interfaces  []Interface         `json:"interfaces"`
 	Samples     map[string][]Sample `json:"samples"`
 	Processes   []Talker            `json:"processes"`
 	Hosts       []Host              `json:"hosts"`
-	Connections int                 `json:"connections"` // established TCP connections off this machine
-	Since       float64             `json:"since"`       // when the meter started this time
+	Connections int                 `json:"connections"`
+	Since       float64             `json:"since"`
 }
 
-// Counters are one interface's cumulative kernel counters.
 type Counters struct {
 	RXBytes, TXBytes, RXPackets, TXPackets, Errors, Drops uint64
 }
 
-// Socket is one established TCP connection with its byte counters.
 type Socket struct {
 	Local, Peer string
 	Process     string
@@ -102,15 +89,13 @@ type Socket struct {
 	Sent, Recv  uint64
 }
 
-// Meter samples while watched. The readers are fields so tests can stand in for the machine.
 type Meter struct {
 	ReadDev     func() (map[string]Counters, error)
 	ReadSockets func(ctx context.Context) ([]Socket, error)
-	// Identify names a process fully (the kernel cuts names at 15 characters) and finds its service.
-	Identify  func(pid int, comm string) (name, unit string)
-	Describe  func(name string) (up, virtual bool, speed int)
-	DefaultIf func() string
-	Tick      time.Duration
+	Identify    func(pid int, comm string) (name, unit string)
+	Describe    func(name string) (up, virtual bool, speed int)
+	DefaultIf   func() string
+	Tick        time.Duration
 
 	mu       sync.Mutex
 	watched  time.Time
@@ -137,8 +122,6 @@ func New() *Meter {
 	return &Meter{ReadDev: readProcNetDev, ReadSockets: readSockets, Identify: identify, Describe: describe, DefaultIf: defaultInterface, Tick: time.Second}
 }
 
-// Watch keeps the meter sampling (starting it if needed) for a while longer. Starting, it reads the
-// interfaces at once, so the request that woke it already has them to show rather than none.
 func (m *Meter) Watch() {
 	m.mu.Lock()
 	m.watched = time.Now()
@@ -169,12 +152,10 @@ func (m *Meter) loop() {
 		if idle {
 			return
 		}
-		// Sockets every other second, from the first: per-program numbers need less resolution than the graph.
 		m.sample(now, n%2 == 1)
 	}
 }
 
-// Sample takes one reading; the loop calls it each tick, tests call it directly.
 func (m *Meter) Sample(now time.Time, sockets bool) { m.sample(now, sockets) }
 
 func (m *Meter) sample(now time.Time, sockets bool) {
@@ -243,7 +224,6 @@ func (m *Meter) addCounters(now time.Time, dev map[string]Counters) {
 	m.prev, m.prevAt = dev, now
 }
 
-// sub is a counter delta that survives a counter reset.
 func sub(now, before uint64) uint64 {
 	if now < before {
 		return 0
@@ -258,7 +238,6 @@ func (m *Meter) addSockets(now time.Time, socks []Socket) {
 	for _, s := range socks {
 		cur[s.Local+">"+s.Peer] = s
 	}
-	// The first reading has no baseline, so it counts connections but no traffic.
 	elapsed := now.Sub(m.sockAt).Seconds()
 	measure := m.sockPrev != nil && elapsed > 0
 	byProc := map[string]*Talker{}
@@ -290,8 +269,6 @@ func (m *Meter) addSockets(now time.Time, socks []Socket) {
 	for _, t := range byProc {
 		slices.Sort(t.PIDs)
 	}
-	// Names are kept for the processes still connected, so a page left open for weeks does not
-	// gather every process that ever was, nor name a new process by the one its PID was before.
 	live := make(map[int]bool, len(m.names))
 	for _, s := range cur {
 		live[s.PID] = true
@@ -304,7 +281,6 @@ func (m *Meter) addSockets(now time.Time, socks []Socket) {
 	m.sockPrev, m.sockAt = cur, now
 }
 
-// identify names a connection's program, asking the machine once per process.
 func (m *Meter) identify(s Socket) (name, unit string) {
 	name = cmp.Or(s.Process, "unknown")
 	if s.PID <= 0 || m.Identify == nil {
@@ -322,12 +298,10 @@ func (m *Meter) identify(s Socket) (name, unit string) {
 	return id[0], id[1]
 }
 
-// rates is a connection's traffic since the last reading; a connection new since then counts from zero.
 func rates(s, prev Socket, elapsed float64) (rx, tx float64) {
 	return float64(sub(s.Recv, prev.Recv)) / elapsed, float64(sub(s.Sent, prev.Sent)) / elapsed
 }
 
-// busiestFirst orders rows by traffic, then connections, then name.
 func busiestFirst[T any](rows map[string]*T, key func(T) (float64, int, string)) []T {
 	out := make([]T, 0, len(rows))
 	for _, r := range rows {
@@ -341,7 +315,6 @@ func busiestFirst[T any](rows map[string]*T, key func(T) (float64, int, string))
 	return out
 }
 
-// hostOf is an address without its port, IPv4-mapped IPv6 (::ffff:1.2.3.4) written as plain IPv4.
 func hostOf(addr string) string {
 	if i := strings.LastIndex(addr, ":"); i > 0 {
 		addr = addr[:i]
@@ -350,17 +323,13 @@ func hostOf(addr string) string {
 	return strings.TrimPrefix(addr, "::ffff:")
 }
 
-// orEmpty is a copy of a list, empty rather than nil.
 func orEmpty[T any](s []T) []T {
 	return append(make([]T, 0, len(s)), s...)
 }
 
-// View returns the state, with each interface's samples newer than since.
 func (m *Meter) View(since float64) View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// Lists are never null, so the dashboard can go through them: an interface with nothing newer
-	// than since has no samples, not null ones.
 	v := View{Interfaces: []Interface{}, Samples: map[string][]Sample{}, Processes: orEmpty(m.talkers), Hosts: orEmpty(m.hosts), Connections: m.conns, Since: m.since}
 	for _, st := range m.ifaces {
 		v.Interfaces = append(v.Interfaces, st.info)
@@ -372,7 +341,6 @@ func (m *Meter) View(since float64) View {
 		})
 		v.Samples[st.info.Name] = orEmpty(st.samples[i:])
 	}
-	// The default route first, then real interfaces before virtual ones, then by name.
 	slices.SortFunc(v.Interfaces, func(a, b Interface) int {
 		rank := func(i Interface) int {
 			switch {
@@ -402,9 +370,6 @@ func (m *Meter) View(since float64) View {
 	return v
 }
 
-// ---------- reading the machine ----------
-
-// readProcNetDev parses /proc/net/dev.
 func readProcNetDev() (map[string]Counters, error) {
 	data, err := os.ReadFile("/proc/net/dev")
 	if err != nil {
@@ -413,8 +378,6 @@ func readProcNetDev() (map[string]Counters, error) {
 	return ParseProcNetDev(data), nil
 }
 
-// ParseProcNetDev reads the kernel's interface table: receive bytes, packets, errs, drop … then the
-// same for transmit.
 func ParseProcNetDev(data []byte) map[string]Counters {
 	out := map[string]Counters{}
 	sc := bufio.NewScanner(bytes.NewReader(data))
@@ -437,7 +400,6 @@ func describe(name string) (up, virtual bool, speed int) {
 	base := filepath.Join("/sys/class/net", name)
 	state, _ := os.ReadFile(filepath.Join(base, "operstate"))
 	s := strings.TrimSpace(string(state))
-	// Loopback and many tunnels report "unknown"; they are up whenever they exist.
 	up = s == "up" || s == "unknown"
 	if _, err := os.Stat(filepath.Join(base, "device")); err != nil {
 		virtual = true
@@ -450,7 +412,6 @@ func describe(name string) (up, virtual bool, speed int) {
 	return up, virtual, speed
 }
 
-// defaultInterface is the interface of the IPv4 default route.
 func defaultInterface() string {
 	data, err := os.ReadFile("/proc/net/route")
 	if err != nil {
@@ -464,8 +425,6 @@ func defaultInterface() string {
 	return ""
 }
 
-// identify names a process by its command (the kernel's own name stops at 15 characters) and finds
-// the systemd service it belongs to from its cgroup.
 func identify(pid int, comm string) (name, unit string) {
 	name = comm
 	if len(comm) >= 15 {
@@ -487,7 +446,6 @@ func identify(pid int, comm string) (name, unit string) {
 	return name, unit
 }
 
-// readSockets lists established TCP connections off this machine with their byte counters.
 func readSockets(ctx context.Context) ([]Socket, error) {
 	out, err := exec.CommandContext(ctx, "ss", "-tinpH", "state", "established").Output()
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 func TestAppearance(t *testing.T) {
 	m := newManaged(t)
 
-	// Until it is chosen, the dashboard has the dot matrix at comfortable density.
 	code, body := m.send(t, http.MethodGet, "/api/appearance", "")
 	if a := body["appearance"].(map[string]any); code != http.StatusOK || a["style"] != "matrix" || a["density"] != "comfortable" || a["charts"] != "" || a["css"] != "" {
 		t.Fatalf("default: %d %v", code, body)
@@ -25,7 +24,6 @@ func TestAppearance(t *testing.T) {
 		t.Fatalf("the config carries the look: %v", a)
 	}
 
-	// Before signing in, the sign-in page gets the style but not the owner's CSS.
 	_, cfg = m.send(t, http.MethodGet, "/api/config", "", "X-Auth-Token", "")
 	if a := cfg["appearance"].(map[string]any); a["style"] != "cards" || a["css"] != "" {
 		t.Fatalf("signed out: %v", a)

@@ -1,9 +1,5 @@
 package remote
 
-// A server can also be just an SSH login, for a machine without the agent: Nightjar shows whether its
-// SSH port answers, lists the checks that belong to it, and can log in to test or reboot it. It has
-// no readings and raises no alerts of its own; its checks do that.
-
 import (
 	"cmp"
 	"context"
@@ -15,12 +11,10 @@ import (
 	"time"
 )
 
-// KindSSH is a server watched through nothing but its SSH login.
 const KindSSH = "ssh"
 
 func (h Host) isSSHOnly() bool { return h.Kind == KindSSH }
 
-// AddSSHServer watches a server through its SSH login alone. Its SSH port must answer first.
 func (m *Monitor) AddSSHServer(ctx context.Context, name string, login SSH) (State, error) {
 	c, err := m.NormalizeSSH(ctx, login)
 	if err != nil {
@@ -59,7 +53,6 @@ func (m *Monitor) AddSSHServer(ctx context.Context, name string, login SSH) (Sta
 	return st, nil
 }
 
-// Rename gives an SSH-only server a new name; its address and login change under SSH.
 func (m *Monitor) Rename(id, name string) (State, error) {
 	name = strings.TrimSpace(name)
 	if err := validName(name); err != nil {
@@ -78,7 +71,6 @@ func (m *Monitor) Rename(id, name string) (State, error) {
 	return e.state(History), nil
 }
 
-// dialSSH says whether something accepts connections on a login's SSH port.
 func (m *Monitor) dialSSH(ctx context.Context, c SSH) error {
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port)))
@@ -89,7 +81,6 @@ func (m *Monitor) dialSSH(ctx context.Context, c SSH) error {
 	return nil
 }
 
-// pollSSH takes in one try of an SSH-only server's port.
 func (m *Monitor) pollSSH(ctx context.Context, e *entry, h Host) {
 	err := m.dialSSH(ctx, *h.SSH)
 	if ctx.Err() != nil {

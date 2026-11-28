@@ -26,7 +26,6 @@ import (
 
 var origin = discord.Origin{Host: "nas", DashboardURL: "https://monitor.example.com"}
 
-// capture is an HTTP endpoint that records the last request and answers with status.
 type capture struct {
 	*httptest.Server
 	mu     sync.Mutex
@@ -119,8 +118,6 @@ func TestFailuresAreReported(t *testing.T) {
 	}
 }
 
-// A redirect that would turn the POST into a GET (as http:// to https:// often does) is a failure
-// naming where it points, not a "sent" alert that never arrived; 307 and 308 keep the body.
 func TestRedirectsThatDropTheAlertFail(t *testing.T) {
 	var posts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +159,6 @@ func TestRedirectsThatDropTheAlertFail(t *testing.T) {
 	}
 }
 
-// fakeSMTP accepts one message and returns its DATA.
 func fakeSMTP(t *testing.T) (port int, data <-chan string) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -236,7 +232,6 @@ func TestEmail(t *testing.T) {
 	}
 }
 
-// decodeEmail is a message's headers and its parts' headers and decoded bodies, as one text.
 func decodeEmail(t *testing.T, raw string) string {
 	t.Helper()
 	m, err := mail.ReadMessage(strings.NewReader(raw))
@@ -254,7 +249,7 @@ func decodeEmail(t *testing.T, raw string) string {
 		if err != nil {
 			break
 		}
-		body, _ := io.ReadAll(p) // the reader undoes quoted-printable
+		body, _ := io.ReadAll(p)
 		fmt.Fprintf(&b, "Content-Type: %s\n%s\n", p.Header.Get("Content-Type"), body)
 	}
 	return b.String()
@@ -281,7 +276,6 @@ func TestLongEmailsKeepShortLines(t *testing.T) {
 	}
 }
 
-// A Telegram message cut to its limit is still well-formed HTML.
 func TestLongTelegramMessagesStayWellFormed(t *testing.T) {
 	srv := newCapture(t)
 	defer func(api string) { notify.TelegramAPI = api }(notify.TelegramAPI)
@@ -327,8 +321,6 @@ func TestSlackTextCannotMentionOrLink(t *testing.T) {
 	}
 }
 
-// A failed request's URL holds the secret (Telegram's bot token, a webhook's URL); it never reaches
-// the error that is kept and shown.
 func TestNetworkErrorsHideTheURL(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	dead := "http://" + ln.Addr().String()

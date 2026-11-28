@@ -56,15 +56,11 @@ func TestDiscoverAndReplace(t *testing.T) {
 	if last := calls[len(calls)-1]; last != "DELETE /sonarr/api/v3/queue/5?removeFromClient=true&blocklist=true&skipRedownload=false" {
 		t.Fatalf("replace: %s", last)
 	}
-	// Settings win over what is found.
 	if c := arr.Connect("sonarr", "http://elsewhere:8989", "k"); c == nil {
 		t.Fatal("set by hand")
 	}
 }
 
-// Only a plain config.xml belonging to root, Nightjar's account or the app's own account is
-// believed: one someone else wrote could point the cleanup at a fake Sonarr. A FIFO in its place
-// does not hang the search, and a symlink is not followed.
 func TestDiscoverTrustsOnlyTheAppsOwnConfig(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root to give files to other accounts")
@@ -102,14 +98,12 @@ func TestDiscoverTrustsOnlyTheAppsOwnConfig(t *testing.T) {
 			t.Fatalf("hung on %+v", c)
 		}
 	}
-	// The app's own account may own it.
 	arr.ConfigPaths = func(string) []arr.Candidate { return []arr.Candidate{{Path: foreign, User: "nobody"}} }
 	if f, ok := arr.Discover("sonarr"); !ok || f.From != foreign {
 		t.Fatalf("the app's own config: %+v %v", f, ok)
 	}
 }
 
-// An answer bigger than the most read says so, rather than failing as broken JSON.
 func TestTooLargeAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `[{"id":1,"title":"`+strings.Repeat("x", 2000)+`"}]`)

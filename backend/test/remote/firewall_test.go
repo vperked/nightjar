@@ -42,12 +42,10 @@ func TestAnAgentsFirewallIsManagedThroughIt(t *testing.T) {
 	if err != nil || len(v.Firewall.Rules) != 1 || v.Firewall.Rules[0].Source != "203.0.113.0/24" {
 		t.Fatalf("add: %+v %v", v, err)
 	}
-	// The agent's refusal comes back in its words.
 	var ae *remote.AgentError
 	if _, err := m.AddFirewallRule(ctx, h.ID, firewall.Rule{Action: "block"}); !errors.As(err, &ae) || !strings.Contains(err.Error(), "cut this machine off") {
 		t.Fatalf("refused: %v", err)
 	}
-	// The whole firewall goes through the agent: a second rule, edited, paused, moved; the default.
 	if !v.Firewall.Full || len(v.Firewall.Open) == 0 || v.Firewall.Open[len(v.Firewall.Open)-1].Port != 9101 {
 		t.Fatalf("a full firewall that keeps the agent's port open: %+v", v.Firewall)
 	}
@@ -92,7 +90,6 @@ func TestAnOldAgentIsSaidToBeTooOld(t *testing.T) {
 	ctx := context.Background()
 	s := agent.NewSampler("test")
 	s.Sample(ctx)
-	// An agent from before it managed firewalls: readings, and 404 for the rest.
 	readings := agent.Handler(s, token, nil, true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == agent.Path {
@@ -112,8 +109,6 @@ func TestAnOldAgentIsSaidToBeTooOld(t *testing.T) {
 	}
 }
 
-// An agent from before the whole firewall has rules but not the calls to edit, order or set the
-// default; Go's mux answers 405 where the path is there for another method.
 func TestAnAgentWithoutTheWholeFirewallIsSaidToBeTooOld(t *testing.T) {
 	ctx := context.Background()
 	s := agent.NewSampler("test")

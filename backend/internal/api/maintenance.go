@@ -15,7 +15,6 @@ func (s *Server) maintenanceList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"windows": s.ctx.Maintenance.List(), "upcoming": s.ctx.Maintenance.Upcoming(now, 14)})
 }
 
-// saveMaintenance adds a window (POST) or replaces one (PUT /{id}).
 func (s *Server) saveMaintenance(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Maintenance == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("Maintenance windows are not available"))
@@ -55,8 +54,6 @@ func (s *Server) deleteMaintenance(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// publicMaintenance is the windows shown on the status page that are on now or begin within a
-// week, with the public names of what they cover.
 func (s *Server) publicMaintenance() []map[string]any {
 	out := []map[string]any{}
 	names := s.publicNames()
@@ -70,7 +67,6 @@ func (s *Server) publicMaintenance() []map[string]any {
 				covers = append(covers, n)
 			}
 		}
-		// A window over checks none of which are on the page is no business of visitors.
 		if len(o.Window.Checks) > 0 && len(covers) == 0 {
 			continue
 		}
@@ -79,7 +75,6 @@ func (s *Server) publicMaintenance() []map[string]any {
 	return out
 }
 
-// containers lists Docker's containers, for the check form.
 func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()

@@ -1,8 +1,5 @@
 import type { ReactNode } from 'react';
 
-// A Settings group: an icon, a name and a line saying what it covers, then its settings. The page's
-// sidebar uses the same icons.
-
 const ICONS: Record<string, string> = {
   Account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20a8 8 0 0 1 16 0',
   Viewers: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',

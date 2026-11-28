@@ -1,9 +1,5 @@
 package remote
 
-// Agents follow the dashboard's own build. After a poll shows an agent on another build, the dashboard
-// sends it its own for that processor, over the HTTPS the agent's token pins, at most once an hour
-// for each agent. The agent checks the build and restarts on it (see agent.UpdatePath).
-
 import (
 	"bytes"
 	"context"
@@ -20,27 +16,20 @@ import (
 	"nightjar/internal/discord"
 )
 
-// updateEvery is how often an agent that is behind is offered the dashboard's build.
 const updateEvery = time.Hour
 
-// busyRetry is how soon an agent busy updating its server is offered the build again.
 const busyRetry = 5 * time.Minute
 
-// agentBusyError is an agent turning its update down while it updates something on its server.
 type agentBusyError struct{ what string }
 
 func (e *agentBusyError) Error() string { return "busy updating " + e.what }
 
-// AgentUpdate is what the dashboard knows about keeping one agent on its build, for its page.
 type AgentUpdate struct {
-	// State is "current", "updating", "updated", "failed", or "manual" for an agent that cannot
-	// update itself until it is reinstalled.
 	State  string  `json:"state"`
 	Detail string  `json:"detail,omitempty"`
 	At     float64 `json:"at,omitempty"`
 }
 
-// loadBuild is the dashboard's agent build for an architecture, with its hash.
 func (m *Monitor) loadBuild(arch string) ([]byte, string, error) {
 	if m.opt.AgentBuild != nil {
 		return m.opt.AgentBuild(arch)
@@ -48,7 +37,6 @@ func (m *Monitor) loadBuild(arch string) ([]byte, string, error) {
 	return agentbin.Load(arch)
 }
 
-// buildHash is just the hash of that build, which is all checking an agent needs.
 func (m *Monitor) buildHash(arch string) (string, error) {
 	if m.opt.AgentBuild != nil {
 		_, h, err := m.opt.AgentBuild(arch)
@@ -57,19 +45,17 @@ func (m *Monitor) buildHash(arch string) (string, error) {
 	return agentbin.Hash(arch)
 }
 
-// considerUpdate looks at a poll's readings and, when the agent is behind, sends it the dashboard's
-// build in the background. Called with m.mu held.
 func (m *Monitor) considerUpdateLocked(e *entry, r *agent.Readings) {
 	if m.opt.AutoUpdate != nil && !m.opt.AutoUpdate() {
 		return
 	}
 	arch := r.System.Architecture
 	if arch == "" {
-		return // an agent too old to say which processor it has
+		return
 	}
 	hash, err := m.buildHash(arch)
 	if err != nil {
-		return // this dashboard carries no build for it
+		return
 	}
 	switch {
 	case r.Build == hash:
@@ -101,8 +87,6 @@ func (m *Monitor) pushUpdate(e *entry, h Host, arch string) {
 	var busy *agentBusyError
 	switch {
 	case errors.As(err, &busy):
-		// It is updating its server's software, which a restart would cut off: tried again in a few
-		// minutes rather than the hour a failure waits.
 		e.update = AgentUpdate{State: "updating", Detail: "Waiting for it to finish " + busy.what + " first.", At: now}
 		e.updateTried = m.opt.Now().Add(busyRetry - updateEvery)
 		log.Info("Agent busy updating; its own update waits", "name", h.Name, "updating", busy.what)
@@ -130,7 +114,6 @@ func (m *Monitor) sendBuild(h Host, arch string) error {
 	req.Header.Set("Authorization", "Bearer "+h.Token)
 	req.Header.Set(agent.BuildHeader, hash)
 	req.Header.Set("Content-Type", "application/octet-stream")
-	// The readings client gives up after a few seconds; a build takes longer.
 	c := *m.client(h.Address, h.Token)
 	c.Timeout = 5 * time.Minute
 	resp, err := c.Do(req)
@@ -149,8 +132,6 @@ func (m *Monitor) sendBuild(h Host, arch string) error {
 	return nil
 }
 
-// attackLocked alerts once when an agent reports its server under attack, and again when it is over.
-// They go to the Attacks area, wherever the server's other alerts go.
 func (m *Monitor) attackLocked(e *entry, a *ddos.View) {
 	const key = "attack"
 	_, known := e.problems[key]

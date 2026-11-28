@@ -21,12 +21,9 @@ import (
 	"nightjar/internal/discord"
 )
 
-// ---------- ntfy ----------
-
 var ntfyPriority = map[discord.Severity]int{discord.Info: 2, discord.OK: 3, discord.Warning: 4, discord.Critical: 5}
 var ntfyTags = map[discord.Severity]string{discord.Info: "information_source", discord.OK: "white_check_mark", discord.Warning: "warning", discord.Critical: "rotating_light"}
 
-// NewNtfy publishes to an ntfy topic URL such as https://ntfy.sh/my-alerts, with an optional access token.
 func NewNtfy(topicURL, token string, origin discord.Origin) (Channel, error) {
 	u, err := url.Parse(strings.TrimRight(topicURL, "/"))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.Trim(u.Path, "/") == "" {
@@ -36,7 +33,6 @@ func NewNtfy(topicURL, token string, origin discord.Origin) (Channel, error) {
 	u.Path = strings.TrimSuffix(u.Path, "/"+topic)
 	server := u.String()
 	return newBase("ntfy", func(a Alert) (*http.Request, error) {
-		// JSON publishing keeps emoji and accents out of HTTP headers.
 		req, err := jsonRequest(server+"/", map[string]any{
 			"topic":    topic,
 			"title":    a.Title,
@@ -53,12 +49,8 @@ func NewNtfy(topicURL, token string, origin discord.Origin) (Channel, error) {
 	}), nil
 }
 
-// ---------- Telegram ----------
-
-// TelegramAPI is the Bot API base URL; tests point it at a fake server.
 var TelegramAPI = "https://api.telegram.org"
 
-// NewTelegram sends through a bot (token from @BotFather) to a chat, group or channel ID.
 func NewTelegram(botToken, chatID string, origin discord.Origin) (Channel, error) {
 	if botToken == "" || chatID == "" {
 		return nil, errors.New("telegram needs both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
@@ -74,16 +66,12 @@ func NewTelegram(botToken, chatID string, origin discord.Origin) (Channel, error
 	}), nil
 }
 
-// telegramLimit is how many characters a Telegram message may have, counted after its HTML is parsed.
 const telegramLimit = 4096
 
-// telegramText renders an alert as Telegram HTML within telegramLimit. The description and field
-// values are cut before they are escaped and marked up, so no tag or entity is ever cut in half.
 func telegramText(a Alert, origin discord.Origin) string {
 	runes := utf8.RuneCountInString
 	title := discord.Truncate(a.Title, 256)
 	footer := origin.Footer(a.Category)
-	// What is left for the description and fields, counting their raw text: markup only shortens it.
 	room := telegramLimit - runes(title) - runes(footer) - 16
 	desc := discord.Truncate(a.Description, max(0, room))
 	room -= runes(desc) + 2
@@ -114,15 +102,10 @@ func telegramText(a Alert, origin discord.Origin) string {
 	)
 }
 
-// ---------- Slack ----------
-
-// NewSlack posts to a Slack incoming webhook.
 func NewSlack(webhookURL string, origin discord.Origin) (Channel, error) {
 	if u, err := url.Parse(webhookURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, errors.New("SLACK_WEBHOOK must be an incoming webhook URL (https://hooks.slack.com/…)")
 	}
-	// Slack reads <!channel>, <@user> and <url|label> in text as commands, so alert text (which
-	// can hold a torrent's or container's name) has &, < and > escaped before anything else.
 	escape := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
 	mrkdwn := func(s string) string { return boldRE.ReplaceAllString(escape(s), "*$1*") }
 	return newBase("Slack", func(a Alert) (*http.Request, error) {
@@ -131,7 +114,7 @@ func NewSlack(webhookURL string, origin discord.Origin) (Channel, error) {
 			fields = append(fields, map[string]any{"title": escape(f.Name), "value": mrkdwn(f.Value), "short": f.Inline})
 		}
 		return jsonRequest(webhookURL, map[string]any{
-			"text": a.Severity.Emoji() + " " + escape(a.Title), // shown in notifications
+			"text": a.Severity.Emoji() + " " + escape(a.Title),
 			"attachments": []map[string]any{{
 				"color":      fmt.Sprintf("#%06X", a.Severity.Color()),
 				"title":      escape(a.Title),
@@ -145,9 +128,6 @@ func NewSlack(webhookURL string, origin discord.Origin) (Channel, error) {
 	}), nil
 }
 
-// ---------- generic webhook ----------
-
-// NewWebhook POSTs each alert as JSON to any URL, for home automation or custom tooling.
 func NewWebhook(endpoint string, origin discord.Origin) (Channel, error) {
 	if u, err := url.Parse(endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("ALERT_WEBHOOK_URL must be an http(s) URL, got %q", endpoint)
@@ -170,9 +150,6 @@ func NewWebhook(endpoint string, origin discord.Origin) (Channel, error) {
 	}), nil
 }
 
-// ---------- email ----------
-
-// SMTP is an email server and the addresses alerts go between.
 type SMTP struct {
 	Host, Username, Password, From string
 	Port                           int
@@ -186,7 +163,6 @@ type email struct {
 	breaker *discord.CircuitBreaker
 }
 
-// NewEmail sends alerts by SMTP: implicit TLS on port 465, STARTTLS elsewhere when offered.
 func NewEmail(cfg SMTP, origin discord.Origin) (Channel, error) {
 	switch {
 	case cfg.Host == "":
@@ -214,7 +190,6 @@ func (e *email) message(a Alert) []byte {
 	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\n", e.cfg.From, strings.Join(e.cfg.To, ", "), subject, a.Time.Format(time.RFC1123Z))
 	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
 
-	// Both parts are quoted-printable, which keeps every line well under SMTP's 998-octet limit.
 	part := func(contentType, body string) {
 		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", boundary, contentType)
 		qp := quotedprintable.NewWriter(&b)
@@ -296,10 +271,6 @@ func (e *email) send(msg []byte) error {
 	return c.Quit()
 }
 
-// ---------- from settings ----------
-
-// FromSettings builds every channel besides Discord that cfg has settings for. A channel whose
-// settings are incomplete or invalid is left out and reported in problems.
 func FromSettings(cfg config.Settings, origin discord.Origin) (channels []Channel, problems []error) {
 	add := func(c Channel, err error) {
 		if err != nil {
@@ -334,14 +305,8 @@ func FromSettings(cfg config.Settings, origin discord.Origin) (channels []Channe
 	return channels, problems
 }
 
-// ---------- plugins ----------
-
-// PluginWait is how long an alert waits for a plugin's program before giving up on it (the program
-// may run on to its own timeout); tests shorten it. Alerts are sent from the monitoring loop, which
-// a slow plugin must not hold up.
 var PluginWait = 20 * time.Second
 
-// plugin hands each alert to a plugin's program, which delivers it however it likes.
 type plugin struct {
 	delivery
 	name    string
@@ -350,7 +315,6 @@ type plugin struct {
 	breaker *discord.CircuitBreaker
 }
 
-// NewPlugin is a channel for a plugin that provides notify. send runs the plugin with the alert.
 func NewPlugin(name string, send func(payload map[string]any) error, origin discord.Origin) Channel {
 	return &plugin{name: name, send: send, origin: origin, breaker: discord.NewCircuitBreaker(5, time.Minute, 2).Named(name)}
 }

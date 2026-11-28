@@ -17,8 +17,6 @@ func set(t *testing.T, s *config.Settings, key, value string) error {
 	return nil
 }
 
-// The status page's domain goes into nginx and certbot as it is, so only a plain host name is taken;
-// a pasted address is trimmed to one.
 func TestStatusPageDomainTakesOnlyAHostName(t *testing.T) {
 	var s config.Settings
 	for in, want := range map[string]string{"status.example.com": "status.example.com", "https://Status.Example.com/": "status.example.com", "": ""} {

@@ -11,20 +11,16 @@ import (
 
 const pressureCheckInterval = 5
 
-// logCleanup trims oversized logs every few cycles, more often under disk pressure.
 type logCleanup struct {
 	handler
 	counter   int
 	lastAlert map[string]float64
-	// cleaned is each log trimmed while it stays a candidate, with its size just after. Under
-	// pressure every log stays a candidate, so one that grows past that size is trimmed again.
-	cleaned map[string]int64
+	cleaned   map[string]int64
 }
 
 func (h *logCleanup) check(s *Snapshot) {
 	cfg := h.ctx.Cfg
 	h.counter++
-	// The pressure that matters is on the filesystem the logs are on (see logsPercent).
 	percent := logsPercent(h.ctx, s)
 	interval := cfg.LogCheckInterval
 	if percent >= cfg.DiskCleanupThreshold {
@@ -88,8 +84,6 @@ func (h *logCleanup) cleanOne(path string, s *Snapshot, aggressive bool) (discor
 	if !ok || (!aggressive && current.Size <= logs.ThresholdBytes) {
 		return discord.CleanedLog{}, false
 	}
-	// Outside pressure a log still over the threshold after its trim (a journal's active files
-	// cannot be vacuumed) is left alone; under pressure one that regrows is trimmed again.
 	if after, done := h.cleaned[path]; done && (!aggressive || current.Size <= after) {
 		return discord.CleanedLog{}, false
 	}

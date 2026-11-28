@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ const hdd = `{"smartctl":{"exit_status":0},"model_name":"WDC WD80EFAX","serial_n
 
 const nvme = `{"smartctl":{"exit_status":0},"model_name":"WDC PC SN530","serial_number":"N1","user_capacity":{"bytes":512110190592},
 "smart_status":{"passed":true},"temperature":{"current":54},"power_on_time":{"hours":19633},
-"nvme_smart_health_information_log":{"critical_warning":0,"available_spare":100,"available_spare_threshold":10,"percentage_used":214,"media_errors":0,"unsafe_shutdowns":330}}`
+"nvme_smart_health_information_log":{"critical_warning":0,"available_spare":100,"available_spare_threshold":10,"percentage_used":220,"data_units_written":2772796635,"media_errors":0,"unsafe_shutdowns":330}}`
 
 const asleep = `{"smartctl":{"exit_status":2,"messages":[{"string":"Device is in STANDBY mode, exit(2)","severity":"information"}]}}`
 
@@ -49,8 +50,46 @@ func TestReadsAndAssessesDrives(t *testing.T) {
 	if !sda.Rotational || *sda.Reallocated != 8 || sda.Health != "warning" || sda.Problems[0] != "8 reallocated sectors" {
 		t.Fatalf("hdd: %+v", sda)
 	}
-	if nv.Rotational || *nv.PercentUsed != 214 || nv.Health != "warning" || !strings.Contains(nv.Problems[0], "214% of its rated write endurance") {
+	if nv.Rotational || *nv.PercentUsed != 220 || nv.Health != "good" || len(nv.Problems) != 0 {
 		t.Fatalf("nvme: %+v", nv)
+	}
+	if len(nv.Notes) != 1 || !strings.Contains(nv.Notes[0], "220% of its rated endurance, by the drive's own estimate") {
+		t.Fatalf("nvme notes: %q", nv.Notes)
+	}
+	if nv.BytesWritten == nil || *nv.BytesWritten != 2772796635*512000 {
+		t.Fatalf("bytes written: %v", nv.BytesWritten)
+	}
+}
+
+func TestWearPastItsRating(t *testing.T) {
+	yes := true
+	i := func(v int) *int { return &v }
+	n := func(v int64) *int64 { return &v }
+	cases := []struct {
+		name   string
+		d      smart.Drive
+		health string
+		say    string
+	}{
+		{"within its rating", smart.Drive{Passed: &yes, CriticalWarning: i(0), PercentUsed: i(60), AvailableSpare: i(100), SpareThreshold: i(10), MediaErrors: n(0)}, "good", ""},
+		{"past it, all spare left", smart.Drive{Passed: &yes, CriticalWarning: i(0), PercentUsed: i(220), AvailableSpare: i(100), SpareThreshold: i(10), MediaErrors: n(0)}, "good", ""},
+		{"past it, spare falling", smart.Drive{Passed: &yes, CriticalWarning: i(0), PercentUsed: i(220), AvailableSpare: i(94), SpareThreshold: i(10), MediaErrors: n(0)}, "warning", "spare capacity is down to 94%"},
+		{"past it, media errors", smart.Drive{Passed: &yes, CriticalWarning: i(0), PercentUsed: i(150), AvailableSpare: i(100), SpareThreshold: i(10), MediaErrors: n(3)}, "warning", "media errors: plan to replace it"},
+	}
+	for _, c := range cases {
+		smart.Assess(&c.d, limits)
+		if c.d.Health != c.health {
+			t.Errorf("%s: %s %q", c.name, c.d.Health, c.d.Problems)
+		}
+		if got := smart.WearWarning(c.d); (c.say == "") != (got == "") || !strings.Contains(got, c.say) {
+			t.Errorf("%s: %q", c.name, got)
+		}
+		if c.say != "" && !slices.Contains(c.d.Problems, smart.WearWarning(c.d)) {
+			t.Errorf("%s: the warning is among its problems: %q", c.name, c.d.Problems)
+		}
+		if past := *c.d.PercentUsed >= 100; past != (len(c.d.Notes)+len(c.d.Problems) > 0) || (c.say != "" && len(c.d.Notes) > 0) {
+			t.Errorf("%s: notes %q, problems %q", c.name, c.d.Notes, c.d.Problems)
+		}
 	}
 }
 
@@ -65,7 +104,6 @@ func TestSleepingDiskKeepsItsLastReading(t *testing.T) {
 		t.Fatalf("asleep: %+v", sda)
 	}
 
-	// After a restart, the saved reading stands in until the disk wakes.
 	fresh := smart.NewReader()
 	fresh.Run = f.run
 	fresh.Restore(drives)
@@ -117,7 +155,6 @@ func TestADriveThatStopsAnsweringIsNotAsleep(t *testing.T) {
 	r := smart.NewReader()
 	r.Run = f.run
 	r.Read(context.Background(), time.Unix(1000, 0), limits)
-	// Exit bit 2 is also "device open failed"; only a standby message means asleep.
 	f.sda = `{"smartctl":{"exit_status":2,"messages":[{"string":"Smartctl open device: /dev/sda [SAT] failed: No such device","severity":"error"}]}}`
 	drives, _ := r.Read(context.Background(), time.Unix(2000, 0), limits)
 	sda := drives[0]
@@ -145,10 +182,6 @@ func TestDrivesBehindARaidControllerAreKeptApart(t *testing.T) {
 	}
 }
 
-// A drive the scan stops finding, which is how a failing disk often goes (it drops off the bus), is
-// kept with its last reading and marked missing, not dropped without a word; found again, it is not.
-// One found under another device name after a reboot is not missing, and one taken out for good is
-// forgotten after a week.
 func TestADriveThatDisappearsIsMarkedMissing(t *testing.T) {
 	scan := `{"devices":[{"name":"/dev/sda","type":"sat"},{"name":"/dev/nvme0","type":"nvme"}]}`
 	f := &fake{sda: hdd, nvme: nvme}
@@ -169,20 +202,16 @@ func TestADriveThatDisappearsIsMarkedMissing(t *testing.T) {
 	if sda.Device != "/dev/sda" || sda.Missing != 2000 || !strings.Contains(sda.Error, "no longer found") || sda.Health != "warning" || sda.Checked != 1000 || sda.Model != "WDC WD80EFAX" {
 		t.Fatalf("missing: %+v", sda)
 	}
-	// Still gone: it keeps the time it went missing.
 	drives, _ = r.Read(context.Background(), time.Unix(3000, 0), limits)
 	if len(drives) != 2 || drives[1].Missing != 2000 {
 		t.Fatalf("still missing: %+v", drives)
 	}
-	// Back: read again, not missing.
 	scan = `{"devices":[{"name":"/dev/sda","type":"sat"},{"name":"/dev/nvme0","type":"nvme"}]}`
 	drives, _ = r.Read(context.Background(), time.Unix(4000, 0), limits)
 	if len(drives) != 2 || drives[0].Missing != 0 || drives[0].Error != "" || drives[0].Checked != 4000 {
 		t.Fatalf("back: %+v", drives)
 	}
 
-	// After a restart, the saved readings stand for the last scan; a drive that came back under
-	// another name is the same drive.
 	fresh := smart.NewReader()
 	fresh.Restore([]smart.Drive{{Device: "/dev/sdb", Type: "sat", Serial: "S1"}, {Device: "/dev/sdc", Type: "sat", Serial: "S9", Checked: 100}})
 	fresh.Run = r.Run
@@ -190,7 +219,6 @@ func TestADriveThatDisappearsIsMarkedMissing(t *testing.T) {
 	if len(drives) != 3 || drives[2].Device != "/dev/sdc" || drives[2].Missing != 5000 {
 		t.Fatalf("after a restart: %+v", drives)
 	}
-	// A week on, it is forgotten.
 	drives, _ = fresh.Read(context.Background(), time.Unix(5000+8*24*3600, 0), limits)
 	if len(drives) != 2 {
 		t.Fatalf("not forgotten: %+v", drives)

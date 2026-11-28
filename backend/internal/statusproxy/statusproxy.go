@@ -1,7 +1,3 @@
-// Package statusproxy puts the public status page on a domain of its own through nginx: it writes a
-// site that forwards the domain to Nightjar, checks nginx takes it, reloads nginx, and asks certbot
-// for an HTTPS certificate. Each step reports how it went; a site nginx will not take is removed
-// again, so a mistake never leaves nginx unable to start.
 package statusproxy
 
 import (
@@ -19,38 +15,29 @@ import (
 	"nightjar/internal/config"
 )
 
-// Marker opens every site Nightjar writes. A file without it is someone else's and is never
-// overwritten or removed.
 const Marker = "# Written by Nightjar for its public status page."
 
-// Step is one thing done, and how it went.
 type Step struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
 }
 
-// Runner runs a command and returns what it printed.
 type Runner func(ctx context.Context, name string, args ...string) (string, error)
 
-// Exec runs commands for real.
 func Exec(ctx context.Context, name string, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
-// Options say where nginx keeps its sites and how to reach Nightjar. Zero values are the usual
-// Debian and Ubuntu layout and real commands.
 type Options struct {
-	Domain string
-	Port   int    // Nightjar's own port on this machine
-	Email  string // for Let's Encrypt's expiry warnings; empty registers without one
-	// NginxDir holds sites-available and sites-enabled, or conf.d.
+	Domain   string
+	Port     int
+	Email    string
 	NginxDir string
 	Run      Runner
 	LookPath func(string) (string, error)
-	// IsRoot reports whether nginx's files may be changed; tests stand in for root.
-	IsRoot func() bool
+	IsRoot   func() bool
 }
 
 func (o *Options) fill() {
@@ -68,8 +55,6 @@ func (o *Options) fill() {
 	}
 }
 
-// Site is the server block that forwards the domain to Nightjar. It passes the Host on, which is
-// how Nightjar knows to show the status page there and nothing else.
 func Site(domain string, port int) string {
 	return fmt.Sprintf(`%s
 # Nightjar may rewrite or remove this file; certbot adds its HTTPS part below.
@@ -90,8 +75,6 @@ server {
 `, Marker, domain, port)
 }
 
-// paths are where the site's file goes, and the link that enables it (empty for conf.d, where a
-// file is enabled by being there).
 func (o Options) paths() (file, link string) {
 	name := "nightjar-status-" + o.Domain + ".conf"
 	if dirExists(filepath.Join(o.NginxDir, "sites-available")) && dirExists(filepath.Join(o.NginxDir, "sites-enabled")) {
@@ -105,17 +88,15 @@ func dirExists(p string) bool {
 	return err == nil && info.IsDir()
 }
 
-// State is what is set up now for a domain.
 type State struct {
-	Nginx     bool   `json:"nginx"`     // nginx is installed
-	Certbot   bool   `json:"certbot"`   // certbot is installed
-	Installed bool   `json:"installed"` // Nightjar's site for the domain is in place
-	HTTPS     bool   `json:"https"`     // certbot has added HTTPS to it
+	Nginx     bool   `json:"nginx"`
+	Certbot   bool   `json:"certbot"`
+	Installed bool   `json:"installed"`
+	HTTPS     bool   `json:"https"`
 	File      string `json:"file,omitempty"`
-	Site      string `json:"site"` // the server block, to set up by hand instead
+	Site      string `json:"site"`
 }
 
-// Inspect says what is in place for o.Domain.
 func Inspect(o Options) State {
 	o.fill()
 	_, nginxErr := o.LookPath("nginx")
@@ -129,10 +110,8 @@ func Inspect(o Options) State {
 	return st
 }
 
-// serverNameRE finds the names a server block answers to.
 var serverNameRE = regexp.MustCompile(`(?m)^\s*server_name\s+([^;]+);`)
 
-// claimedBy names a site other than Nightjar's that already answers to domain, or "".
 func claimedBy(o Options, ours string) string {
 	var dirs []string
 	for _, d := range []string{"sites-enabled", "conf.d"} {
@@ -161,11 +140,8 @@ func claimedBy(o Options, ours string) string {
 	return ""
 }
 
-// ErrNotRoot is returned when Nightjar may not change nginx's configuration.
 var ErrNotRoot = errors.New("setting up nginx needs Nightjar to run as root")
 
-// Install writes and enables the site, checks it, reloads nginx and gets a certificate. It returns
-// what it did; err is set when it stopped part-way. A site nginx will not take is removed again.
 func Install(ctx context.Context, o Options) ([]Step, error) {
 	o.fill()
 	var steps []Step
@@ -192,7 +168,6 @@ func Install(ctx context.Context, o Options) ([]Step, error) {
 	if b, err := os.ReadFile(file); err == nil && !bytes.HasPrefix(b, []byte(Marker)) {
 		return fail("Write the site", fmt.Sprintf("%s exists and was not written by Nightjar; it is left alone.", file))
 	} else if err == nil && bytes.Contains(b, []byte("ssl_certificate")) {
-		// Already set up with HTTPS: rewriting it would drop certbot's part. Check and reload only.
 		steps = append(steps, Step{Name: "Write the site", OK: true, Detail: file + " is already in place, with HTTPS"})
 		return finish(ctx, o, steps, file, link, true)
 	}
@@ -214,8 +189,6 @@ func Install(ctx context.Context, o Options) ([]Step, error) {
 	return finish(ctx, o, steps, file, link, false)
 }
 
-// finish checks nginx's configuration (undoing the site if nginx refuses it), reloads nginx and,
-// unless the site has HTTPS already, runs certbot.
 func finish(ctx context.Context, o Options, steps []Step, file, link string, https bool) ([]Step, error) {
 	tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	out, err := o.Run(tctx, "nginx", "-t")
@@ -273,8 +246,6 @@ func reload(ctx context.Context, o Options) error {
 	return nil
 }
 
-// Remove takes Nightjar's site for o.Domain out and reloads nginx. The certificate, if any, stays
-// with certbot, which can delete it (certbot delete --cert-name domain).
 func Remove(ctx context.Context, o Options) ([]Step, error) {
 	o.fill()
 	if err := config.CheckHostName(o.Domain); err != nil {
@@ -305,7 +276,6 @@ func Remove(ctx context.Context, o Options) ([]Step, error) {
 	return append(steps, Step{Name: "Reload nginx", OK: true}), nil
 }
 
-// lastLines is the end of a command's output, which is where nginx and certbot say what went wrong.
 func lastLines(out string, n int) string {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) > n {

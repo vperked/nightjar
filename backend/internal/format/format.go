@@ -1,4 +1,3 @@
-// Package format renders byte counts, rates and durations the way alerts and logs show them.
 package format
 
 import (
@@ -8,7 +7,6 @@ import (
 
 const kb = 1024.0
 
-// Bytes formats a byte count in binary units (1 GB = 1024³ bytes), the units the settings use.
 func Bytes(n float64) string {
 	if n == 0 {
 		return "0 B"
@@ -22,7 +20,6 @@ func Bytes(n float64) string {
 	return fmt.Sprintf("%.2f EB", n)
 }
 
-// BytesPerSecond formats a transfer rate in binary units.
 func BytesPerSecond(n float64) string {
 	if n == 0 {
 		return "0 B/s"
@@ -36,7 +33,6 @@ func BytesPerSecond(n float64) string {
 	return fmt.Sprintf("%.2f PB/s", n)
 }
 
-// Megabytes formats a value already in MB, switching to GB at 1024.
 func Megabytes(v float64) string {
 	if v < kb {
 		return fmt.Sprintf("%.0f MB", v)
@@ -51,7 +47,6 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-// Duration renders seconds as "N days, N hours, N minutes".
 func Duration(seconds float64) string {
 	if seconds < 60 {
 		return fmt.Sprintf("%.1f seconds", seconds)

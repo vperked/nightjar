@@ -11,18 +11,8 @@ import { NetworkTabs, Seg } from '../components/ui';
 import { formatAgo, formatBytes } from '../format';
 import { useNow } from '../hooks/useNow';
 
-// The Tailscale page manages this machine's Tailscale, or a server's through its agent (?server=<id>):
-// connecting and logging in, the settings (exit node, subnet routes, Tailscale SSH, MagicDNS, shields
-// up, the machine's name), and the other machines on the tailnet. Using an exit node and shields up
-// can cut the dashboard off, so they go back by themselves after two minutes unless kept.
-//
-// It is quick to use: each machine's last answer is kept for the visit, so coming back shows it at
-// once while a fresh one is fetched; switches flip as soon as they are pressed and flip back only if
-// the change is refused; and nothing is fetched while the tab is hidden.
-
 type Action = 'up' | 'down' | 'logout';
 
-// TailscaleTarget is a machine's Tailscale; each call answers with it after.
 export interface TailscaleTarget {
   key: string;
   name: string;
@@ -53,7 +43,6 @@ const hostTarget = (h: { id: string; name: string }): TailscaleTarget => ({
   keep: (k) => api.keepHostTailscale(h.id, k),
 });
 
-// tidy fills in lists an answer may leave out, and notes how far the machine's clock is from ours.
 const tidy = (s: TailscaleState): TailscaleState => ({
   ...s,
   peers: (s.peers ?? []).map((p) => ({ ...p, ips: p.ips ?? [] })),
@@ -62,10 +51,8 @@ const tidy = (s: TailscaleState): TailscaleState => ({
   skew: s.now ? s.now - Date.now() / 1000 : 0,
 });
 
-// seen is each machine's last answer this visit, shown at once when the page comes back to it.
 const seen = new Map<string, TailscaleState>();
 
-// ipv4 is a machine's IPv4 address, else its first.
 const ipv4 = (n: TailscaleNode) => n.ips.find((ip) => !ip.includes(':')) ?? n.ips[0] ?? '';
 
 export function TailscalePage() {
@@ -101,20 +88,14 @@ export function TailscalePage() {
   );
 }
 
-// ---------- state ----------
-
 type Patch = Partial<TailscaleSettings>;
 
-// useTailscale is a machine's Tailscale as last read, kept fresh, and the ways to change it.
-// Settings changes go out one at a time, in order, and show at once: an answer that comes back while
-// later ones are still on their way has those laid over it, so a switch never flickers back.
 function useTailscale(target: TailscaleTarget) {
   const notify = useToast();
   const [st, setSt] = useState<TailscaleState | undefined>(() => seen.get(target.key));
   const [failed, setFailed] = useState('');
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState<Set<keyof TailscaleSettings>>(new Set());
-  // seq moves on with each change, so a read that went out before it cannot bring back the old state.
   const seq = useRef(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const ahead = useRef<Patch[]>([]);
@@ -131,7 +112,7 @@ function useTailscale(target: TailscaleTarget) {
   );
 
   const reload = useCallback(() => {
-    if (ahead.current.length) return; // the change on its way answers with the state after it
+    if (ahead.current.length) return;
     const at = seq.current;
     target.load().then(
       (s) => seq.current === at && show(s),
@@ -140,9 +121,6 @@ function useTailscale(target: TailscaleTarget) {
   }, [target, show]);
 
   useEffect(reload, [reload]);
-  // Read again now and then, but not while the tab is hidden: machines come and go, and a login
-  // finishes in another tab. Often while a login link waits to be opened, so the page moves on as
-  // soon as it has been.
   const waiting = !!st?.auth_url && !st.logged_in;
   useEffect(() => {
     const tick = () => document.visibilityState === 'visible' && reload();
@@ -154,14 +132,12 @@ function useTailscale(target: TailscaleTarget) {
       document.removeEventListener('visibilitychange', back);
     };
   }, [reload, waiting]);
-  // A change not kept in time goes back on the machine by itself: read it again once it has.
   useEffect(() => {
     if (!st?.pending) return;
     const t = window.setTimeout(reload, Math.max(0, (st.pending.until - (st.skew ?? 0)) * 1000 - Date.now()) + 1500);
     return () => window.clearTimeout(t);
   }, [st?.pending, st?.skew, reload]);
 
-  // act runs a change that is not a setting (logging in, connecting, keeping), shown once it is done.
   const act = async (change: (t: TailscaleTarget) => Promise<TailscaleState>, ok?: { title: string; body?: string }) => {
     setBusy(true);
     seq.current++;
@@ -177,7 +153,6 @@ function useTailscale(target: TailscaleTarget) {
     }
   };
 
-  // set changes settings, shown at once. A risky one brings up the banner asking to keep it.
   const set = (patch: Patch) => {
     seq.current++;
     ahead.current.push(patch);
@@ -210,8 +185,6 @@ function useTailscale(target: TailscaleTarget) {
 }
 
 type TS = ReturnType<typeof useTailscale>;
-
-// ---------- the page ----------
 
 export function TailscaleManager({ target }: { target: TailscaleTarget }) {
   const ts = useTailscale(target);
@@ -285,7 +258,6 @@ function NotInstalled({ name }: { name: string }) {
   );
 }
 
-// TailnetMark is a small mesh of machines, for the empty and logged-out states.
 function TailnetMark() {
   const dots = [
     [12, 12],
@@ -317,8 +289,6 @@ function TailnetMark() {
 
 const STATE_WORD: Record<string, string> = { Running: 'Connected', Starting: 'Connecting', Stopped: 'Disconnected', NeedsLogin: 'Logged out', NeedsMachineAuth: 'Awaiting approval' };
 
-// Overview is the strip across the top: the connection, the tailnet's machines, this machine's
-// address, and the traffic to the others.
 function Overview({ st, name, ts, canEdit }: { st: TailscaleState; name: string; ts: TS; canEdit: boolean }) {
   const [confirm, setConfirm] = useState<'' | 'down' | 'logout'>('');
   const tone = st.backend === 'Running' ? 'up' : st.backend === 'Starting' || st.backend === 'NeedsMachineAuth' ? 'wait' : 'down';
@@ -429,7 +399,6 @@ function Overview({ st, name, ts, canEdit }: { st: TailscaleState; name: string;
   );
 }
 
-// CopyValue is a large address that copies itself when clicked.
 function CopyValue({ text }: { text: string }) {
   const copy = useCopy(text);
   return (
@@ -553,8 +522,6 @@ function Login({ st, ts, name }: { st: TailscaleState; ts: TS; name: string }) {
   );
 }
 
-// ---------- machines ----------
-
 type Filter = 'all' | 'online' | 'exit';
 
 function connection(p: TailscaleNode): { kind: 'direct' | 'relay' | ''; text: string } {
@@ -631,13 +598,10 @@ function Machines({ st }: { st: TailscaleState }) {
   );
 }
 
-// ---------- exit node and settings ----------
-
 function ExitNodes({ st, ts, canEdit }: { st: TailscaleState; ts: TS; canEdit: boolean }) {
   const s = st.settings;
   const exits = st.peers.filter((p) => p.exit_node_option);
   const busy = ts.saving.has('exit_node');
-  // A new exit node keeps the local network direct, so the machine stays reachable from it.
   const choose = (id: string) => {
     if (!canEdit || id === s.exit_node) return;
     ts.set({ exit_node: id, ...(id && !s.exit_node ? { exit_node_allow_lan: true } : {}) });
@@ -704,7 +668,6 @@ function Toggle({ label, help, on, saving, disabled, onChange }: { label: string
 
 type ToggleKey = 'accept_routes' | 'accept_dns' | 'ssh' | 'advertise_exit_node' | 'shields_up';
 
-// GROUPS are the settings that are on or off, by what they are for.
 const GROUPS: { title: string; items: { key: ToggleKey; label: string; help: string }[] }[] = [
   {
     title: 'Use the tailnet',
@@ -747,7 +710,6 @@ function Settings({ st, ts, canEdit }: { st: TailscaleState; ts: TS; canEdit: bo
   );
 }
 
-// TextSetting is a text setting saved with Enter or its button, kept in step with the machine.
 function TextSetting({
   label,
   help,

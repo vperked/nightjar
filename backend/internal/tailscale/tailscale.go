@@ -1,13 +1,3 @@
-// Package tailscale manages this machine's Tailscale: whether it is connected and as whom, the other
-// machines on the tailnet, and the settings the dashboard can change (exit node, subnet routes,
-// Tailscale SSH, MagicDNS, shields up, the machine's name). It drives the tailscale command, which is
-// Tailscale's stable interface to tailscaled.
-//
-// Some changes can cut the dashboard off from the machine: routing everything through an exit node
-// sends the answers to whoever reached the machine from outside the tailnet that way too, and shields
-// up turns away everyone reaching it over the tailnet. Like the firewall's default drop, those go back
-// by themselves unless kept within two minutes. Disconnecting or logging out cannot be undone from
-// here, so they are refused when asked for over Tailscale itself.
 package tailscale
 
 import (
@@ -31,62 +21,46 @@ import (
 
 var log = logx.Component("Tailscale")
 
-// State is this machine's Tailscale as the dashboard shows it.
 type State struct {
-	// Installed is the tailscale command being here; Running is tailscaled answering it.
-	Installed bool `json:"installed"`
-	Running   bool `json:"running"`
-	// Backend is tailscaled's state: NeedsLogin, NeedsMachineAuth, Stopped, Starting or Running.
-	Backend string `json:"backend"`
-	// LoggedIn is a login to a tailnet being in place, connected or not.
-	LoggedIn bool `json:"logged_in"`
-	// AuthURL is where to log in, while tailscaled waits for that.
-	AuthURL string `json:"auth_url,omitempty"`
-	Version string `json:"version,omitempty"`
-	Tailnet string `json:"tailnet,omitempty"`
-	// MagicDNS is the tailnet's DNS suffix, when MagicDNS is on.
-	MagicDNS string   `json:"magic_dns,omitempty"`
-	Self     *Node    `json:"self,omitempty"`
-	Peers    []Node   `json:"peers"`
-	Health   []string `json:"health"`
-	Settings Current  `json:"settings"`
-	Pending  *Pending `json:"pending,omitempty"`
-	Problem  string   `json:"problem,omitempty"`
-	// Now is this machine's clock as it answered, unix seconds: Pending.Until is on it.
-	Now int64 `json:"now"`
+	Installed bool     `json:"installed"`
+	Running   bool     `json:"running"`
+	Backend   string   `json:"backend"`
+	LoggedIn  bool     `json:"logged_in"`
+	AuthURL   string   `json:"auth_url,omitempty"`
+	Version   string   `json:"version,omitempty"`
+	Tailnet   string   `json:"tailnet,omitempty"`
+	MagicDNS  string   `json:"magic_dns,omitempty"`
+	Self      *Node    `json:"self,omitempty"`
+	Peers     []Node   `json:"peers"`
+	Health    []string `json:"health"`
+	Settings  Current  `json:"settings"`
+	Pending   *Pending `json:"pending,omitempty"`
+	Problem   string   `json:"problem,omitempty"`
+	Now       int64    `json:"now"`
 }
 
-// Node is a machine on the tailnet.
 type Node struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	DNSName string   `json:"dns_name,omitempty"`
-	OS      string   `json:"os,omitempty"`
-	IPs     []string `json:"ips"`
-	User    string   `json:"user,omitempty"`
-	Tags    []string `json:"tags,omitempty"`
-	Online  bool     `json:"online"`
-	// Active is traffic flowing to it lately.
-	Active bool `json:"active"`
-	// LastSeen is when it was last online, unix seconds; zero when online or never.
-	LastSeen int64 `json:"last_seen,omitempty"`
-	// Direct is the address it is reached at directly; Relay is the DERP relay used otherwise.
-	Direct string `json:"direct,omitempty"`
-	Relay  string `json:"relay,omitempty"`
-	RX     int64  `json:"rx"`
-	TX     int64  `json:"tx"`
-	// ExitNode is this machine sending its internet traffic through it; ExitNodeOption is it
-	// offering to carry that.
-	ExitNode       bool `json:"exit_node"`
-	ExitNodeOption bool `json:"exit_node_option"`
-	// Routes are the subnets it routes for the tailnet.
-	Routes []string `json:"routes,omitempty"`
-	// KeyExpiry is when its key expires, unix seconds; zero when it never does.
-	KeyExpiry int64 `json:"key_expiry,omitempty"`
-	Expired   bool  `json:"expired,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	DNSName        string   `json:"dns_name,omitempty"`
+	OS             string   `json:"os,omitempty"`
+	IPs            []string `json:"ips"`
+	User           string   `json:"user,omitempty"`
+	Tags           []string `json:"tags,omitempty"`
+	Online         bool     `json:"online"`
+	Active         bool     `json:"active"`
+	LastSeen       int64    `json:"last_seen,omitempty"`
+	Direct         string   `json:"direct,omitempty"`
+	Relay          string   `json:"relay,omitempty"`
+	RX             int64    `json:"rx"`
+	TX             int64    `json:"tx"`
+	ExitNode       bool     `json:"exit_node"`
+	ExitNodeOption bool     `json:"exit_node_option"`
+	Routes         []string `json:"routes,omitempty"`
+	KeyExpiry      int64    `json:"key_expiry,omitempty"`
+	Expired        bool     `json:"expired,omitempty"`
 }
 
-// Current is the settings in place.
 type Current struct {
 	AcceptRoutes      bool     `json:"accept_routes"`
 	AcceptDNS         bool     `json:"accept_dns"`
@@ -94,14 +68,11 @@ type Current struct {
 	ShieldsUp         bool     `json:"shields_up"`
 	AdvertiseExitNode bool     `json:"advertise_exit_node"`
 	AdvertiseRoutes   []string `json:"advertise_routes"`
-	// ExitNode is the ID of the machine carrying this one's internet traffic; empty is none.
-	ExitNode         string `json:"exit_node"`
-	ExitNodeAllowLAN bool   `json:"exit_node_allow_lan"`
-	// Hostname is the name asked for on the tailnet; empty is the machine's own.
-	Hostname string `json:"hostname"`
+	ExitNode          string   `json:"exit_node"`
+	ExitNodeAllowLAN  bool     `json:"exit_node_allow_lan"`
+	Hostname          string   `json:"hostname"`
 }
 
-// Settings is a change of settings: only those given change.
 type Settings struct {
 	AcceptRoutes      *bool     `json:"accept_routes,omitempty"`
 	AcceptDNS         *bool     `json:"accept_dns,omitempty"`
@@ -109,37 +80,27 @@ type Settings struct {
 	ShieldsUp         *bool     `json:"shields_up,omitempty"`
 	AdvertiseExitNode *bool     `json:"advertise_exit_node,omitempty"`
 	AdvertiseRoutes   *[]string `json:"advertise_routes,omitempty"`
-	// ExitNode is a machine's ID (or Tailscale address); empty stops using one.
-	ExitNode         *string `json:"exit_node,omitempty"`
-	ExitNodeAllowLAN *bool   `json:"exit_node_allow_lan,omitempty"`
-	Hostname         *string `json:"hostname,omitempty"`
+	ExitNode          *string   `json:"exit_node,omitempty"`
+	ExitNodeAllowLAN  *bool     `json:"exit_node_allow_lan,omitempty"`
+	Hostname          *string   `json:"hostname,omitempty"`
 }
 
-// Pending is a change waiting to be kept; at Until it goes back by itself.
 type Pending struct {
-	Until int64 `json:"until"`
-	// What says what goes back, in words.
-	What string `json:"what"`
+	Until int64  `json:"until"`
+	What  string `json:"what"`
 }
 
-// Manager manages Tailscale. Its methods are safe for concurrent use.
 type Manager struct {
-	// Exec runs tailscale; nil runs it. For tests.
-	Exec func(ctx context.Context, name string, args ...string) (string, error)
-	// Now is the clock; nil is time.Now.
-	Now func() time.Time
-	// KeepWithin is how long a risky change waits to be kept; zero is two minutes.
+	Exec       func(ctx context.Context, name string, args ...string) (string, error)
+	Now        func() time.Time
 	KeepWithin time.Duration
-	// CheckEvery is how often Run looks for a change not kept in time; zero is five seconds.
 	CheckEvery time.Duration
-	// LoginWait is how long a login waits for tailscaled to give a link; zero is five seconds.
-	LoginWait time.Duration
+	LoginWait  time.Duration
 
 	mu      sync.Mutex
 	pending *pending
 }
 
-// pending is a risky change waiting to be kept, and the flags that undo it.
 type pending struct {
 	until  time.Time
 	what   string
@@ -153,10 +114,8 @@ func (m *Manager) now() time.Time {
 	return time.Now()
 }
 
-// errNotInstalled is the tailscale command not being found.
 var errNotInstalled = errors.New("Tailscale is not installed on this machine")
 
-// run runs tailscale and gives its output; an error carries the last line it printed.
 func (m *Manager) run(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
 	if m.Exec != nil {
 		return m.Exec(ctx, "tailscale", args...)
@@ -171,8 +130,6 @@ func (m *Manager) run(ctx context.Context, timeout time.Duration, args ...string
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	// tailscale asks before cutting off an SSH session over Tailscale when it thinks it is in one; the
-	// dashboard is not, whatever the environment it was started from says.
 	cmd.Env = withoutSSH(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -190,9 +147,6 @@ func withoutSSH(env []string) []string {
 	})
 }
 
-// ---------- reading ----------
-
-// rawStatus is the part of "tailscale status --json" read here.
 type rawStatus struct {
 	Version        string
 	BackendState   string
@@ -234,7 +188,6 @@ type rawPeer struct {
 	Expired        bool
 }
 
-// rawPrefs is the part of "tailscale debug prefs" read here.
 type rawPrefs struct {
 	RouteAll               bool
 	ExitNodeID             string
@@ -249,10 +202,8 @@ type rawPrefs struct {
 	AdvertiseRoutes        []string
 }
 
-// exitRoutes are the routes an exit node advertises.
 var exitRoutes = []string{"0.0.0.0/0", "::/0"}
 
-// State is Tailscale here as it is now.
 func (m *Manager) State(ctx context.Context) State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -260,14 +211,11 @@ func (m *Manager) State(ctx context.Context) State {
 	return st
 }
 
-// stateLocked reads Tailscale, and gives what it read for a change to work from.
 func (m *Manager) stateLocked(ctx context.Context) (State, *rawStatus, *rawPrefs) {
 	st := State{Peers: []Node{}, Health: []string{}, Settings: Current{AdvertiseRoutes: []string{}}, Now: m.now().Unix()}
 	if p := m.pending; p != nil {
 		st.Pending = &Pending{Until: p.until.Unix(), What: p.what}
 	}
-	// The settings are read alongside the status: the page waits on both, and each is a round trip
-	// to tailscaled.
 	type read struct {
 		out string
 		err error
@@ -346,7 +294,6 @@ func (m *Manager) stateLocked(ctx context.Context) (State, *rawStatus, *rawPrefs
 	return st, &raw, &prefs
 }
 
-// jsonPart is the JSON in tailscale's output, past any warning printed before it.
 func jsonPart(out string) string {
 	if i := strings.IndexByte(out, '{'); i > 0 {
 		return out[i:]
@@ -354,7 +301,6 @@ func jsonPart(out string) string {
 	return out
 }
 
-// notRunning says why tailscaled did not answer, in words.
 func notRunning(out string, err error) string {
 	msg := err.Error() + " " + out
 	if strings.Contains(msg, "failed to connect") || strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such file") || strings.Contains(msg, "is tailscaled running") {
@@ -383,7 +329,7 @@ func nodeOf(p *rawPeer, user func(int64) string) Node {
 		Expired:        p.Expired,
 	}
 	if len(p.Tags) > 0 {
-		n.User = "" // tagged machines belong to the tailnet, not whoever added them
+		n.User = ""
 	}
 	for _, r := range p.PrimaryRoutes {
 		if !slices.Contains(exitRoutes, r) {
@@ -420,7 +366,6 @@ func currentOf(p *rawPrefs, raw *rawStatus) Current {
 	}
 	c.AdvertiseExitNode = exits == len(exitRoutes)
 	if c.ExitNode == "" && p.ExitNodeIP != "" {
-		// Set by address: name the machine that has it, when it is on the tailnet.
 		c.ExitNode = p.ExitNodeIP
 		if peer := peerByAddr(raw, p.ExitNodeIP); peer != nil {
 			c.ExitNode = peer.ID
@@ -441,8 +386,6 @@ func peerByAddr(raw *rawStatus, addr string) *rawPeer {
 	return nil
 }
 
-// exitAddr is the address to give tailscale for an exit node set by ID: the machine's IPv4 address,
-// else its first. Empty when it is not on the tailnet.
 func exitAddr(raw *rawStatus, prefs *rawPrefs) string {
 	if prefs.ExitNodeIP != "" {
 		return prefs.ExitNodeIP
@@ -470,10 +413,6 @@ func firstAddr(p *rawPeer) string {
 	return ""
 }
 
-// ---------- changing ----------
-
-// OverTailscale says whether an address is one Tailscale hands out: someone asking from there is
-// reaching this machine over the tailnet.
 func OverTailscale(addr string) bool {
 	a, err := netip.ParseAddr(addr)
 	if err != nil {
@@ -483,12 +422,10 @@ func OverTailscale(addr string) bool {
 	return netip.MustParsePrefix("100.64.0.0/10").Contains(a) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(a)
 }
 
-// errOverTailscale is a change that would cut off whoever asked for it, asked for over Tailscale.
 func errOverTailscale(what string) error {
 	return fmt.Errorf("you are reaching this machine over Tailscale, so %s would cut you off with no way to undo it from here; do it from the local network or another way in", what)
 }
 
-// Up connects to the tailnet again after Down.
 func (m *Manager) Up(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -502,7 +439,6 @@ func (m *Manager) Up(ctx context.Context) error {
 	if st.Backend == "Running" {
 		return nil
 	}
-	// No flags: "tailscale up" alone brings a logged-in machine back up as it was set.
 	if _, err := m.run(ctx, 20*time.Second, "up"); err != nil {
 		return fmt.Errorf("tailscale up: %v", err)
 	}
@@ -510,7 +446,6 @@ func (m *Manager) Up(ctx context.Context) error {
 	return nil
 }
 
-// Down disconnects from the tailnet, keeping the login. via is who asked.
 func (m *Manager) Down(ctx context.Context, via string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -529,7 +464,6 @@ func (m *Manager) Down(ctx context.Context, via string) error {
 	return nil
 }
 
-// Logout logs out of the tailnet, and expires this machine's key. via is who asked.
 func (m *Manager) Logout(ctx context.Context, via string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -548,11 +482,8 @@ func (m *Manager) Logout(ctx context.Context, via string) error {
 	return nil
 }
 
-// authKey is what an auth key looks like: tskey-auth-…, or an OAuth client secret (tskey-client-…).
 var authKey = regexp.MustCompile(`^tskey-[A-Za-z0-9-]+(\?[A-Za-z0-9=&_-]*)?$`)
 
-// Login logs in to a tailnet: with an auth key, at once; without one, tailscaled gives a link to
-// open (State's AuthURL) and finishes by itself once someone logs in there.
 func (m *Manager) Login(ctx context.Context, key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -565,8 +496,6 @@ func (m *Manager) Login(ctx context.Context, key string) error {
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
-		// tailscale prints the link and waits for the login, which tailscaled carries on with
-		// regardless; the wait is cut short, and the link read back from its status.
 		wait := cmp.Or(m.LoginWait, 5*time.Second)
 		_, err := m.run(ctx, wait+10*time.Second, "login", "--timeout="+wait.String())
 		if err != nil && !strings.Contains(err.Error(), "timeout") {
@@ -577,7 +506,6 @@ func (m *Manager) Login(ctx context.Context, key string) error {
 	if !authKey.MatchString(key) {
 		return errors.New("that is not an auth key; they start with tskey-")
 	}
-	// The key goes in a file only root can read, so it is never on a command line for ps to show.
 	f, err := os.CreateTemp("", "nightjar-tailscale-*")
 	if err != nil {
 		return err
@@ -594,7 +522,6 @@ func (m *Manager) Login(ctx context.Context, key string) error {
 	return nil
 }
 
-// usable says why Tailscale cannot be changed, if it cannot.
 func usable(st State, prefs *rawPrefs) error {
 	if !st.Installed || !st.Running || prefs == nil {
 		return errors.New(strings.TrimSuffix(cmp.Or(st.Problem, "Tailscale is not running"), "."))
@@ -602,11 +529,8 @@ func usable(st State, prefs *rawPrefs) error {
 	return nil
 }
 
-// hostname is what Tailscale takes as a machine's name.
 var hostname = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
-// Set changes settings. Using an exit node, and shields up, go back by themselves unless kept with
-// Keep in time.
 func (m *Manager) Set(ctx context.Context, s Settings) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -640,7 +564,6 @@ func (m *Manager) Set(ctx context.Context, s Settings) error {
 		args = append(args, "--hostname="+name)
 	}
 	if s.AdvertiseExitNode != nil || s.AdvertiseRoutes != nil {
-		// Both go together: tailscale keeps them in one list.
 		exit, routes := cur.AdvertiseExitNode, cur.AdvertiseRoutes
 		if s.AdvertiseExitNode != nil {
 			exit = *s.AdvertiseExitNode
@@ -655,7 +578,6 @@ func (m *Manager) Set(ctx context.Context, s Settings) error {
 		args = append(args, "--advertise-routes="+strings.Join(routes, ","))
 	}
 
-	// What can cut the dashboard off, and what puts it back.
 	var risky []string
 	revert := []string{}
 	exit, allowLAN := cur.ExitNode, cur.ExitNodeAllowLAN
@@ -699,8 +621,6 @@ func (m *Manager) Set(ctx context.Context, s Settings) error {
 	if len(risky) > 0 {
 		until := m.now().Add(cmp.Or(m.KeepWithin, 2*time.Minute))
 		if p := m.pending; p != nil {
-			// Going back undoes everything since the last kept state, so what the change still
-			// waiting would put back wins over this one's own undo.
 			merged := slices.Clone(p.revert)
 			for _, f := range revert {
 				name, _, _ := strings.Cut(f, "=")
@@ -726,7 +646,6 @@ func mergeWhat(was string, now []string) []string {
 	return out
 }
 
-// findPeer is the machine on the tailnet with an ID, address or name.
 func findPeer(raw *rawStatus, want string) *rawPeer {
 	if raw == nil {
 		return nil
@@ -744,7 +663,6 @@ func findPeer(raw *rawStatus, want string) *rawPeer {
 	return nil
 }
 
-// cleanRoutes checks subnets to route, and writes them as Tailscale does.
 func cleanRoutes(in []string) ([]string, error) {
 	out := []string{}
 	if len(in) > 64 {
@@ -772,7 +690,6 @@ func cleanRoutes(in []string) ([]string, error) {
 	return out, nil
 }
 
-// Keep keeps the change waiting to be kept (keep), or puts it back now.
 func (m *Manager) Keep(ctx context.Context, keep bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -787,7 +704,6 @@ func (m *Manager) Keep(ctx context.Context, keep bool) error {
 	return m.revertLocked(ctx)
 }
 
-// revertLocked undoes the change waiting to be kept.
 func (m *Manager) revertLocked(ctx context.Context) error {
 	p := m.pending
 	if p == nil {
@@ -801,7 +717,6 @@ func (m *Manager) revertLocked(ctx context.Context) error {
 	return nil
 }
 
-// Lapse puts back a change not kept in time.
 func (m *Manager) Lapse(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -814,7 +729,6 @@ func (m *Manager) Lapse(ctx context.Context) {
 	}
 }
 
-// Run puts back changes not kept in time until ctx ends, and one still waiting when it does.
 func (m *Manager) Run(ctx context.Context) {
 	t := time.NewTicker(cmp.Or(m.CheckEvery, 5*time.Second))
 	defer t.Stop()

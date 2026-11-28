@@ -18,7 +18,6 @@ afterEach(() => {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const admin = { auth_required: true, authorized: true, status_page_enabled: true, status_page_title: '', account: { configured: true, username: 'jay', role: 'admin' as const } };
 
-// A sheet opened from a button, as the dashboard's sheets are.
 function Sheet() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -47,7 +46,6 @@ describe('dialogs', () => {
     const save = screen.getByRole('button', { name: 'Save' });
     expect(document.activeElement).toBe(close);
     expect(document.body.style.overflow).toBe('hidden');
-    // Tab from the last control wraps to the first, and Shift+Tab from the first to the last.
     save.focus();
     fireEvent.keyDown(save, { key: 'Tab' });
     expect(document.activeElement).toBe(close);

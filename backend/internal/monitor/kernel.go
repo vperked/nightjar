@@ -13,28 +13,20 @@ import (
 	"nightjar/internal/kernel"
 )
 
-// kernelChecks runs the stability and crash checks on their own cycle counts.
 type kernelChecks struct {
 	handler
 	stabilityCounter, crashCounter int
 	stabilitySent                  bool
 	lastStabilityAlert             float64
 	lastStabilityHash              string
-	// Critical early warnings have their own cooldown. Reboots and crashes have none: the kernel
-	// package hands each over only once, so one held back by a cooldown would be lost for good.
-	warningSent      bool
-	lastWarningAlert float64
-	// heldWarnings are critical warnings seen during the cooldown, sent with the next warning alert.
-	heldWarnings      []kernel.Event
-	lastHardwareAlert map[string]float64
-	// lastFloodAlert is when a kernel flooding its log was last reported.
-	lastFloodAlert float64
-	// crashCheckRunning is set while a crash check runs, one that timed out included: until it
-	// ends, no other kernel check starts, so none waits on it or runs beside it.
-	crashCheckRunning atomic.Bool
+	warningSent                    bool
+	lastWarningAlert               float64
+	heldWarnings                   []kernel.Event
+	lastHardwareAlert              map[string]float64
+	lastFloodAlert                 float64
+	crashCheckRunning              atomic.Bool
 }
 
-// floodEvery is how often a kernel that keeps flooding its log is reported again.
 const floodEvery = 6 * 3600
 
 func formatCount(n int64) string {
@@ -47,7 +39,6 @@ func formatCount(n int64) string {
 	return fmt.Sprint(n)
 }
 
-// DescribeHardwareError renders one hardware error line for the early-warning embed.
 func DescribeHardwareError(e kernel.Event) string {
 	source := e.Source
 	if source == "" {
@@ -79,7 +70,7 @@ func (h *kernelChecks) checkStability(s *Snapshot) {
 		return
 	}
 	if h.crashCheckRunning.Load() {
-		return // it would wait on the crash check still running; tried again next cycle
+		return
 	}
 	h.stabilityCounter = 0
 	st := h.ctx.Kernel.CheckStability()
@@ -125,12 +116,10 @@ func (h *kernelChecks) checkStability(s *Snapshot) {
 	}
 }
 
-// warningDue says whether a critical early warning may alert now.
 func (h *kernelChecks) warningDue(now float64) bool {
 	return !h.warningSent || now-h.lastWarningAlert >= h.ctx.Cfg.AlertCooldown
 }
 
-// maxHeldWarnings caps the critical warnings kept for the next alert; the embed shows five anyway.
 const maxHeldWarnings = 50
 
 func hardwareKey(e kernel.Event) string { return e.Type + "_" + e.Device + "_" + e.Source }
@@ -141,14 +130,12 @@ func (h *kernelChecks) checkCrashes(s *Snapshot) {
 	if !cfg.KernelMonitorEnabled || h.ctx.Kernel == nil || h.crashCounter < cfg.KernelCheckInterval {
 		return
 	}
-	// One that timed out may still be running; another beside it would only queue behind it.
 	if !h.crashCheckRunning.CompareAndSwap(false, true) {
 		h.log.Debug("Skipping the kernel crash check: the last one is still running")
 		return
 	}
 	h.crashCounter = 0
 	now := s.Now
-	// journalctl and dmesg can take up to 40s between them: the watchdog hears from the loop meanwhile.
 	r := withTimeout(h.ctx, 2*time.Minute, kernel.CrashReport{}, "kernel crash check", func() kernel.CrashReport {
 		defer h.crashCheckRunning.Store(false)
 		return h.ctx.Kernel.CheckCrashes(cfg.KernelCheckSinceMinutes)
@@ -158,8 +145,6 @@ func (h *kernelChecks) checkCrashes(s *Snapshot) {
 		h.lastFloodAlert = now
 		h.alertFlood(*f)
 	}
-	// A reboot is reported once per boot, so it always goes out: after an unexpected one, the
-	// crash below is what explains it.
 	if r.Reboot != nil {
 		h.alertReboot(*r.Reboot)
 	}
@@ -191,16 +176,13 @@ func (h *kernelChecks) checkCrashes(s *Snapshot) {
 			h.lastWarningAlert, h.warningSent = now, true
 		}
 	case len(critical) > 0:
-		// Each warning is handed over once: keep it for the alert after the cooldown.
 		h.heldWarnings = critical
 	}
-	// Crashes are already deduplicated, so each new one is told; a cooldown would only drop them.
 	if len(r.Crashes) > 0 {
 		h.alertCrashes(r.Crashes)
 	}
 }
 
-// alertFlood says the kernel is writing its log far faster than it should, and what it repeats.
 func (h *kernelChecks) alertFlood(f kernel.Flood) {
 	h.log.Warn("The kernel is flooding its log", "per_second", int(f.PerSecond), "top", f.Top)
 	desc := fmt.Sprintf("It is writing about %s messages a second. That uses CPU and disk, pushes older logs out of the journal, "+

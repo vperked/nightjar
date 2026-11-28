@@ -12,8 +12,6 @@ const BellOffIcon = () => (
   </svg>
 );
 
-// MuteButton snoozes one check, service, drive or area: its alerts are still kept in the
-// notification center but go to no channel until the mute runs out.
 export function MuteButton({ subject, label, compact = false }: { subject: string; label: string; compact?: boolean }) {
   const { summary, mutedUntil, mute } = useNotifications();
   const [open, setOpen] = useState(false);
@@ -24,8 +22,6 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
   const until = mutedUntil(subject);
   const canEdit = useCanEdit();
   const keys = useMenu(menu, button, open, setOpen);
-  // Muting swaps the button for the muted tag, and unmuting swaps it back. Once the server answers,
-  // focus follows to the new control, as long as it had not gone somewhere else in the meantime.
   const swapped = useRef(false);
   const takeFocus = swapped.current && (!document.activeElement || document.activeElement === document.body || !!root.current?.contains(document.activeElement));
   useEffect(() => {
@@ -42,14 +38,10 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
-  // The menu is fixed to the window, in a portal, so a list that clips its overflow cannot cut it off. It opens
-  // under the button, lined up with whichever of its edges keeps it on screen, or above it when
-  // there is no room below.
   useLayoutEffect(() => {
     if (!open) return;
     const position = () => {
       const b = button.current?.getBoundingClientRect();
-      // offset sizes, as the opening animation scales the menu.
       const m = menu.current && { width: menu.current.offsetWidth, height: menu.current.offsetHeight };
       if (!b || !m) return;
       const gap = 6;
@@ -70,7 +62,6 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
   if (!summary) return null;
 
   if (until) return <MutedTag subject={subject} label={label} compact={compact} rootRef={root} autoFocus={takeFocus} onUnmute={() => (swapped.current = true)} />;
-  // A viewer sees what is muted, but muting is the admin's.
   if (!canEdit) return null;
 
   return (
@@ -115,13 +106,8 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
   );
 }
 
-// Rows that open on click must not open from a click on their mute button.
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-// MutedTag shows how long a mute has left, and unmutes on a click. It shows nothing when the
-// subject is not muted, so lists can carry it on every row. readOnly shows it without the unmute,
-// for a place that is itself a button (a row that opens), where a button inside would be invalid
-// and out of reach; the row then needs its unmute somewhere else.
 export function MutedTag({
   subject,
   label,
@@ -150,7 +136,6 @@ export function MutedTag({
       <span className="mute">
         <span className="mute-on" title={`Alerts for ${label} are muted.`}>
           <BellOffIcon />
-          {/* The compact tag is only a time; a screen reader needs to hear what it is the time of. */}
           {compact && <span className="sr-only">muted, </span>}
           {text}
         </span>

@@ -3,15 +3,10 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { Markdown, plain, slug as anchor } from '../components/Markdown';
 import { DOC_GROUPS, DOCS, type DocEntry } from '../docs';
 
-// The docs: how to do everything, written as Markdown in src/docs and built into the dashboard, so
-// they match this version and work without the internet.
-
 const BODIES = import.meta.glob<string>('../docs/*.md', { query: '?raw', import: 'default', eager: true });
 
 export const docBody = (s: string) => BODIES[`../docs/${s}.md`];
 
-// hashId is the section a link's #fragment names. A malformed escape ("#%") is taken as written
-// rather than thrown, which would blank the page.
 const hashId = (hash: string) => {
   try {
     return decodeURIComponent(hash.slice(1));
@@ -22,13 +17,11 @@ const hashId = (hash: string) => {
 
 interface Section {
   doc: DocEntry;
-  heading: string; // "" for the part before the first heading
+  heading: string;
   id: string;
   text: string;
 }
 
-// sections splits every page at its ## headings, for search, as plain text: no Markdown marks,
-// table rules or fences, but the commands inside code blocks, which are worth finding.
 const SECTIONS: Section[] = DOCS.flatMap((doc) => {
   const out: Section[] = [];
   let cur: Section = { doc, heading: '', id: '', text: '' };
@@ -48,7 +41,6 @@ const SECTIONS: Section[] = DOCS.flatMap((doc) => {
     cur.text += ' ' + text;
   }
   out.push(cur);
-  // A page that opens with a heading has nothing before it to find.
   return out.map((s) => ({ ...s, text: s.text.replace(/\s+/g, ' ').trim() })).filter((s) => s.text);
 });
 
@@ -58,7 +50,6 @@ interface Hit {
   snippet: string;
 }
 
-// search finds the sections containing every word of q, title and heading matches first.
 export function searchDocs(q: string): Hit[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -76,20 +67,13 @@ export function searchDocs(q: string): Hit[] {
   return hits.sort((a, b) => b.score - a.score).slice(0, 20);
 }
 
-// Mark highlights the words of q in text.
 function Mark({ text, q }: { text: string; q: string }) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return <>{text}</>;
   const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
-  return (
-    <>
-      {/* Splitting on a captured pattern puts the matches at the odd places. */}
-      {text.split(re).map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}
-    </>
-  );
+  return <>{text.split(re).map((part, i) => (i % 2 === 1 ? <mark key={i}>{part}</mark> : part))}</>;
 }
 
-// Each group of guides has an icon, for the sidebar and the docs home.
 const GROUP_ICON: Record<string, string> = {
   'Getting started': 'M5 12h14M13 6l6 6-6 6',
   'This server': 'M4 5h16v10H4zM8 19h8M12 15v4',
@@ -131,7 +115,6 @@ function Nav({ current, onPick }: { current: string; onPick?: () => void }) {
   );
 }
 
-// Under the docs home's own heading, the results leave out theirs.
 function Results({ q, onPick, titled = true }: { q: string; onPick: () => void; titled?: boolean }) {
   const hits = useMemo(() => searchDocs(q), [q]);
   return (
@@ -157,12 +140,10 @@ function Results({ q, onPick, titled = true }: { q: string; onPick: () => void; 
   );
 }
 
-// readingTime is about how long a page takes to read, at 220 words a minute.
 export function readingTime(body: string): number {
   return Math.max(1, Math.round(plain(body).split(/\s+/).filter(Boolean).length / 220));
 }
 
-// useSection follows the section in view, for the outline.
 function useSection(ids: string[], key: string): string {
   const [current, setCurrent] = useState('');
   useEffect(() => {
@@ -172,7 +153,6 @@ function useSection(ids: string[], key: string): string {
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) seen.set(e.target.id, e.isIntersecting);
-        // The first heading on screen, or failing that the last one passed.
         const onScreen = ids.find((id) => seen.get(id));
         if (onScreen) setCurrent(onScreen);
       },
@@ -187,9 +167,6 @@ function useSection(ids: string[], key: string): string {
   return current;
 }
 
-// useReadingProgress stretches bar across the top of the window as article is read: empty at its
-// top, full once its end is on screen. It writes the bar's style straight away rather than through
-// state, so scrolling never re-renders the page.
 function useReadingProgress(article: RefObject<HTMLElement>, bar: RefObject<HTMLElement>, key: string) {
   useEffect(() => {
     let frame = 0;
@@ -217,11 +194,8 @@ function useReadingProgress(article: RefObject<HTMLElement>, bar: RefObject<HTML
   }, [article, bar, key]);
 }
 
-// OnThisPage is the outline as a small menu beside the page's group, for screens too narrow for the
-// outline column. Picking a section closes it.
 function OnThisPage({ outline, current }: { outline: string[]; current: string }) {
   const box = useRef<HTMLDetailsElement>(null);
-  // Like any menu, it closes on a press elsewhere and on Escape.
   useEffect(() => {
     const close = () => box.current?.removeAttribute('open');
     const press = (e: PointerEvent) => {
@@ -259,7 +233,6 @@ function OnThisPage({ outline, current }: { outline: string[]; current: string }
   );
 }
 
-// SearchBox is the docs' search, in the sidebar and on the home page; Enter opens the best match.
 function SearchBox({ query, setQuery, onPick, big = false }: { query: string; setQuery: (q: string) => void; onPick: () => void; big?: boolean }) {
   const navigate = useNavigate();
   return (
@@ -294,8 +267,6 @@ const START = [
   { to: '/docs/alerts', title: 'Get alerts on your phone', text: 'Discord, ntfy, Telegram, Slack or email, and when each one hears.' },
 ];
 
-// The hero's search box stays put while a search shows its results below it, so typing in it
-// carries on; swapping the whole home for the results would take the box, and its focus, away.
 function DocsHome({ query, setQuery, onPick }: { query: string; setQuery: (q: string) => void; onPick: () => void }) {
   const q = query.trim();
   return (
@@ -365,7 +336,6 @@ export function DocsPage() {
   const searching = !!query.trim();
   const inView = useSection(searching ? [] : outline.map(anchor), `${slug}:${searching}`);
 
-  // A link to a section lands on it; a new page starts at its top.
   useEffect(() => {
     if (searching) return;
     const id = hashId(location.hash);
@@ -374,8 +344,6 @@ export function DocsPage() {
     else (document.scrollingElement ?? document.documentElement).scrollTo?.({ top: 0 });
   }, [location.pathname, location.hash, searching]);
 
-  // Results start at their top, wherever the page was scrolled to when the search began. On the
-  // home page they sit right under the box being typed in, so the page stays where it is.
   useEffect(() => {
     if (searching && !home) (document.scrollingElement ?? document.documentElement).scrollTo?.({ top: 0 });
   }, [searching, home]);

@@ -12,9 +12,6 @@ import (
 	"nightjar/internal/incidents"
 )
 
-// listIncidents is the incidents of the last days, newest first, each with its timeline, likely
-// cause and the machine's readings, what the owner said about it, and its status page notice
-// (or a draft of one).
 func (s *Server) listIncidents(days int) []incidents.Incident {
 	now := float64(time.Now().Unix())
 	since := now - float64(days)*86400
@@ -22,7 +19,6 @@ func (s *Server) listIncidents(days int) []incidents.Incident {
 	samples := s.cfg.Store.SampleBuckets(analytics.Local, since-incidents.Lead-1800, 60)
 	list := incidents.Build(notes, samples, now, incidents.LearnedFrom(s.cfg.Store))
 	feedback, notices, public := incidents.AllFeedback(s.cfg.Store), incidents.AllNotices(s.cfg.Store), s.publicNames()
-	// An incident that began before the range is left to the longer one.
 	out := list[:0]
 	for _, inc := range list {
 		if inc.Started < since {
@@ -50,7 +46,6 @@ func (s *Server) incidents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"incidents": s.listIncidents(days), "days": days})
 }
 
-// incident finds one incident of the last 90 days by its ID.
 func (s *Server) incident(w http.ResponseWriter, r *http.Request) (incidents.Incident, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err == nil {
@@ -63,15 +58,12 @@ func (s *Server) incident(w http.ResponseWriter, r *http.Request) (incidents.Inc
 	return incidents.Incident{}, false
 }
 
-// saveFeedback keeps what the owner said about an incident's cause, which weighs the causes of
-// later incidents of the same things. DELETE takes it back.
 func (s *Server) saveFeedback(w http.ResponseWriter, r *http.Request) {
 	inc, ok := s.incident(w, r)
 	if !ok {
 		return
 	}
 	if r.Method == http.MethodDelete {
-		// Not taken back (the store could not be read or written) is not a 204.
 		if err := incidents.SetFeedback(s.cfg.Store, inc.ID, nil); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, errBody(err.Error()))
 			return
@@ -99,15 +91,12 @@ func (s *Server) saveFeedback(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"feedback": f})
 }
 
-// saveNotice keeps an incident's notice for the status page, shown there once published.
-// DELETE takes it off.
 func (s *Server) saveNotice(w http.ResponseWriter, r *http.Request) {
 	inc, ok := s.incident(w, r)
 	if !ok {
 		return
 	}
 	if r.Method == http.MethodDelete {
-		// Not taken back (the store could not be read or written) is not a 204.
 		if err := incidents.SetNotice(s.cfg.Store, inc.ID, nil); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, errBody(err.Error()))
 			return
@@ -132,7 +121,6 @@ func (s *Server) saveNotice(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"notice": n})
 }
 
-// publicNames is each check on the status page and the name visitors see for it.
 func (s *Server) publicNames() map[string]string {
 	out := map[string]string{}
 	if s.ctx.Services == nil {
@@ -156,8 +144,6 @@ func (s *Server) publicNames() map[string]string {
 	return out
 }
 
-// publicNotices are the published notices of the last 30 days, newest first, for visitors.
-// An open incident's notice says when it ended once it has.
 func (s *Server) publicNotices() []incidents.Notice {
 	cut := nowSeconds() - 30*86400
 	out := []incidents.Notice{}
@@ -181,8 +167,6 @@ func (s *Server) publicNotices() []incidents.Notice {
 	return out
 }
 
-// endedCache keeps when the last 30 days' incidents ended, for the notices on the public status page.
-// Working that out reads a month of alerts and readings, and anyone may poll the page.
 type endedCache struct {
 	mu    sync.Mutex
 	at    time.Time
@@ -191,7 +175,6 @@ type endedCache struct {
 
 const endedCacheTTL = time.Minute
 
-// incidentEnds is when each incident of the last 30 days ended, by ID (nil while it goes on).
 func (s *Server) incidentEnds() map[int64]*float64 {
 	c := &s.ends
 	c.mu.Lock()

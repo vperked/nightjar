@@ -31,7 +31,6 @@ func appendTo(t *testing.T, path, text string) {
 	}
 }
 
-// What was logged before Nightjar started is old news: only what follows is reported.
 func TestLogWatcherReportsOnlyWhatIsLoggedAfterItStarts(t *testing.T) {
 	dir, log := plexDir(t)
 	appendTo(t, log, missingLine)
@@ -54,7 +53,6 @@ func TestLogWatcherReportsOnlyWhatIsLoggedAfterItStarts(t *testing.T) {
 	}
 }
 
-// Plex's routine ERROR lines (client profiles, network chatter) are not failures.
 func TestLogWatcherIgnoresPlexsRoutineErrors(t *testing.T) {
 	dir, log := plexDir(t)
 	appendTo(t, log, "")
@@ -69,7 +67,6 @@ func TestLogWatcherIgnoresPlexsRoutineErrors(t *testing.T) {
 	}
 }
 
-// A line Plex is halfway through writing is read once it is finished.
 func TestLogWatcherWaitsForAWholeLine(t *testing.T) {
 	dir, log := plexDir(t)
 	appendTo(t, log, "")
@@ -86,8 +83,6 @@ func TestLogWatcherWaitsForAWholeLine(t *testing.T) {
 	}
 }
 
-// Plex rotates by renaming the log to .1.log: what was added to the old file before the rename is
-// still read, then the new file from its start.
 func TestLogWatcherFollowsRotation(t *testing.T) {
 	dir, log := plexDir(t)
 	appendTo(t, log, "start\n")
@@ -121,7 +116,6 @@ func TestLogWatcherReportsADamagedDatabase(t *testing.T) {
 	}
 }
 
-// Dumps already there are old crashes; a new one is a crash.
 func TestLogWatcherReportsNewCrashDumps(t *testing.T) {
 	dir, _ := plexDir(t)
 	server := filepath.Join(dir, "Crash Reports", "1.43.5.11079-b3b13e506", "PLEX MEDIA SERVER")
@@ -146,7 +140,6 @@ func TestLogWatcherReportsNewCrashDumps(t *testing.T) {
 	}
 }
 
-// No Plex here (another machine's Plex, or a folder not yet created): nothing to report, no error.
 func TestLogWatcherWithoutAPlexFolder(t *testing.T) {
 	w := plex.NewLogWatcher(filepath.Join(t.TempDir(), "nope"))
 	defer w.Close()
@@ -157,7 +150,6 @@ func TestLogWatcherWithoutAPlexFolder(t *testing.T) {
 	}
 }
 
-// A missing file in a folder that is also gone points at the drive, not the file.
 func TestFolderState(t *testing.T) {
 	dir := t.TempDir()
 	if s := plex.FolderState(filepath.Join(dir, "gone.mkv")); s != "" {

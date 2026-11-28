@@ -13,11 +13,6 @@ import (
 	"nightjar/internal/netload"
 )
 
-// The live network meter.
-
-// network serves the live meter, which samples every second while this is being asked for.
-// ?since=<ts> returns only newer samples. qBittorrent's own speeds replace its TCP-only share: most
-// torrent traffic is uTP over UDP, which has no per-connection counters.
 func (s *Server) network(w http.ResponseWriter, r *http.Request) {
 	m := s.ctx.Network
 	if m == nil {
@@ -34,7 +29,6 @@ func (s *Server) network(w http.ResponseWriter, r *http.Request) {
 	}
 	body := map[string]any{"enabled": true, "network": v}
 	if since == 0 {
-		// The loop's half hour of samples (all interfaces), for the longer view.
 		history := s.ctx.History()
 		if history == nil {
 			history = []monitor.Sample{}
@@ -59,7 +53,6 @@ func withQBittorrent(list []netload.Talker, down, up int64) []netload.Talker {
 	return out
 }
 
-// attacks is the attack watcher's view: calm or under attack, how, from where, and the attacks seen.
 func (s *Server) attacks(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Attacks == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
@@ -68,7 +61,6 @@ func (s *Server) attacks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "attacks": s.ctx.Attacks.View()})
 }
 
-// setDefense switches defending against attacks on or off: {"on": true}.
 func (s *Server) setDefense(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		On *bool `json:"on"`
@@ -89,11 +81,9 @@ func (s *Server) setDefense(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
 		return
 	}
-	// The next sample puts its rules in place or takes them away.
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "attacks": s.ctx.Attacks.View()})
 }
 
-// unblock lifts the defender's block on an address, and leaves it alone for an hour.
 func (s *Server) unblock(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Attacks == nil || s.ctx.Attacks.Defender == nil {
 		writeJSON(w, http.StatusConflict, errBody("This dashboard does not watch for attacks"))

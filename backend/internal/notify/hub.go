@@ -15,19 +15,11 @@ import (
 	"nightjar/internal/storage"
 )
 
-// The hub sits between the monitors and the channels. Every alert is kept in the notification
-// history, then routed by the rules: which channels hear about which area, at what severity. Quiet
-// hours hold alerts back for one summary when they end, and a mute silences one check, service,
-// drive or area for a while. Throttling (throttle.go) stops a flapping subject or an alert storm
-// from flooding the channels.
-
-// Area is a kind of alert, for routing, filtering and muting.
 type Area struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 }
 
-// Areas lists every area in the order the dashboard shows them.
 var Areas = []Area{
 	{"uptime", "Uptime checks"},
 	{"services", "System services"},
@@ -45,8 +37,6 @@ func knownArea(id string) bool {
 	return slices.ContainsFunc(Areas, func(a Area) bool { return a.ID == id })
 }
 
-// areaOf is where an alert belongs: its category when that names one, else the area of the route
-// it was sent through.
 func areaOf(route, category string) string {
 	switch category {
 	case "Uptime":
@@ -69,18 +59,15 @@ func areaOf(route, category string) string {
 	return route
 }
 
-// Level is how much of an area a channel hears.
 type Level string
 
 const (
 	All      Level = "all"
-	Warnings Level = "warning" // warnings, criticals and recoveries
+	Warnings Level = "warning"
 	Critical Level = "critical"
 	Off      Level = "off"
 )
 
-// passes reports whether an alert of sev gets through. Recoveries pass whatever the level short of
-// off, so a channel that heard about an outage also hears it is over.
 func (l Level) passes(sev discord.Severity) bool {
 	switch l {
 	case Off:
@@ -93,7 +80,6 @@ func (l Level) passes(sev discord.Severity) bool {
 	return true
 }
 
-// LevelFor turns ALERT_CHANNELS_MIN_SEVERITY into a level.
 func LevelFor(minSeverity string) Level {
 	switch strings.ToUpper(minSeverity) {
 	case "WARNING":
@@ -104,11 +90,9 @@ func LevelFor(minSeverity string) Level {
 	return All
 }
 
-// Destination is one channel the hub routes to. Discord can use a different webhook per area.
 type Destination struct {
 	Channel Channel
 	ByArea  map[string]Channel
-	// Default is the level for an area that has no rule.
 	Default func(area string) Level
 }
 
@@ -122,7 +106,6 @@ func (d Destination) name() string {
 	return ""
 }
 
-// channel is where this destination delivers an area's alerts, nil when it has nowhere for them.
 func (d Destination) channel(area string) Channel {
 	if c := d.ByArea[area]; c != nil {
 		return c
@@ -137,13 +120,11 @@ func (d Destination) level(area string) Level {
 	return d.Default(area)
 }
 
-// Quiet hours hold non-critical alerts back for one summary when they end.
 type Quiet struct {
-	Enabled bool   `json:"enabled"`
-	Start   string `json:"start"` // "23:00", local time
-	End     string `json:"end"`
-	// Critical alerts are sent straight away when this is set, and so are their recoveries.
-	Critical bool `json:"critical"`
+	Enabled  bool   `json:"enabled"`
+	Start    string `json:"start"`
+	End      string `json:"end"`
+	Critical bool   `json:"critical"`
 }
 
 func clock(s string) (int, bool) {
@@ -156,7 +137,6 @@ func clock(s string) (int, bool) {
 	return hh*60 + mm, true
 }
 
-// Active reports whether now falls in quiet hours. A window may run past midnight.
 func (q Quiet) Active(now time.Time) bool {
 	start, ok1 := clock(q.Start)
 	end, ok2 := clock(q.End)
@@ -170,24 +150,17 @@ func (q Quiet) Active(now time.Time) bool {
 	return m >= start || m < end
 }
 
-// holds reports whether quiet hours hold an alert of sev back. raised says a critical alert about
-// the same thing was delivered: its recovery goes out too, or the last word until morning would be
-// that it is down.
 func (q Quiet) holds(now time.Time, sev discord.Severity, raised bool) bool {
 	return q.Active(now) && !(q.Critical && (sev == discord.Critical || (sev == discord.OK && raised)))
 }
 
-// Mute silences one subject ("check:Plex", "unit:sonarr.service", "drive:S4EV…", "host:<id>", "area:torrents")
-// until a time.
 type Mute struct {
 	Subject string  `json:"subject"`
 	Label   string  `json:"label"`
 	Until   float64 `json:"until"`
 }
 
-// Prefs are the hub's settings, kept in the database and changed from the dashboard without a restart.
 type Prefs struct {
-	// Rules maps an area to each channel's level; a missing entry uses the channel's default.
 	Rules map[string]map[string]Level `json:"rules"`
 	Quiet Quiet                       `json:"quiet"`
 	Mutes []Mute                      `json:"mutes"`
@@ -195,51 +168,32 @@ type Prefs struct {
 
 const prefsKey = "notify.prefs"
 
-// Keep is how long the notification history goes back.
 const Keep = 90 * 24 * time.Hour
 
-// Hub keeps, routes and delivers every alert. Its methods are safe for concurrent use.
 type Hub struct {
-	store *storage.Store
-	dests []Destination
-	// Now is the clock; tests replace it.
-	Now func() time.Time
-	// Limits throttle delivery; tests may change them before the first alert.
-	Limits Limits
-	// Maintenance, when set, says whether planned downtime holds back an alert about subject:
-	// such alerts are kept, marked maintenance, and sent nowhere.
+	store       *storage.Store
+	dests       []Destination
+	Now         func() time.Time
+	Limits      Limits
 	Maintenance func(subject string, now time.Time) bool
-	// Waiting, when set, is called every few seconds while an alert waits on slow channels, always
-	// on the goroutine that sent the alert, so it can tell whose alert it is. The monitoring loop
-	// sends alerts itself, so this tells its watchdog the loop is busy, not stuck: a plugin or
-	// webhook that takes its full time must not look like a hung monitor. Alerts sent from anywhere
-	// else must not beat for the loop (see monitor.Context.LoopWaiting).
-	Waiting func()
+	Waiting     func()
 
-	mu     sync.Mutex
-	prefs  Prefs
-	failed map[string]failure // an alert whose delivery failed everywhere → its record, so a retry updates it
-	pruned time.Time
-	// summaryTries counts quiet hours summaries in a row that did not get through, summaryFailing is
-	// when the first of them was tried, and nextSummary when to try again: a summary is retried with
-	// a growing wait until summaryGiveUp has passed.
+	mu             sync.Mutex
+	prefs          Prefs
+	failed         map[string]failure
+	pruned         time.Time
 	summaryTries   int
 	summaryFailing time.Time
 	nextSummary    time.Time
-	// raised are the subjects (or areas, for alerts about none) whose latest alert delivered was
-	// critical and not yet followed by a recovery, so quiet hours let that recovery through.
-	raised map[string]bool
+	raised         map[string]bool
 
-	subjects map[string]*subjectLog
-	recent   []time.Time // deliveries in the last hour, for the rate limit
-	// rateHeld is set while alerts are held for the rate limit rather than quiet hours.
+	subjects      map[string]*subjectLog
+	recent        []time.Time
 	rateHeld      bool
 	rateHeldSince time.Time
 	lastSummary   time.Time
 }
 
-// NewHub routes to dests and keeps history in store (which may be unavailable: alerts are then
-// delivered without being kept, and quiet hours send them straight away).
 func NewHub(store *storage.Store, dests []Destination) *Hub {
 	h := &Hub{store: store, dests: dests, Now: time.Now, Limits: DefaultLimits, failed: map[string]failure{}, subjects: map[string]*subjectLog{}, raised: map[string]bool{}}
 	h.prefs = Prefs{Quiet: Quiet{Start: "23:00", End: "07:00", Critical: true}}
@@ -251,7 +205,6 @@ func NewHub(store *storage.Store, dests []Destination) *Hub {
 	return h
 }
 
-// Route is a sender for one area's alerts.
 func (h *Hub) Route(area string) discord.Sender { return route{hub: h, area: area} }
 
 type route struct {
@@ -273,7 +226,6 @@ type target struct {
 	channel Channel
 }
 
-// targets are the channels an alert in area of sev goes to under prefs.
 func (h *Hub) targets(p Prefs, area string, sev discord.Severity) []target {
 	var out []target
 	for _, d := range h.dests {
@@ -292,7 +244,6 @@ func (h *Hub) targets(p Prefs, area string, sev discord.Severity) []target {
 	return out
 }
 
-// send keeps an alert and routes it; throttle applies the limits, which the hub's own messages skip.
 func (h *Hub) send(a Alert, area, subject string, throttle bool) bool {
 	fields, _ := json.Marshal(nonNilFields(a.Fields))
 	rec := storage.Notification{
@@ -306,11 +257,9 @@ func (h *Hub) send(a Alert, area, subject string, throttle bool) bool {
 	muted := mutedBy(p.Mutes, now, subject, "area:"+area) != ""
 	raised := h.raised[raisedKey]
 	if a.Severity == discord.OK {
-		// Whatever happens to it, this recovery answers the critical alert before it.
 		delete(h.raised, raisedKey)
 	}
 	h.mu.Unlock()
-	// deliver sends it now, noting a critical alert that got through for its recovery's sake.
 	deliver := func(targets []target) bool {
 		ok := h.deliver(rec, targets, a)
 		if ok && a.Severity == discord.Critical {
@@ -350,7 +299,6 @@ func (h *Hub) send(a Alert, area, subject string, throttle bool) bool {
 				}
 				break
 			}
-			// Nowhere to hold it for the summary: keep it, unsent.
 			rec.Status, rec.Error = "throttled", "too many alerts at once"
 		case startFlap:
 			rec.Status, rec.Error = "throttled", "paused while this flaps"
@@ -368,18 +316,13 @@ func (h *Hub) send(a Alert, area, subject string, throttle bool) bool {
 	return true
 }
 
-// RetryWindow is how long after a delivery that failed everywhere the same alert sent again counts
-// as a retry of it, updating its record rather than adding one.
 const RetryWindow = time.Hour
 
-// failure is the record of a delivery that failed everywhere, and when.
 type failure struct {
 	id int64
 	at time.Time
 }
 
-// deliver sends to every target at once and keeps the outcome. It succeeds if any delivery did; when
-// none did, a caller that sends the same alert again within RetryWindow updates the same record.
 func (h *Hub) deliver(rec storage.Notification, targets []target, a Alert) bool {
 	ok := make([]bool, len(targets))
 	var wg sync.WaitGroup
@@ -387,7 +330,6 @@ func (h *Hub) deliver(rec storage.Notification, targets []target, a Alert) bool 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// A channel that can act on what an alert is about (the Discord bot's buttons) is told.
 			if about, can := t.channel.(interface {
 				SendAbout(subject, title, description string, sev discord.Severity, fields []discord.Field, footer string) bool
 			}); can {
@@ -411,7 +353,6 @@ func (h *Hub) deliver(rec storage.Notification, targets []target, a Alert) bool 
 		rec.Status = "failed"
 	}
 
-	// Only the same alert sent again soon after is a retry; anything else is a new record.
 	key := failedKey(rec)
 	now := h.Now()
 	h.mu.Lock()
@@ -432,15 +373,10 @@ func (h *Hub) deliver(rec storage.Notification, targets []target, a Alert) bool 
 	return rec.Status == "sent"
 }
 
-// failedKey identifies an alert for the retry link: the same area, subject, title and body.
 func failedKey(rec storage.Notification) string {
 	return strings.Join([]string{rec.Area, rec.Subject, rec.Title, rec.Body}, "\x00")
 }
 
-// forgetFailedLocked ends the retry link of every failed delivery that rec follows: its own, any
-// other for the same subject (a recovery, or a different alert, means the next one is news, not a
-// retry), and any older than RetryWindow. Without it a second outage within the hour would only
-// update the first one's record and vanish from history.
 func (h *Hub) forgetFailedLocked(rec storage.Notification, now time.Time) {
 	prefix := rec.Area + "\x00" + rec.Subject + "\x00"
 	for k, f := range h.failed {
@@ -450,10 +386,8 @@ func (h *Hub) forgetFailedLocked(rec storage.Notification, now time.Time) {
 	}
 }
 
-// WaitBeat is how often Waiting is called while an alert waits on its channels; tests shorten it.
 var WaitBeat = 5 * time.Second
 
-// wait waits for wg, calling Waiting every WaitBeat meanwhile.
 func (h *Hub) wait(wg *sync.WaitGroup) {
 	if h.Waiting == nil {
 		wg.Wait()
@@ -473,7 +407,6 @@ func (h *Hub) wait(wg *sync.WaitGroup) {
 	}
 }
 
-// mutedBy returns the first of subjects muted at now, or "".
 func mutedBy(mutes []Mute, now time.Time, subjects ...string) string {
 	t := float64(now.Unix())
 	for _, m := range mutes {
@@ -484,8 +417,6 @@ func mutedBy(mutes []Mute, now time.Time, subjects ...string) string {
 	return ""
 }
 
-// Tick sends the summary of held alerts once quiet hours are over, drops expired mutes and prunes
-// old history. The monitoring loop calls it every cycle.
 func (h *Hub) Tick() {
 	now := h.Now()
 	h.mu.Lock()
@@ -514,9 +445,6 @@ func (h *Hub) Tick() {
 	}
 }
 
-// summaryDue holds back the summary of alerts held for the rate limit until SummaryGap has passed
-// since the hold began and since the last summary, so the summary cannot become a flood itself.
-// Without a rate hold, quiet hours' summary goes as soon as they end.
 func (h *Hub) summaryDue(now time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -530,13 +458,11 @@ func (h *Hub) summaryDue(now time.Time) bool {
 	return now.Sub(h.rateHeldSince) >= gap && now.Sub(h.lastSummary) >= gap
 }
 
-// sendSummary delivers what quiet hours held, as one message per channel.
 func (h *Hub) sendSummary(q Quiet) {
 	held := h.store.HeldNotifications()
 	if len(held) == 0 {
 		return
 	}
-	// Discord may have a webhook per area, so group by the channel each alert would have used.
 	type batch struct {
 		channel Channel
 		alerts  []storage.Notification
@@ -564,8 +490,6 @@ func (h *Hub) sendSummary(q Quiet) {
 	now := h.Now()
 	h.lastSummary = now
 	h.mu.Unlock()
-	// Every channel at once, waited on like any alert: the loop sends this itself, and a few slow
-	// channels in a row must not look to the watchdog like a monitor that stopped.
 	ok := make([]bool, len(batches))
 	var wg sync.WaitGroup
 	for i, b := range batches {
@@ -588,8 +512,6 @@ func (h *Hub) sendSummary(q Quiet) {
 			}
 		}
 	}
-	// A channel that is down for a while keeps its alerts held, tried again after a growing wait,
-	// until summaryGiveUp has passed since the first try.
 	h.mu.Lock()
 	failing := len(delivered) < len(held)
 	if failing && h.summaryFailing.IsZero() {
@@ -613,15 +535,12 @@ func (h *Hub) sendSummary(q Quiet) {
 	}
 }
 
-// A summary that did not get through is tried again after summaryFirstRetry, the wait doubling
-// up to summaryMaxRetry, until summaryGiveUp after the first try.
 const (
 	summaryFirstRetry = 30 * time.Second
 	summaryMaxRetry   = 10 * time.Minute
 	summaryGiveUp     = time.Hour
 )
 
-// summary writes the quiet hours summary for alerts, oldest first.
 func summary(alerts []storage.Notification, q Quiet) (string, string, discord.Severity) {
 	const shown = 20
 	sev := discord.Info
@@ -644,7 +563,6 @@ func summary(alerts []storage.Notification, q Quiet) (string, string, discord.Se
 	return fmt.Sprintf("Quiet hours summary: %d %s", len(alerts), plural(len(alerts), "alert", "alerts")), b.String(), sev
 }
 
-// rateSummary writes the summary of alerts held because too many arrived at once.
 func (h *Hub) rateSummary(alerts []storage.Notification) (string, string, discord.Severity) {
 	title, desc, sev := summary(alerts, Quiet{})
 	_, list, _ := strings.Cut(desc, "\n")
@@ -676,9 +594,6 @@ func nonNilFields(f []discord.Field) []discord.Field {
 	return f
 }
 
-// ---------- settings ----------
-
-// Channels names every destination, in order.
 func (h *Hub) Channels() []string {
 	out := []string{}
 	for _, d := range h.dests {
@@ -689,8 +604,6 @@ func (h *Hub) Channels() []string {
 	return out
 }
 
-// Rules returns the level of every area for every channel, and the defaults they start from.
-// An area a channel has nowhere to send (Discord without a webhook for it) is left out.
 func (h *Hub) Rules() (rules, defaults map[string]map[string]Level) {
 	h.mu.Lock()
 	p := h.prefs
@@ -710,14 +623,12 @@ func (h *Hub) Rules() (rules, defaults map[string]map[string]Level) {
 	return rules, defaults
 }
 
-// Quiet returns the quiet hours settings.
 func (h *Hub) Quiet() Quiet {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.prefs.Quiet
 }
 
-// QuietNow reports whether quiet hours are on right now, and how many alerts they hold.
 func (h *Hub) QuietNow() (bool, int) {
 	if !h.Quiet().Active(h.Now()) {
 		return false, 0
@@ -725,7 +636,6 @@ func (h *Hub) QuietNow() (bool, int) {
 	return true, len(h.store.HeldNotifications())
 }
 
-// Mutes returns the mutes still in force.
 func (h *Hub) Mutes() []Mute {
 	now := float64(h.Now().Unix())
 	h.mu.Lock()
@@ -739,7 +649,6 @@ func (h *Hub) Mutes() []Mute {
 	return out
 }
 
-// SetRules replaces the routing rules and quiet hours.
 func (h *Hub) SetRules(rules map[string]map[string]Level, q Quiet) error {
 	for area, levels := range rules {
 		if !knownArea(area) {
@@ -769,10 +678,8 @@ func (h *Hub) SetRules(rules map[string]map[string]Level, q Quiet) error {
 	return h.save()
 }
 
-// MaxMute is the longest a mute may last.
 const MaxMute = 7 * 24 * time.Hour
 
-// Mute silences a subject for d, or unmutes it when d is zero.
 func (h *Hub) Mute(subject, label string, d time.Duration) error {
 	kind, name, _ := strings.Cut(subject, ":")
 	switch {

@@ -12,8 +12,6 @@ import (
 	"nightjar/internal/ddos"
 )
 
-// nginxBehindALoadBalancer is nginx's settings for a site behind a load balancer and a CDN that is
-// not Cloudflare, with a site enabled through a link as Debian sets them up.
 func nginxBehindALoadBalancer(t *testing.T) string {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "conf.d"), 0o755)
@@ -32,8 +30,6 @@ set_real_ip_from unix:;
 	return dir
 }
 
-// The proxies nginx takes visitors' addresses from are read from its settings; one so wide it would
-// trust the whole internet, a socket and a line put out of use are not.
 func TestTheProxiesNginxTrustsAreRead(t *testing.T) {
 	got := ddos.RealIPFrom(nginxBehindALoadBalancer(t))
 	want := map[string]bool{"198.51.100.0/24": true, "2001:db8:cd::/48": true, "203.0.113.40": true}
@@ -55,9 +51,6 @@ func TestTheProxiesNginxTrustsAreRead(t *testing.T) {
 	}
 }
 
-// Behind a load balancer every visitor comes from a few of its addresses, each holding many
-// connections. The defender never blocks those, as it never blocks Cloudflare, while it still blocks
-// an attacker reaching the server directly.
 func TestTheLoadBalancerNginxTrustsIsNeverBlocked(t *testing.T) {
 	f := &fakeFirewall{}
 	clock := time.Unix(1_800_000_000, 0)

@@ -5,12 +5,6 @@ import (
 	"regexp"
 )
 
-// explanations turn what a failing command printed into a sentence for the dashboard. The raw
-// output still reaches the update's log and Nightjar's own log. The first match wins, so the
-// specific come before the general (a download that failed because of DNS says DNS). Those marked
-// pkg speak of package sources and apt, so they are only for the package managers: the same words
-// from a target's own command (a curl that got a 404, a git remote that would not resolve) mean
-// something else, and what it printed says it better.
 var explanations = []struct {
 	re  *regexp.Regexp
 	why string
@@ -27,14 +21,12 @@ var explanations = []struct {
 	{regexp.MustCompile(`Unmet dependencies|held broken packages|unmet dependencies`), "some packages need versions of others that apt cannot install on its own", true},
 }
 
-// packageManagerNames are the programs whose failures the pkg explanations are about.
 var packageManagerNames = map[string]bool{"apt-get": true, "apt": true, "apt-cache": true, "dpkg": true, "dnf": true, "yum": true, "pacman": true, "snap": true}
 
 func isPackageCommand(argv []string) bool {
 	return len(argv) > 0 && packageManagerNames[filepath.Base(argv[0])]
 }
 
-// explain says in words why the command argv failed; empty when its output is not one Nightjar knows.
 func explain(argv []string, out Output) string {
 	text := out.Stderr + "\n" + out.Stdout
 	pkg := isPackageCommand(argv)

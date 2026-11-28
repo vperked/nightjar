@@ -7,7 +7,6 @@ import (
 	"nightjar/internal/format"
 )
 
-// TorrentInfo is the subset of a torrent the qBittorrent embeds show.
 type TorrentInfo struct {
 	Name, State, SavePath  string
 	Size, Uploaded         int64
@@ -19,7 +18,6 @@ type TorrentInfo struct {
 
 const qbFooter = "qBittorrent"
 
-// The torrent's name is the title, cut to fit; what happened to it leads the title.
 func named(what string, t TorrentInfo) string { return what + ": " + Truncate(t.Name, 200) }
 
 func size(t TorrentInfo) Field { return f("Size", format.Bytes(float64(t.Size)), true) }
@@ -32,10 +30,8 @@ func peers(t TorrentInfo) Field {
 
 func saved(t TorrentInfo) Field { return f("Saved in", "`"+t.SavePath+"`", false) }
 
-// done is each action qBittorrent took, in words.
 var done = map[string]string{"reannounce": "asked its trackers again", "resume": "resumed it", "delete": "removed it", "delete_files": "removed it and its files"}
 
-// did says what Nightjar did about a torrent, as a sentence.
 func did(actions []string) string {
 	if len(actions) == 0 {
 		return ""
@@ -96,7 +92,6 @@ func Seeding(s Sender, t TorrentInfo) bool {
 	return s.SendEmbed(named("Seeding", t), "", Info, fields, qbFooter)
 }
 
-// TorrentList posts the active downloads and seeds at startup; it skips sending when nothing is moving.
 func TorrentList(s Sender, downloading, seeding []TorrentInfo) bool {
 	var dl, up []TorrentInfo
 	for _, t := range downloading {

@@ -12,9 +12,6 @@ var (
 	countRE = regexp.MustCompile(`\b(bytes_acked|bytes_received):(\d+)`)
 )
 
-// ParseSS reads `ss -tinpH state established`: each connection is a line with the queues, both
-// addresses and its process, followed by an indented line of TCP details. Connections to this
-// machine itself (loopback or its own addresses) never leave it, so they are left out.
 func ParseSS(out []byte) []Socket { return parseSS(out, ownAddresses()) }
 
 func parseSS(out []byte, own map[string]bool) []Socket {
@@ -62,11 +59,8 @@ func loopback(addr string) bool {
 	return strings.HasPrefix(h, "127.") || h == "::1"
 }
 
-// local reports whether a connection's far end is this machine (one of its own addresses), so its
-// traffic never crosses the network.
 func local(addr string, own map[string]bool) bool { return loopback(addr) || own[hostOf(addr)] }
 
-// ownAddresses are this machine's IP addresses.
 func ownAddresses() map[string]bool {
 	own := map[string]bool{}
 	addrs, err := net.InterfaceAddrs()

@@ -1,7 +1,4 @@
 #!/bin/sh
-# A check: up while the host name in the check's target (dns-resolve:example.com) resolves.
-# A check prints {"up": true|false, "detail": "…"}; it may instead exit 0 when up and non-zero
-# when down, with its last line of output as the detail.
 set -u
 
 name=${NIGHTJAR_ARGUMENT:-}

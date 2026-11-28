@@ -35,7 +35,6 @@ func TestChecksAreManagedLive(t *testing.T) {
 		t.Fatalf("duplicate name: %v", err)
 	}
 
-	// Rename and pause: history follows the new name, and a paused check neither runs nor records.
 	if err := m.Save("api", parseSpec(t, `{"name":"db","type":"tcp","target":"127.0.0.1:1","paused":true}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +45,6 @@ func TestChecksAreManagedLive(t *testing.T) {
 		t.Fatal("a paused check should not run, record or show a status other than paused")
 	}
 
-	// What was saved survives a restart.
 	again := services.NewMonitor(services.Stored(store, "", func(msg string) { t.Log(msg) }), store)
 	if got := again.Specs(); len(got) != 1 || got[0].Name != "db" || !got[0].Paused {
 		t.Fatalf("stored checks %+v", got)
@@ -96,8 +94,6 @@ func TestEditingRunsTheCheckAgainButKeepsLastCheck(t *testing.T) {
 	}
 }
 
-// A check renamed while it runs reports under its old name: the result lands on the renamed
-// check, which then runs again (it stayed marked running for good, never checked again).
 func TestRenamingARunningCheck(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -109,9 +105,7 @@ func TestRenamingARunningCheck(t *testing.T) {
 	if err := m.Save("api", parseSpec(t, `{"name":"api-prod","type":"tcp","target":"127.0.0.1:1","interval":60}`)); err != nil {
 		t.Fatal(err)
 	}
-	// Meanwhile a new check takes the old name; it has not run, so the result is not its.
 	m.Save("", parseSpec(t, `{"name":"api","type":"tcp","target":"127.0.0.1:2","interval":60}`))
-	// It says where the result went, for its alert to use the new name.
 	if name, _, recorded := m.RecordAs("api", services.Result{Up: true}, 1005); name != "api-prod" || !recorded {
 		t.Fatalf("recorded as %q", name)
 	}
@@ -127,8 +121,6 @@ func TestRenamingARunningCheck(t *testing.T) {
 	}
 }
 
-// Changing a running check's target drops the old target's result and does not start the new
-// one beside it; it runs as soon as the old run is done.
 func TestRetargetingARunningCheck(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -147,8 +139,6 @@ func TestRetargetingARunningCheck(t *testing.T) {
 	}
 }
 
-// A check renamed twice while it runs still reports under its first name, and leaves nothing
-// behind that would send a later check's result to it.
 func TestRenamingARunningCheckTwice(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -161,7 +151,6 @@ func TestRenamingARunningCheckTwice(t *testing.T) {
 	if got := m.State("c"); got.LastCheck != 1005 {
 		t.Fatalf("the result goes to the check's latest name: %+v", got)
 	}
-	// A new check named b, deleted while it runs: its result is dropped, not given to c.
 	m.Save("", parseSpec(t, `{"name":"b","type":"tcp","target":"127.0.0.1:2","interval":60}`))
 	if due := m.Claim(1010); len(due) != 1 || due[0].Name != "b" {
 		t.Fatalf("only the new check is due: %+v", due)
@@ -173,7 +162,6 @@ func TestRenamingARunningCheckTwice(t *testing.T) {
 	}
 }
 
-// A check renamed and renamed back while it runs reports under its name as usual.
 func TestRenamingARunningCheckBack(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -186,7 +174,6 @@ func TestRenamingARunningCheckBack(t *testing.T) {
 	if got := m.State("a"); got.LastCheck != 1005 {
 		t.Fatalf("the result lands on the check: %+v", got)
 	}
-	// A new check named b, deleted while it runs, does not pass its result to a.
 	m.Save("", parseSpec(t, `{"name":"b","type":"tcp","target":"127.0.0.1:2","interval":60}`))
 	m.Claim(1010)
 	m.Delete("b")

@@ -1,5 +1,3 @@
-/* The monitor's own log: a calm, console-like list that follows new entries. */
-
 .log-filters {
   display: flex;
   flex-wrap: wrap;
@@ -39,7 +37,6 @@
   box-shadow: var(--shadow);
   overflow: hidden;
 }
-/* As tall as its lines, up to most of the screen: a short log leaves no empty box below it. */
 .log-scroll {
   max-height: min(68vh, 760px);
   min-height: 160px;
@@ -64,7 +61,6 @@
 .log-line:hover {
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
-/* The line picked for its actions, and one brought into view in context. */
 .log-line.picked {
   background: color-mix(in srgb, var(--series-1) 9%, transparent);
   border-left-color: var(--series-1);
@@ -98,7 +94,6 @@
   color: var(--ink-3);
   font-size: 11.5px;
 }
-/* A quiet spell between two lines, with how long it was. */
 .log-gap {
   display: flex;
   align-items: center;
@@ -114,7 +109,6 @@
   flex: 1;
   border-top: 1px dashed var(--rule);
 }
-/* What the search matched. */
 .log-hit {
   padding: 0 1px;
   border-radius: 2px;
@@ -184,7 +178,6 @@
   font-size: 13.5px;
   color: var(--ink-3);
 }
-/* Scrolled up while following: a button back down, saying how much has come in meanwhile. */
 .log-newest {
   position: absolute;
   bottom: 50px;
@@ -235,7 +228,6 @@
     animation: none;
   }
 }
-/* Phones: time, level and component share a line above the message. */
 @media (max-width: 760px) {
   .log-foot-hint {
     display: none;

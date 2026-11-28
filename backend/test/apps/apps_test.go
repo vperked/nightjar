@@ -19,8 +19,6 @@ import (
 	"nightjar/internal/apps"
 )
 
-// fakeGitHub answers "latest release" for every repo with assets for both architectures.
-// digest is the checksum the fake GitHub lists for every download.
 const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func fakeGitHub(t *testing.T) *httptest.Server {
@@ -30,7 +28,6 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 			{"name": "Jackett.Binaries.LinuxAMDx64.tar.gz", "browser_download_url": "https://example.com/jackett.tar.gz", "digest": digest},
 			{"name": "thing_1.2.3_linux_x86_64.tar.gz", "browser_download_url": "https://example.com/x86_64.tar.gz", "digest": digest},
 			{"name": "thing_1.2.3_linux_amd64.tar.gz", "browser_download_url": "https://example.com/amd64.tar.gz", "digest": digest},
-			// The home-server apps' own names for their builds.
 			{"name": "linux-x64.tar.gz", "browser_download_url": "https://example.com/ombi.tar.gz", "digest": digest},
 			{"name": "syncthing-linux-amd64-v1.2.3.tar.gz", "browser_download_url": "https://example.com/syncthing.tar.gz", "digest": digest},
 			{"name": "linux-amd64-filebrowser.tar.gz", "browser_download_url": "https://example.com/filebrowser.tar.gz", "digest": digest},
@@ -44,7 +41,7 @@ func fakeGitHub(t *testing.T) *httptest.Server {
 
 type recorder struct {
 	mu      sync.Mutex
-	scripts map[string]string // the last script per app
+	scripts map[string]string
 	all     []string
 	fail    bool
 }
@@ -62,8 +59,6 @@ func (r *recorder) run(_ context.Context, name, script string, line func(string)
 	return nil
 }
 
-// offline keeps the tests off the internet: the *arr update services answer with a redirect to a
-// made-up release, as the real ones do, and only the fakes on this machine are reached.
 type offline struct{}
 
 func (offline) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -178,7 +173,6 @@ func TestInstallRefusals(t *testing.T) {
 		t.Fatalf("removing what the store did not install: %v", err)
 	}
 
-	// One job at a time.
 	slow := make(chan struct{})
 	m2 := apps.New(apps.Options{Arch: "amd64", GitHubAPI: fakeGitHub(t).URL, ManifestDir: t.TempDir(), LockDir: t.TempDir(),
 		Systemctl: func(...string) string { return "" }, Processes: func() []string { return nil },
@@ -204,7 +198,6 @@ func TestFailedInstallSaysSo(t *testing.T) {
 	}
 }
 
-// Every recipe's install and remove scripts must at least parse as bash.
 func TestEveryScriptIsValidBash(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -249,7 +242,6 @@ func TestReinstallKeepsItsPortAndJobLinesAreNeverNull(t *testing.T) {
 	if added != 17475 || !strings.Contains(rec.scripts["autobrr"], "port = 17475") {
 		t.Fatalf("a reinstall keeps the port its config was written with, got %d", added)
 	}
-	// A client that asks past the end, e.g. after a restart, gets an empty list, not null.
 	raw, _ := json.Marshal(m.Job(1 << 20))
 	if !strings.Contains(string(raw), `"lines":[]`) {
 		t.Fatalf("lines past the end: %s", raw)
@@ -277,7 +269,6 @@ func TestUnsafeDownloadAddressesNeverReachTheScript(t *testing.T) {
 }
 
 func TestARunningProgramCountsAsInstalled(t *testing.T) {
-	// Unpackerr in Docker, and qBittorrent started by hand: no unit or lock the store knows.
 	m, _, _, _ := newManager(t, "", "", "dockerd", "unpackerr", "qbittorrent-nox")
 	for _, id := range []string{"unpackerr", "qbittorrent"} {
 		if s := status(m, id); !s.Installed || !s.Running || s.By != "system" {
@@ -292,8 +283,6 @@ func TestARunningProgramCountsAsInstalled(t *testing.T) {
 	}
 }
 
-// The home-server apps install with what each needs: AdGuard Home may serve DNS on port 53, Gitea
-// gets git and its work folder, File Browser shows the apps' account's home folder.
 func TestHomeServerAppsGetWhatTheyNeed(t *testing.T) {
 	m, rec, _, _ := newManager(t, "", "")
 	for _, c := range []struct {
@@ -319,15 +308,11 @@ func TestHomeServerAppsGetWhatTheyNeed(t *testing.T) {
 			}
 		}
 	}
-	// Only the app that needs it gets a capability.
 	if strings.Contains(rec.scripts["gitea"], "AmbientCapabilities") {
 		t.Error("gitea was given a capability")
 	}
 }
 
-// What is at an app's places without the store having put it there is moved aside, not deleted
-// or taken over; setup writes into the app's folder as its user, so links that user left there
-// lead nowhere root alone may write.
 func TestInstallKeepsWhatIsNotTheStoresAndSetsUpAsTheAppsUser(t *testing.T) {
 	m, rec, manifests, _ := newManager(t, "", "")
 	if _, err := m.Install("sonarr", 28989, "perked", nil); err != nil {
@@ -354,7 +339,6 @@ func TestInstallKeepsWhatIsNotTheStoresAndSetsUpAsTheAppsUser(t *testing.T) {
 		t.Fatalf("setup runs as the app's user, in a folder it owns:\n%s", script)
 	}
 
-	// Gitea's git still goes in as root.
 	if _, err := m.Install("gitea", 23000, "perked", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +348,6 @@ func TestInstallKeepsWhatIsNotTheStoresAndSetsUpAsTheAppsUser(t *testing.T) {
 		t.Fatalf("git is installed as root, before setup:\n%s", gitea)
 	}
 
-	// Removed without purge, the settings stay the store's; purged, nothing is left to claim.
 	os.WriteFile(filepath.Join(manifests, "sonarr.json"), []byte(`{"port":8989}`), 0o644)
 	for _, purge := range []bool{false, true} {
 		if _, err := m.Remove("sonarr", purge); err != nil {
@@ -377,8 +360,6 @@ func TestInstallKeepsWhatIsNotTheStoresAndSetsUpAsTheAppsUser(t *testing.T) {
 	}
 }
 
-// A GitHub download is checked against the SHA-256 its release lists before anything is stopped
-// or replaced; a release that lists none is not installed.
 func TestDownloadsAreCheckedAgainstTheirChecksum(t *testing.T) {
 	m, rec, _, _ := newManager(t, "", "")
 	if _, err := m.Install("autobrr", 17474, "perked", nil); err != nil {
@@ -410,7 +391,6 @@ func TestDownloadsAreCheckedAgainstTheirChecksum(t *testing.T) {
 	}
 }
 
-// A script's output reaches the job through a log file, line by line, the last line too.
 func TestScriptOutputIsTailedFromItsLog(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("no bash")
@@ -427,7 +407,6 @@ func TestScriptOutputIsTailedFromItsLog(t *testing.T) {
 	if err := apps.RunScript(context.Background(), t.TempDir(), "test", "echo failing; exit 3", line); err == nil || strings.Join(lines, "|") != "failing" {
 		t.Fatalf("err %v, lines %q", err, lines)
 	}
-	// Out of time, it stops with what it started.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	start := time.Now()
@@ -436,8 +415,6 @@ func TestScriptOutputIsTailedFromItsLog(t *testing.T) {
 	}
 }
 
-// Under systemd the script runs as its own unit, which writes to the log rather than to Nightjar,
-// and running out of time stops that unit, not only the systemd-run waiting for it.
 func TestScriptUnitIsStoppedWhenOutOfTime(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root for systemd-run")

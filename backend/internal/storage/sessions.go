@@ -2,8 +2,6 @@ package storage
 
 import "database/sql"
 
-// Session is a signed-in browser, known by a hash of its cookie. User is the viewer it belongs to,
-// or "" for the admin.
 type Session struct {
 	Hash    string
 	Created float64
@@ -12,7 +10,6 @@ type Session struct {
 	User    string
 }
 
-// Sessions returns every stored session.
 func (s *Store) Sessions() []Session {
 	db, unlock := s.lock()
 	defer unlock()
@@ -35,7 +32,6 @@ func (s *Store) Sessions() []Session {
 	return out
 }
 
-// SaveSession inserts a session or updates when it was last seen.
 func (s *Store) SaveSession(x Session) error {
 	return s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO sessions (hash, created, seen, agent, user) VALUES (?, ?, ?, ?, ?)
@@ -44,7 +40,6 @@ func (s *Store) SaveSession(x Session) error {
 	})
 }
 
-// DeleteSessions removes the given sessions, or every one when none are given.
 func (s *Store) DeleteSessions(hashes ...string) error {
 	return s.tx(func(tx *sql.Tx) error {
 		if len(hashes) == 0 {

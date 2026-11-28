@@ -2,8 +2,6 @@ package ddos
 
 import "net"
 
-// cloudflare are Cloudflare's address ranges (cloudflare.com/ips). Traffic from them is visitors'
-// coming through Cloudflare's proxy, so they are named rather than blamed.
 var cloudflare = func() []*net.IPNet {
 	var out []*net.IPNet
 	for _, c := range []string{

@@ -16,9 +16,6 @@ import (
 	"nightjar/internal/qbittorrent"
 )
 
-// Settings: read, save (live or with a restart), and try connections before saving.
-
-// testAlerts sends a test message to every configured channel and reports each result.
 func (s *Server) testAlerts(w http.ResponseWriter, r *http.Request) {
 	if len(s.ctx.Channels) > 0 {
 		if wait := s.allowTestAlert(); wait > 0 {
@@ -29,13 +26,11 @@ func (s *Server) testAlerts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": notify.Test(s.ctx.Channels)})
 }
 
-// settingField is one setting as the dashboard shows it: where its value comes from, and
-// for secrets only whether one is set.
 type settingField struct {
 	config.Field
 	Value  string `json:"value"`
 	Set    bool   `json:"set"`
-	Source string `json:"source"` // "dashboard", "environment" or "default"
+	Source string `json:"source"`
 }
 
 type settingGroup struct {
@@ -63,8 +58,6 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
 }
 
-// saveSettings stores dashboard settings ("" restores the environment's value or the default)
-// and restarts the monitor so every part picks them up.
 func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Values map[string]string `json:"values"`
@@ -87,7 +80,6 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := config.LoadFrom(config.Layered(config.MapLookup(s.cfg.Store.Settings()), os.LookupEnv))
-	// Only settings that really changed count: re-saving a field's current value needs nothing.
 	var restartFor []string
 	current := s.ctx.Config()
 	newFields := map[string]string{}
@@ -95,7 +87,6 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		newFields[f.Key] = f.Value()
 	}
 	for _, f := range current.Fields() {
-		// Secrets never show their value, so a secret counts as changed when this save sets it to something new.
 		v, inSave := req.Values[f.Key]
 		changed := newFields[f.Key] != f.Value() || (f.Kind == config.KindSecret && inSave && v != before[f.Key])
 		if changed && !f.Live {
@@ -110,13 +101,9 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Info("Settings changed in the dashboard; restarting to apply them", "keys", restartFor)
 	writeJSON(w, http.StatusAccepted, map[string]any{"restarting": true, "restart_for": restartFor})
-	// Let the response reach the browser before the server goes away.
 	time.AfterFunc(300*time.Millisecond, s.cfg.Restart)
 }
 
-// testSettings tries a connection with the values typed in the dashboard (falling back to the
-// saved ones), without saving anything: "plex", "qbittorrent", or "alerts", which sends a test
-// alert to every channel those values set up.
 func (s *Server) testSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Target string            `json:"target"`
@@ -188,7 +175,6 @@ func testQBittorrent(cfg config.Settings) testResult {
 	return testResult{OK: true, Detail: fmt.Sprintf("Connected to qBittorrent %s · %d torrent(s)", c.Version(), len(list))}
 }
 
-// testChannels sends a test alert to every channel cfg sets up, if allow lets it.
 func testChannels(cfg config.Settings, allow func() time.Duration) (testResult, time.Duration) {
 	host, _ := os.Hostname()
 	origin := discord.Origin{Host: host, DashboardURL: cfg.DashboardURL}

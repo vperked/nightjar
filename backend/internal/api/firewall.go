@@ -11,15 +11,11 @@ import (
 	"nightjar/internal/remote"
 )
 
-// ---------- a server's firewall, through its agent ----------
-
 func (s *Server) hostFirewall(w http.ResponseWriter, r *http.Request) {
 	v, err := s.ctx.Remote.Firewall(r.Context(), r.PathValue("id"))
 	answerAgent(w, v, err)
 }
 
-// addHostRule adds a rule to a server's firewall: {"action": "block", "source": "203.0.113.7",
-// "port": "22", "proto": "tcp", "note": "..."}.
 func (s *Server) addHostRule(w http.ResponseWriter, r *http.Request) {
 	rule, ok := readRule(w, r)
 	if !ok {
@@ -70,7 +66,6 @@ func (s *Server) removeHostRule(w http.ResponseWriter, r *http.Request) {
 	answerAgent(w, v, err)
 }
 
-// setHostDefense switches a server's defense against attacks: {"on": false}.
 func (s *Server) setHostDefense(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		On *bool `json:"on"`
@@ -88,7 +83,6 @@ func (s *Server) unblockHost(w http.ResponseWriter, r *http.Request) {
 	answerAgent(w, v, err)
 }
 
-// lockHostPort pins a port on a server to the service listening on it: {"port": 5432, "proto": "tcp"}.
 func (s *Server) lockHostPort(w http.ResponseWriter, r *http.Request) {
 	port, proto, ok := readLock(w, r)
 	if !ok {
@@ -108,7 +102,6 @@ func (s *Server) unlockHostPort(w http.ResponseWriter, r *http.Request) {
 	answerAgent(w, v, err)
 }
 
-// readLock reads {"port": 5432, "proto": "tcp"}.
 func readLock(w http.ResponseWriter, r *http.Request) (uint16, string, bool) {
 	var body struct {
 		Port  uint16 `json:"port"`
@@ -121,8 +114,6 @@ func readLock(w http.ResponseWriter, r *http.Request) (uint16, string, bool) {
 	return body.Port, body.Proto, true
 }
 
-// answerAgent passes on what the agent said, or why it could not be asked. Refusals go out as 422,
-// since a proxy such as Cloudflare hides the body of a 5xx.
 func answerAgent[T any](w http.ResponseWriter, v T, err error) {
 	var ae *remote.AgentError
 	switch {
@@ -148,7 +139,6 @@ func readRule(w http.ResponseWriter, r *http.Request) (firewall.Rule, bool) {
 	return rule, true
 }
 
-// readOrder reads {"ids": [...]}, every rule's ID in the new order.
 func readOrder(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	var body struct {
 		IDs []string `json:"ids"`
@@ -160,7 +150,6 @@ func readOrder(w http.ResponseWriter, r *http.Request) ([]string, bool) {
 	return body.IDs, true
 }
 
-// readDefault reads {"default": "drop"} or {"default": ""}.
 func readDefault(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var body struct {
 		Default *string `json:"default"`
@@ -172,7 +161,6 @@ func readDefault(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return *body.Default, true
 }
 
-// readKeep reads {"keep": true} or {"keep": false}.
 func readKeep(w http.ResponseWriter, r *http.Request) (bool, bool) {
 	var body struct {
 		Keep *bool `json:"keep"`
@@ -184,8 +172,6 @@ func readKeep(w http.ResponseWriter, r *http.Request) (bool, bool) {
 	return *body.Keep, true
 }
 
-// ---------- this machine's firewall ----------
-
 func (s *Server) localFirewall(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Firewall == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
@@ -194,13 +180,10 @@ func (s *Server) localFirewall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "firewall": s.ctx.Firewall.Status(r.Context())})
 }
 
-// localKeep is who must keep reaching this machine besides SSH logins: the browser asking, on the web
-// ports and the dashboard's own.
 func (s *Server) localKeep(r *http.Request) []firewall.Reach {
 	return []firewall.Reach{{Address: s.clientIP(r), Ports: s.dashboardPorts(), What: "you, on this dashboard"}}
 }
 
-// dashboardPorts are the ports the dashboard is reached on: the web's, and its own.
 func (s *Server) dashboardPorts() []uint16 {
 	ports := []uint16{80, 443}
 	if p, err := strconv.ParseUint(s.cfg.Port, 10, 16); err == nil {
@@ -209,7 +192,6 @@ func (s *Server) dashboardPorts() []uint16 {
 	return ports
 }
 
-// localChange runs a change of this machine's firewall and answers with the firewall after it.
 func (s *Server) localChange(w http.ResponseWriter, r *http.Request, change func() error) {
 	if s.ctx.Firewall == nil {
 		writeJSON(w, http.StatusConflict, errBody("This dashboard does not manage its firewall"))
@@ -226,8 +208,6 @@ func (s *Server) localChange(w http.ResponseWriter, r *http.Request, change func
 	s.localFirewall(w, r)
 }
 
-// addLocalRule adds a rule to this machine's firewall. The browser asking must keep reaching the
-// dashboard, on the web ports and the dashboard's own.
 func (s *Server) addLocalRule(w http.ResponseWriter, r *http.Request) {
 	rule, ok := readRule(w, r)
 	if !ok {
@@ -239,7 +219,6 @@ func (s *Server) addLocalRule(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// updateLocalRule changes a rule: what it matches, its note, or whether it is paused.
 func (s *Server) updateLocalRule(w http.ResponseWriter, r *http.Request) {
 	rule, ok := readRule(w, r)
 	if !ok {
@@ -259,8 +238,6 @@ func (s *Server) orderLocalRules(w http.ResponseWriter, r *http.Request) {
 	s.localChange(w, r, func() error { return s.ctx.Firewall.Order(r.Context(), ids, s.localKeep(r)...) })
 }
 
-// setLocalDefault changes what happens to incoming traffic no rule decides. It goes back by itself
-// within a minute unless kept, so a change that cuts the dashboard off undoes itself.
 func (s *Server) setLocalDefault(w http.ResponseWriter, r *http.Request) {
 	def, ok := readDefault(w, r)
 	if !ok {
@@ -280,7 +257,6 @@ func (s *Server) keepLocalDefault(w http.ResponseWriter, r *http.Request) {
 	s.localChange(w, r, func() error { return s.ctx.Firewall.Keep(r.Context(), keep) })
 }
 
-// lockLocalPort pins a port on this machine to the service listening on it.
 func (s *Server) lockLocalPort(w http.ResponseWriter, r *http.Request) {
 	port, proto, ok := readLock(w, r)
 	if !ok {
@@ -292,7 +268,6 @@ func (s *Server) lockLocalPort(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// relockLocalPort pins a locked port to the service holding it now.
 func (s *Server) relockLocalPort(w http.ResponseWriter, r *http.Request) {
 	s.localChange(w, r, func() error {
 		_, err := s.ctx.Firewall.Relock(r.Context(), r.PathValue("lock"))

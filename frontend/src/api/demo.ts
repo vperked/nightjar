@@ -1,6 +1,3 @@
-// Demo data for the dashboard when no backend is running (see transport in client.ts). Readings
-// are generated from the current time so charts move; checks and settings can be edited and are kept
-// for the browser tab. Production builds never include this file.
 import type {
   Finding,
   HostUpdatesSummary,
@@ -91,21 +88,17 @@ import {
 const GB = 1024 ** 3;
 const now = () => Date.now() / 1000;
 
-// noise is a repeatable 0..1 value for (n, seed), so the same moment always draws the same reading.
 function noise(n: number, seed = 1): number {
   const x = Math.sin(n * 12.9898 + seed * 78.233) * 43758.5453;
   return x - Math.floor(x);
 }
 
-// wave is a smooth daily-ish rhythm with jitter around base.
 function wave(t: number, base: number, amplitude: number, period: number, seed: number, jitter = 0.15): number {
   return base + amplitude * Math.sin((t / period) * 2 * Math.PI + seed) + base * jitter * (noise(Math.floor(t / 5), seed) - 0.5);
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const round = (v: number, places = 1) => Math.round(v * 10 ** places) / 10 ** places;
-
-// ---------- editable state, kept for the tab ----------
 
 interface DemoState {
   checks: CheckSpec[];
@@ -153,15 +146,12 @@ function load(): DemoState {
   try {
     const saved = sessionStorage.getItem(STORE_KEY);
     if (saved) return JSON.parse(saved) as DemoState;
-  } catch {
-    // Storage unavailable: start fresh.
-  }
+  } catch {}
   return structuredClone(INITIAL);
 }
 
 const state = load();
 
-// nextMonday is when the demo's weekly report would next go out.
 function nextMonday(): number {
   const d = new Date();
   d.setDate(d.getDate() + ((1 - d.getDay() + 7) % 7 || 7));
@@ -174,12 +164,8 @@ const demoAppearance = (): Appearance => state.appearance ?? { style: 'matrix', 
 function save() {
   try {
     sessionStorage.setItem(STORE_KEY, JSON.stringify(state));
-  } catch {
-    // Changes then last until the page reloads.
-  }
+  } catch {}
 }
-
-// ---------- qBittorrent ----------
 
 const MB = 1024 ** 2;
 const torrent = (over: Partial<QBTorrent> & Pick<QBTorrent, 'hash' | 'name' | 'state' | 'size'>): QBTorrent => ({
@@ -199,8 +185,6 @@ const torrent = (over: Partial<QBTorrent> & Pick<QBTorrent, 'hash' | 'name' | 's
   ...over,
 });
 
-// Demo torrent changes (stops, deletions, additions) last for the tab.
-// group mirrors the page's grouping, enough to tell stopped torrents from moving ones.
 const group = (state: string) => (state.startsWith('paused') || state.startsWith('stopped') ? 'paused' : state.endsWith('up') || state === 'uploading' ? 'seeding' : 'downloading');
 
 function qbAct(action: string, hashes: string[]) {
@@ -219,7 +203,6 @@ const qbChanges: { state: Record<string, string>; deleted: Set<string>; added: Q
 
 function qbittorrent(): QBResponse {
   const t = now();
-  // speeds gives each active torrent's rate at any moment, so the chart and the list agree.
   const speeds = (at: number) => {
     const rate = (seed: number, base: number) => Math.max(0, Math.round(wave(at, base, base * 0.4, 600, seed)));
     return { linux: rate(1, 6.2 * MB), film: rate(2, 2.4 * MB), debian: rate(3, 1.1 * MB) };
@@ -321,8 +304,6 @@ function qbittorrent(): QBResponse {
   };
 }
 
-// ---------- systemd services and drives ----------
-
 const unit = (name: string, description: string, over: Partial<Unit> = {}): Unit => ({
   name: name + '.service',
   description,
@@ -349,7 +330,6 @@ const demoUnits: Unit[] = [
   unit('apparmor', 'Load AppArmor profiles', { sub: 'exited' }),
 ];
 
-// What the backend's log diagnosis says about the demo's failing services and checks.
 const demoFindings: Record<string, Finding[]> = {
   'bazarr.service': [
     {
@@ -423,7 +403,6 @@ const demoLogs: Record<string, string[]> = {
   ],
 };
 
-// The failing services carry the cause their journal shows, until they run again.
 for (const u of demoUnits) u.cause = demoFindings[u.name]?.[0];
 
 function demoUnitAction(name: string, action: string): Unit | undefined {
@@ -446,13 +425,14 @@ const demoDrives = () => [
     temperature: 54,
     power_on_hours: 19633,
     percent_used: 214,
-    available_spare: 100,
+    bytes_written: 1_382_400_000_000_000,
+    available_spare: 94,
     media_errors: 0,
     critical_warning: 0,
     asleep: false,
     checked: now() - 600,
     health: 'warning' as const,
-    problems: ['214% of its rated write endurance used'],
+    problems: ["Past its rated writes (214% of its rated endurance, by the drive's own estimate), and its spare capacity is down to 94%: plan to replace it"],
   },
   {
     device: '/dev/sda',
@@ -472,9 +452,6 @@ const demoDrives = () => [
   },
 ];
 
-// ---------- live network ----------
-
-// netAt is the uplink's traffic at a moment: the overview's rhythm plus per-second jitter.
 const netAt = (t: number) => ({ rx: Math.max(0, wave(t, 1_400_000, 600_000, 120, 3, 0.5)), tx: Math.max(0, wave(t, 2_600_000, 1_000_000, 180, 4, 0.45)) });
 
 function network(since: number | undefined): NetworkResponse {
@@ -551,8 +528,6 @@ function network(since: number | undefined): NetworkResponse {
     history: since === undefined ? Array.from({ length: 360 }, (_, i) => sample(Math.floor(now() / 5) * 5 - (359 - i) * 5)) : undefined,
   };
 }
-
-// ---------- updates ----------
 
 const hoursAgo = (h: number) => Math.round(now() - h * 3600);
 const target = (over: Partial<UpdateTarget> & Pick<UpdateTarget, 'id' | 'name' | 'kind'>): UpdateTarget => ({
@@ -666,15 +641,12 @@ function updates(): UpdatesResponse {
   };
 }
 
-// A DemoMachine is whose targets an update or check works on (this machine's, or an agent
-// server's), each with its own queue, as each machine's updates run one at a time.
 interface DemoMachine {
   list: () => UpdateTarget[];
   queue: string[];
 }
 const localMachine: DemoMachine = { list: updatesList, queue: [] };
 
-// later changes a target after a delay, like the backend's worker would.
 function later(id: string, ms: number, change: (t: UpdateTarget) => void, m: DemoMachine = localMachine) {
   setTimeout(() => {
     const t = m.list().find((u) => u.id === id);
@@ -685,7 +657,6 @@ function later(id: string, ms: number, change: (t: UpdateTarget) => void, m: Dem
   }, ms);
 }
 
-// demoUpdateLog is what a demo update prints, step by step, as the backend's live log shows it.
 function demoUpdateLog(t: UpdateTarget): string[] {
   const change = `${t.installed ?? ''} → ${t.latest ?? ''}`;
   if (t.kind === 'arr')
@@ -727,7 +698,6 @@ function demoUpdateLog(t: UpdateTarget): string[] {
   ];
 }
 
-// The demo updates one at a time, as the server does: the rest wait in a queue.
 function applyDemoUpdate(t: UpdateTarget, m: DemoMachine = localMachine) {
   if (m.list().some((u) => u.busy === 'updating')) {
     t.busy = 'queued';
@@ -749,7 +719,6 @@ function runDemoUpdate(t: UpdateTarget, m: DemoMachine) {
   const step = 600;
   t.busy = 'updating';
   t.live = { started: now(), lines: [] };
-  // The log fills a line at a time, as a real update's does.
   lines.forEach((_, i) =>
     later(
       t.id,
@@ -812,7 +781,6 @@ function saveDemoTarget(spec: UpdateSpec, existing?: UpdateTarget): UpdateTarget
   return merged;
 }
 
-// demoUpdatesRoute answers the updates routes after /api/updates (or /api/hosts/{id}/updates) for one machine.
 function demoUpdatesRoute(method: string, parts: string[], body: unknown, m: DemoMachine): Response | undefined {
   const list = m.list();
   const found = parts[0] ? list.find((t) => t.id === parts[0]) : undefined;
@@ -856,18 +824,12 @@ function demoUpdatesRoute(method: string, parts: string[], body: unknown, m: Dem
   return undefined;
 }
 
-// ---------- updates on agent servers ----------
-
-// DemoHostUpdates is what an agent server keeps for its updates: its targets and its own settings,
-// its window on its own clock (minutes after its midnight).
 interface DemoHostUpdates {
   targets: UpdateTarget[];
   settings: UpdateSettings;
   time_zone: { name: string; offset: number };
 }
 
-// The NAS has OS packages and Plex waiting; the Pi is up to date. The backup box is offline, so it
-// is never asked.
 const INITIAL_HOST_UPDATES: Record<string, DemoHostUpdates> = {
   a1b2c3d4e5f6: {
     settings: { enabled: true, interval: 21600, window: { start: 240, end: 360 }, notify: true },
@@ -916,7 +878,6 @@ const INITIAL_HOST_UPDATES: Record<string, DemoHostUpdates> = {
 };
 
 state.hostUpdates ??= structuredClone(INITIAL_HOST_UPDATES);
-// An update under way when the tab reloaded lost its timers with it; it would never finish.
 for (const h of Object.values(state.hostUpdates))
   for (const t of h.targets) {
     t.busy = undefined;
@@ -930,7 +891,6 @@ const windowLabel = (w: { start: number; end: number }) => {
   return w.start === w.end ? 'any time' : `${at(w.start)}–${at(w.end)}`;
 };
 
-// hostUpdatesBody is an agent server's answer, the shape of /api/updates plus notify and its zone.
 function hostUpdatesBody(id: string): UpdatesResponse {
   const h = state.hostUpdates![id];
   return {
@@ -947,7 +907,6 @@ function hostUpdatesBody(id: string): UpdatesResponse {
   };
 }
 
-// hostUpdatesSummary is the main Nightjar's last look at each agent server's updates.
 function hostUpdatesSummary(): HostUpdatesSummary[] {
   return demoHosts.map((d) => {
     const h = state.hostUpdates![d.id];
@@ -963,7 +922,6 @@ function hostUpdatesSummary(): HostUpdatesSummary[] {
   });
 }
 
-// demoHostUpdatesRoute answers /api/hosts/{id}/updates…, as the main Nightjar does through the agent.
 function demoHostUpdatesRoute(method: string, id: string, rest: string, body: unknown): Response {
   const d = demoHosts.find((h) => h.id === id);
   if (!d) return error(404, 'no such server');
@@ -983,9 +941,6 @@ function demoHostUpdatesRoute(method: string, id: string, rest: string, body: un
   return demoUpdatesRoute(method, parts, body, hostMachine(id)) ?? error(404, 'not found');
 }
 
-// ---------- services ----------
-
-// Each check gets a fixed personality: typical latency, how flaky it is, and whether it is down now.
 function profile(name: string) {
   const seed = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 997, 7);
   return {
@@ -1035,7 +990,6 @@ function summary(spec: CheckSpec): Service {
   return {
     name: spec.name,
     type: spec.type,
-    // As the backend has it: a heartbeat's token is left out of the list, which viewers read too.
     target: spec.type === 'heartbeat' ? '' : spec.target,
     status,
     latency_ms: heartbeat && pings ? (pings.ok - pings.start) * 1000 : (last?.latency_ms ?? null),
@@ -1063,8 +1017,6 @@ function history(spec: CheckSpec, hours: number): HistoryPoint[] {
     return { ts: b.ts, up: b.up, latency_ms: b.latency_ms ?? null, detail: b.up ? '' : 'timed out after 10s', fails: b.up ? 0 : 1 };
   });
 }
-
-// ---------- host ----------
 
 function sample(t: number) {
   return {
@@ -1159,9 +1111,6 @@ function stats(): Stats {
   };
 }
 
-// ---------- plex ----------
-
-// Streams stopped from the dashboard, with when, until the page reloads.
 const demoStopped = new Map<string, number>();
 
 function plex(summaryView: boolean): PlexResponse {
@@ -1257,8 +1206,6 @@ function plex(summaryView: boolean): PlexResponse {
     }),
   ];
   const streams = all.filter((s) => !demoStopped.has(s.id));
-  // Plex is checked every 15 seconds, each check one sample, and its libraries counted every 15
-  // minutes: the page polls the summary in between and asks for the whole state when those move on.
   const checked = Math.floor(t / 15) * 15;
   const samples: PlexSample[] = Array.from({ length: 360 }, (_, i) => {
     const ts = checked - (359 - i) * 15;
@@ -1267,7 +1214,6 @@ function plex(summaryView: boolean): PlexResponse {
     const transcode = noise(Math.floor(ts / 900), 4) > 0.55 ? 1 : 0;
     return { ts, direct, transcode, bandwidth_kbps: Math.round(direct * 8200 + transcode * 4300 + noise(ts, 5) * 900) };
   });
-  // Finished streams, kept as they were last seen.
   const andor = stream('p1', {
     title: 'Andor',
     kind: 'episode',
@@ -1385,13 +1331,10 @@ function plex(summaryView: boolean): PlexResponse {
   };
 }
 
-// ---------- settings ----------
-
 type FieldDef = Omit<SettingField, 'value' | 'set' | 'source'>;
 
 const f = (group: string, key: string, label: string, kind: SettingField['kind'], def: string, extra: Partial<FieldDef> = {}): FieldDef => ({ key, group, label, kind, default: def, ...extra });
 
-// Which demo settings apply without a restart, and which are folded away as advanced, as in the backend.
 const DEMO_LIVE = new Set([
   'DASHBOARD_HIDDEN',
   'CHECK_INTERVAL',
@@ -1410,7 +1353,6 @@ const DEMO_LIVE = new Set([
 ]);
 const DEMO_ADVANCED = new Set(['DISK_WEBHOOK', 'MONITOR_INDIVIDUAL_PARTITIONS', 'KERNEL_IGNORE_DEVICES', 'SYSTEM_UPDATE_INTERVAL_SECONDS', 'GITHUB_TOKEN', 'WEB_HOST', 'WEB_PORT', 'LOG_LEVEL']);
 
-// A representative slice of the real settings (backend/internal/config/settings.go).
 const FIELDS: FieldDef[] = [
   f('Monitoring', 'CHECK_INTERVAL', 'Check interval', 'number', '5', { unit: 's', help: 'Seconds between monitoring cycles.', min: 0.1, max: 3600 }),
   f('Monitoring', 'ALERT_COOLDOWN', 'Alert cooldown', 'number', '300', { unit: 's', help: 'Before the same alert repeats. Grows while the condition persists.', min: 0 }),
@@ -1455,7 +1397,6 @@ const FIELDS: FieldDef[] = [
   f('Storage and logging', 'LOG_LEVEL', 'Log level', 'text', 'INFO', { options: ['DEBUG', 'INFO', 'WARNING', 'ERROR'] }),
 ];
 
-// What .env would have set in this demo.
 const ENVIRONMENT: Record<string, string> = {
   WEBHOOK: 'https://discord.com/api/webhooks/demo',
   PLEX_MONITOR: 'true',
@@ -1492,17 +1433,13 @@ function validate(values: Record<string, string>): Record<string, string> {
   return problems;
 }
 
-// ---------- routing ----------
-
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-// publicCheck is a check as the monitor sends it: its password left out, and whether it has one.
 const publicCheck = ({ password, ...c }: CheckSpec): CheckSpec => ({ ...c, ...(password ? { password_set: true } : {}) });
 
 const error = (status: number, message: string, fields?: Record<string, string>) => json({ error: message, fields }, status);
 
 function normalise(spec: Partial<CheckSpec>): CheckSpec | string {
   const name = spec.name?.trim();
-  // A new heartbeat gets its token, as the backend gives it one.
   const target = spec.target?.trim() || (spec.type === 'heartbeat' ? Math.random().toString(36).slice(2, 13) + Math.random().toString(36).slice(2, 13) : '');
   if (spec.type === 'heartbeat' && !spec.schedule?.trim()) return `${name}: a heartbeat needs a schedule: cron ("0 3 * * *"), @daily, or "every 1h"`;
   if (!name || !target) return "'name' and 'target' are required";
@@ -1510,7 +1447,6 @@ function normalise(spec: Partial<CheckSpec>): CheckSpec | string {
   return check({ ...spec, name, target, type: spec.type ?? 'http', interval: Math.max(5, spec.interval ?? 60) } as CheckSpec);
 }
 
-// The demo status page follows its design the way the backend's does.
 function designOrDefault(): StatusDesign {
   return (
     state.statusDesign ?? {
@@ -1526,8 +1462,6 @@ function designOrDefault(): StatusDesign {
   );
 }
 
-// demoDays is a check's last 90 days for the status page: mostly clean, with the odd bad day, and
-// nas-backup down since this morning. home-assistant was added three weeks ago.
 function demoDays(name: string): PublicDay[] {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -1591,8 +1525,6 @@ function publicStatus(): PublicStatus {
   };
 }
 
-// ---------- notifications ----------
-
 const NOTIFY_AREAS = [
   { id: 'uptime', label: 'Uptime checks' },
   { id: 'services', label: 'System services' },
@@ -1643,13 +1575,20 @@ const demoNotify: { items: Notification[]; rules: AlertRules; quiet: QuietHours;
     n(7.2 * 3600, 'services', 'warning', 'radarr keeps restarting', 'Radarr Daemon restarted 4 times in the last ten minutes.', { subject: 'unit:radarr.service', status: 'digest' }),
     n(6.8 * 3600, 'resources', 'warning', 'Memory at 94%', 'Above the 90% limit, with 1.0 GB of 15.6 GB free.', { status: 'digest', fields: [{ name: 'Used', value: '14.6 GB of 15.6 GB' }] }),
     n(6.5 * 3600, 'system', 'info', 'Quiet hours summary: 2 alerts', 'Held from 23:00 to 07:00. Critical alerts were sent straight away.'),
-    n(3.1 * 3600, 'storage', 'warning', 'Drive health warning: WDC PC SN530 SDBPNPZ-512G (/dev/nvme0)', '• 214% of its rated write endurance used: plan to replace it', {
-      subject: 'drive:/dev/nvme0',
-      fields: [
-        { name: 'Temperature', value: '54°C' },
-        { name: 'Powered on', value: '2y 87d' },
-      ],
-    }),
+    n(
+      3.1 * 3600,
+      'storage',
+      'warning',
+      'Drive health warning: WDC PC SN530 SDBPNPZ-512G (/dev/nvme0)',
+      "• Past its rated writes (214% of its rated endurance, by the drive's own estimate), and its spare capacity is down to 94%: plan to replace it",
+      {
+        subject: 'drive:/dev/nvme0',
+        fields: [
+          { name: 'Temperature', value: '54°C' },
+          { name: 'Powered on', value: '2y 87d' },
+        ],
+      },
+    ),
     n(2 * 3600, 'media', 'info', 'Now playing: Big Buck Bunny', '', {
       fields: [
         { name: 'User', value: 'sam' },
@@ -1704,8 +1643,6 @@ function notifications(url: URL): NotificationsResponse {
   return { items: all.filter((n) => !before || n.id < before).slice(0, 50), total: all.length, counts: notifyCounts(), kept: true };
 }
 
-// ---------- the monitor's own log ----------
-
 const demoLog = (() => {
   const t0 = Date.now() - 40 * 60 * 1000;
   const lines: [number, LogEntry['level'], string, string, [string, string][]][] = [
@@ -1720,7 +1657,7 @@ const demoLog = (() => {
       'Drive health warning',
       [
         ['drive', 'WDC PC SN530 SDBPNPZ-512G (/dev/nvme0)'],
-        ['news', '[214% of its rated write endurance used: plan to replace it]'],
+        ['news', "[Past its rated writes (214% of its rated endurance, by the drive's own estimate), and its spare capacity is down to 94%: plan to replace it]"],
       ],
     ],
     [
@@ -1810,8 +1747,6 @@ function logs(url: URL): LogsResponse {
   return { entries, latest: demoLog.length, components: [...new Set(demoLog.map((e) => e.component ?? ''))].sort(), level: 'INFO', file: 'nightjar.log', kept: 3000 };
 }
 
-// ---------- app store ----------
-
 const storeApp = (id: string, name: string, category: string, color: string, port: number, summary: string, over: Partial<StoreApp> = {}): StoreApp => ({
   id,
   name,
@@ -1895,7 +1830,6 @@ const demoApps: StoreApp[] = [
 
 let demoJob: AppJob | null = null;
 
-// startDemoJob plays an install or removal over a few seconds.
 function startDemoJob(id: string, action: AppJob['action']): AppJob {
   const app = demoApps.find((a) => a.id === id)!;
   const script =
@@ -1930,10 +1864,6 @@ function startDemoJob(id: string, action: AppJob['action']): AppJob {
   return job;
 }
 
-// ---------- other servers ----------
-
-// Each demo server is a seed and a character: a cool NAS, a Raspberry Pi running hot, and a backup
-// box that went offline twenty minutes ago.
 const demoHosts: { id: string; name: string; address: string; seed: number; temp: number; cpu: number; mem: number; arch: string; os: string; cores: number; offlineSince?: number }[] = [
   { id: 'a1b2c3d4e5f6', name: 'nas', address: 'https://192.168.0.20:9101', seed: 3, temp: 47, cpu: 9, mem: 38, arch: 'amd64', os: 'debian 12.8', cores: 4 },
   { id: 'b2c3d4e5f6a1', name: 'pi-dns', address: 'https://192.168.0.31:9101', seed: 7, temp: 79, cpu: 41, mem: 62, arch: 'arm64', os: 'debian 12.8', cores: 4 },
@@ -2045,8 +1975,6 @@ function demoHost(i: number, points: number): RemoteHost {
   };
 }
 
-// demoFirewalls are each machine's firewall, made on first look: ufw on this machine with rules set
-// from here, what they caught and dropped; plain iptables on the agents.
 const demoFirewalls: Record<string, FirewallStatus> = {};
 function demoFirewall(id: string): FirewallStatus {
   const ports: FirewallPort[] = [
@@ -2077,7 +2005,6 @@ function demoFirewall(id: string): FirewallStatus {
         { port: 32400, proto: 'tcp', program: 'Plex Media Server', exe: '/usr/lib/plexmediaserver/Plex Media Server', unit: 'plexmediaserver.service' },
         { port: 51413, proto: 'udp', program: 'qbittorrent-nox', exe: '/usr/bin/qbittorrent-nox', unit: 'qbittorrent-nox@media.service' },
       ],
-      // nginx is locked to its ports; postgres's port was taken by a script while postgres was down.
       locks: [
         { id: 'l1', port: 443, proto: 'tcp', program: 'nginx', exe: '/usr/sbin/nginx', unit: 'nginx.service', added: now() - 5 * 86400, state: 'held' },
         {
@@ -2096,7 +2023,6 @@ function demoFirewall(id: string): FirewallStatus {
       hits: { r1: { packets: 1204, bytes: 72240 }, r2: { packets: 38, bytes: 2280 }, r3: { packets: 91822, bytes: 7_340_000 }, r4: { packets: 3, bytes: 180 } },
       since: now() - 6 * 3600,
       drops: [
-        // A few hours of one network scanning SSH: enough drops to fill several pages.
         ...Array.from({ length: 34 }, (_, i) => ({ at: now() - 60 - i * 340, rule: 'r1', source: `45.142.120.${[11, 37, 11, 52, 37, 11, 90][i % 7]}`, dest: '192.168.1.10', proto: 'tcp', port: 22 })),
         { at: now() - 900, rule: 'r4', direction: 'out' as const, source: '192.168.1.10', dest: '192.0.2.25', proto: 'tcp', port: 25 },
         { at: now() - 1300, rule: 'r2', source: '203.0.113.50', dest: '192.168.1.10', proto: 'tcp', port: 22 },
@@ -2132,7 +2058,6 @@ To                         Action      From
   };
 }
 
-// demoWithin says whether an IPv4 address is a network's, or the address itself.
 function demoWithin(addr: string, net: string): boolean {
   if (addr === net) return true;
   const n = (x: string) => x.split('.').reduce((a, b) => a * 256 + Number(b), 0);
@@ -2142,7 +2067,6 @@ function demoWithin(addr: string, net: string): boolean {
   return Math.floor(n(addr) / size) === Math.floor(n(base) / size);
 }
 
-// demoAllowed marks the ports anyone may reach whatever the default, as the firewall does.
 function demoAllowed(fw: FirewallStatus) {
   const covers = (r: FirewallRule, port: number) =>
     !r.port ||
@@ -2150,8 +2074,6 @@ function demoAllowed(fw: FirewallStatus) {
       const [a, b = a] = p.split(':').map(Number);
       return port >= a && port <= b;
     });
-  // The rules come first, in order: the first for everyone decides, and the addresses allowed ahead
-  // of a block are the only ones it lets in; only then is a kept-open port let in.
   for (const p of fw.listening) {
     const meets = fw.rules.filter((r) => !r.paused && r.direction !== 'out' && (!r.proto || r.proto === p.proto) && covers(r, p.port) && r.action !== 'limit');
     const i = meets.findIndex((r) => !r.source);
@@ -2163,11 +2085,8 @@ function demoAllowed(fw: FirewallStatus) {
   }
 }
 
-// demoDefense is this machine's defense: on, and ready. The switch and unblocking change it.
 const demoDefense: AttackDefense = { on: true, active: false, measures: [], blocked: [], web: true };
 
-// demoAttacks is the attack watch: this machine calm, with torrents explaining their UDP and a SYN
-// flood from yesterday; pi-dns under a SYN and UDP flood right now, and defending.
 function demoAttacks(under: boolean): AttackView {
   const past: Attack = {
     id: 'demo1',
@@ -2249,7 +2168,6 @@ function demoAttacks(under: boolean): AttackView {
   };
 }
 
-// SSH logins and keys: nas has one set up already; a new key made here is a made-up one.
 const demoKeys: SSHKey[] = [
   {
     path: '/root/serverMonitor/ssh/nightjar',
@@ -2270,8 +2188,6 @@ const demoKeys: SSHKey[] = [
     own: false,
   },
 ];
-// demoTailscales are each machine's Tailscale, made on first look: logged in to a small tailnet with
-// a phone, a laptop, a VPS offering to be an exit node and a machine long gone.
 type DemoTailscale = Omit<TailscaleState, 'pending'> & { pending?: { until: number; what: string; back: Partial<TailscaleSettings> } };
 const demoTailscales: Record<string, DemoTailscale> = {};
 function demoTailscale(name: string, n: number): DemoTailscale {
@@ -2311,8 +2227,6 @@ function demoTailscale(name: string, n: number): DemoTailscale {
   };
 }
 
-// demoSSHDs are each machine's SSH logins, made on first look: root with a key, and one everyday
-// account. Keys only waits two minutes to be kept, then passwords come back, as the agent does.
 interface DemoSSHD {
   keysOnly: boolean;
   passwords: boolean;
@@ -2322,7 +2236,6 @@ interface DemoSSHD {
 const demoSSHDs: Record<string, DemoSSHD> = {};
 const DEMO_LAPTOP_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPq4Rk7dWm2Zs9Lb1yVc8xNe3hTf0aGuJo5iKt6BzQrX alex@laptop';
 function demoSSHD(id: string): DemoSSHD {
-  // nas already has Nightjar's own key on root, from setting up its login; this machine root's own.
   const root = id === 'local' ? [demoKeys[demoKeys.length - 1].public] : id === 'a1b2c3d4e5f6' ? [demoKeys[demoKeys.length - 2].public] : [];
   return {
     keysOnly: false,
@@ -2334,8 +2247,6 @@ function demoSSHD(id: string): DemoSSHD {
   };
 }
 
-// demoFingerprint makes up a key's SHA256 fingerprint, the same every time for the same key: the one
-// listed for a key Nightjar has, else 43 characters drawn from a hash of the key.
 function demoFingerprint(key: string): string {
   const blob = key.trim().split(/\s+/)[1] ?? key;
   const known = demoKeys.find((k) => k.public.split(' ')[1] === blob);
@@ -2355,7 +2266,6 @@ function demoFingerprint(key: string): string {
 
 const demoSSH: Record<string, HostSSH> = { a1b2c3d4e5f6: { port: 22, user: 'root', key: '/root/serverMonitor/ssh/nightjar' } };
 
-// demoChecks are how each saved login last went.
 const demoChecks: Record<string, SSHCheck> = {
   a1b2c3d4e5f6: { ok: true, at: now() - 3 * 3600, as: 'root@nas', host_key: 'ED25519 SHA256:q7Lw2vN8fKc3RtY1mZpX4hJ9sB6dE0aGuTi5oVnWkQs' },
   f6a1b2c3d4e5: { ok: true, at: now() - 20 * 60, as: 'root@vps', host_key: 'ED25519 SHA256:Hn3pR8sW1vKx6cYq0zT4mB9fL2jD7gEaUo5iNrXtZe' },
@@ -2368,7 +2278,6 @@ function withSSH(h: RemoteHost): RemoteHost {
   return { ...h, ssh, ssh_command: `ssh -i ${ssh.key}${ssh.port !== 22 ? ` -p ${ssh.port}` : ''} ${ssh.user}@${target}`, ssh_check: demoChecks[h.id] };
 }
 
-// noteDemoLogin keeps how a demo login went, as the monitor does.
 function noteDemoLogin(id: string, t: { ok: boolean; output?: string; error?: string }) {
   const before = demoChecks[id];
   const key = before?.host_key ?? `ED25519 SHA256:demo${id}hostkey0000000000000000000000`;
@@ -2376,14 +2285,12 @@ function noteDemoLogin(id: string, t: { ok: boolean; output?: string; error?: st
   return t;
 }
 
-// demoLoginTest is the demo's first login with a saved login: backup-box is offline, so it fails.
 function demoLoginTest(id: string) {
   if (demoHosts.find((h) => h.id === id)?.offlineSince) return { ok: false, error: 'the server did not answer SSH in time' };
   const name = demoHosts.find((h) => h.id === id)?.name ?? demoSSHServers.find((h) => h.id === id)?.name ?? 'server';
   return { ok: true, output: `${demoSSH[id]?.user ?? 'root'}@${name}\n up 15 days,  2:41,  0 users,  load average: 0.21, 0.18, 0.12` };
 }
 
-// A VPS watched through its SSH login alone.
 const demoSSHServers: { id: string; name: string; address: string }[] = [{ id: 'f6a1b2c3d4e5', name: 'vps', address: 'vps.example.net' }];
 demoSSH.f6a1b2c3d4e5 = { host: 'vps.example.net', port: 22, user: 'root', key: '/root/serverMonitor/ssh/nightjar' };
 
@@ -2394,8 +2301,6 @@ function demoSSHServer(i: number): RemoteHost {
 
 const allDemoHosts = (points: number) => [...demoHosts.map((_, i) => withSSH(demoHost(i, points))), ...demoSSHServers.map((_, i) => withSSH(demoSSHServer(i)))];
 
-// ---------- analytics ----------
-
 const RANGE_SPECS: Record<AnalyticsRangeName, [number, number, string]> = {
   '1h': [3600, 60, '1 hour'],
   '24h': [86400, 300, '24 hours'],
@@ -2405,7 +2310,6 @@ const RANGE_SPECS: Record<AnalyticsRangeName, [number, number, string]> = {
   '1y': [365 * 86400, 86400, '1 year'],
 };
 
-// Each demo server's character over time: a daily rhythm, a disk that fills or not, and outages.
 const demoCharacters: Record<string, { cpu: number; mem: number; temp?: number; disk?: [number, number]; rx: number; tx: number; latency?: number; down?: [number, number][]; age?: number }> = {
   local: { cpu: 22, mem: 51, temp: 60, disk: [66.8, 0.08], rx: 1.4e6, tx: 2.6e6 },
   a1b2c3d4e5f6: { cpu: 9, mem: 38, temp: 47, disk: [91.2, 0.2], rx: 4e6, tx: 1.1e6, down: [[3 * 86400 + 4000, 3 * 86400 + 4600]] },
@@ -2430,7 +2334,6 @@ function demoHostAnalytics(id: string, name: string, kind: HostAnalytics['kind']
   const end = Math.floor(now() / step) * step;
   const seed = id.charCodeAt(0);
   const daily = (t: number) => Math.sin(((t % 86400) / 86400) * 2 * Math.PI - 1.2);
-  // Seconds ago that were down: down windows are [from, to] seconds before now.
   const downAt = (ago: number) => (c.down ?? []).some(([a, b]) => ago >= a && ago < b);
   const points: AnalyticsPoint[] = [];
   for (let t = end - span + step; t <= end; t += step) {
@@ -2558,8 +2461,6 @@ function route(method: string, url: URL, body: unknown): Response {
     demoKeys.unshift(key);
     return json({ key });
   }
-  // SSH logins: this machine's, and each agent server's through its agent. pi-dns's agent is one from
-  // before it could, to show how that looks.
   const sshdMatch = path.match(/^\/api\/(?:hosts\/([0-9a-f]+)\/)?sshd(\/.*)?$/);
   if (sshdMatch) {
     const [, hostId, rest = ''] = sshdMatch;
@@ -2569,7 +2470,6 @@ function route(method: string, url: URL, body: unknown): Response {
     if (host?.offlineSince) return error(422, `no answer from ${host.name}: timed out`);
     if (host?.name === 'pi-dns') return error(409, `${host.name}'s agent is too old to manage SSH logins: update the agent`);
     const d = (demoSSHDs[id] ??= demoSSHD(id));
-    // Keys only not kept in time goes back by itself.
     if (d.until && d.until < now()) {
       d.keysOnly = false;
       d.passwords = true;
@@ -2592,7 +2492,6 @@ function route(method: string, url: URL, body: unknown): Response {
       if (/PRIVATE KEY/.test(key)) return error(422, 'that is a private key: paste the public one (the .pub file) instead');
       if (!/^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp\d+|sk-\S+)\s+[A-Za-z0-9+/=]{20,}(\s.*)?$/.test(key) || key.includes('\n'))
         return error(422, 'that is not a public key: it is one line starting ssh-ed25519, ssh-rsa or ecdsa-sha2-…');
-      // The same key twice is still one key.
       if (!user.keys.some((k) => demoFingerprint(k) === demoFingerprint(key))) user.keys.push(key);
       return answer();
     }
@@ -2621,7 +2520,6 @@ function route(method: string, url: URL, body: unknown): Response {
     }
     return error(404, 'not found');
   }
-  // Tailscale: this machine's, and each agent server's through its agent.
   const tsMatch = path.match(/^\/api\/(?:hosts\/([0-9a-f]+)\/)?tailscale(\/.*)?$/);
   if (tsMatch) {
     const [, hostId, rest = ''] = tsMatch;
@@ -2689,11 +2587,9 @@ function route(method: string, url: URL, body: unknown): Response {
     }
     return error(404, 'not found');
   }
-  // Updates on each agent server, through its agent.
   if (method === 'GET' && path === '/api/hosts/updates') return json({ hosts: hostUpdatesSummary() });
   const hostUpd = path.match(/^\/api\/hosts\/([0-9a-f]+)\/updates(\/.*)?$/);
   if (hostUpd) return demoHostUpdatesRoute(method, hostUpd[1], hostUpd[2] ?? '', body);
-  // Firewalls: this machine's, and each agent server's through its agent.
   const fwMatch =
     path === '/api/firewall' || path.startsWith('/api/firewall/') ? ['', 'local', path.slice('/api'.length)] : path.match(/^\/api\/hosts\/([0-9a-f]+)(\/(?:firewall.*|defense|blocked\/.+))$/);
   if (fwMatch) {
@@ -2703,18 +2599,15 @@ function route(method: string, url: URL, body: unknown): Response {
     if (!local && !host) return error(404, 'no such server');
     if (host?.offlineSince) return error(422, `no answer from ${host.name}: timed out`);
     const fw = (demoFirewalls[id] ??= demoFirewall(id));
-    // A change of the default not kept in time goes back.
     if (fw.pending && fw.pending.until < now()) {
       fw.default = fw.default === 'drop' ? '' : 'drop';
       fw.pending = undefined;
     }
     const answer = () => {
       demoAllowed(fw);
-      // dashboard is the address the agent sees Nightjar ask from, as a real agent reports it.
       return local ? json({ enabled: true, firewall: fw }) : json({ firewall: fw, defense: demoAttacks(host?.name === 'pi-dns').defense, dashboard: '198.51.100.10' });
     };
     if (method === 'GET' && rest === '/firewall') return answer();
-    // check refuses a rule the way the firewall does, else puts it in one form.
     const check = (b: Partial<FirewallRule>): FirewallRule | Response => {
       const out = b.direction === 'out';
       if (b.action === 'limit' && out) return error(422, 'limits are for incoming traffic; block or allow outgoing traffic instead');
@@ -2746,8 +2639,6 @@ function route(method: string, url: URL, body: unknown): Response {
     if (method === 'POST' && rest === '/firewall/rules') {
       const r = check(body as Partial<FirewallRule>);
       if (r instanceof Response) return r;
-      // Like the firewall's guard, refuse a block for everyone on SSH here while an SSH login from
-      // 192.168.1.20 is open and no allow lets that address in first.
       const sshLogin = '192.168.1.20';
       const coversSSH = (x: FirewallRule) => !x.port || x.port.split(',').some((p) => p === '22' || (/^(\d+):(\d+)$/.test(p) && Number(p.split(':')[0]) <= 22 && Number(p.split(':')[1]) >= 22));
       if (
@@ -2760,13 +2651,9 @@ function route(method: string, url: URL, body: unknown): Response {
       )
         return error(422, `that would cut off the SSH login open now from ${sshLogin}; allow that address first, or block from somewhere else`);
       r.id = `r${fw.rules.length}${Math.round(now())}`;
-      // A block or limit goes before the allows that would lift it, but after an allow that is an
-      // exception to it (from one address, to some of its ports); an allow goes last, unless it is an
-      // exception to a block, when it goes just before that block. As the firewall does, simplified.
       const portsOf = (x: FirewallRule) => (x.port ? x.port.split(',') : []);
       const sameWay = (o: FirewallRule) => (o.direction === 'out') === (r.direction === 'out');
       const meets = (o: FirewallRule) => !o.port || !r.port || portsOf(o).some((p) => portsOf(r).includes(p));
-      // within: everything allow a matches, block b matches too.
       const within = (a: FirewallRule, b: FirewallRule) =>
         (!b.source || a.source === b.source) && !!a.source && (!b.port || (!!a.port && portsOf(a).every((p) => portsOf(b).includes(p)))) && (!b.proto || a.proto === b.proto);
       const at =
@@ -2811,7 +2698,6 @@ function route(method: string, url: URL, body: unknown): Response {
       fw.pending = undefined;
       return answer();
     }
-    // Locks pin a port to the service on it, as the firewall does.
     if (method === 'POST' && rest === '/firewall/locks') {
       const b = body as { port?: number; proto?: 'tcp' | 'udp' };
       const proto = b.proto ?? 'tcp';
@@ -2852,7 +2738,6 @@ function route(method: string, url: URL, body: unknown): Response {
   if (method === 'POST' && path === '/api/ssh/authorize') {
     const b = body as { password?: string };
     if (!b.password) return error(400, 'enter the password for that user on the server');
-    // The demo has no network; a password of "wrong" shows how a refusal reads.
     if (b.password === 'wrong') return error(422, 'the server turned the password down, or does not take passwords; add the key’s public line yourself instead');
     return json({ ok: true, output: '' });
   }
@@ -2882,7 +2767,6 @@ function route(method: string, url: URL, body: unknown): Response {
     }
     if (action && method === 'POST') {
       if (!demoSSH[id]) return error(400, 'set up an SSH login for this server first');
-      // The demo has no network; backup-box is the one that is offline, so it does not answer.
       if (i >= 0 && demoHosts[i].offlineSince) {
         if (action === 'test') noteDemoLogin(id, { ok: false, error: 'the server did not answer SSH in time' });
         return error(422, 'the server did not answer SSH in time');
@@ -2927,7 +2811,6 @@ function route(method: string, url: URL, body: unknown): Response {
   if (method === 'DELETE' && hostID) {
     if (hostIndex >= 0) demoHosts.splice(hostIndex, 1);
     if (sshIndex >= 0) demoSSHServers.splice(sshIndex, 1);
-    // Checks that belonged to it stay, belonging to none.
     for (const c of state.checks) if (c.server === hostID) delete c.server;
     return new Response(null, { status: 204 });
   }
@@ -2950,7 +2833,6 @@ function route(method: string, url: URL, body: unknown): Response {
           plex_enabled: true,
           qbittorrent_enabled: true,
           version: 'demo',
-          // The demo's weekly windows run on the browser's clock, so it is the "server's" too.
           time_zone: { name: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', offset: -new Date().getTimezoneOffset() * 60 },
         } satisfies AppConfig);
       case '/api/stats':
@@ -3079,7 +2961,6 @@ function route(method: string, url: URL, body: unknown): Response {
   if (method === 'POST' && path === '/api/checks/test') {
     const spec = normalise(body as Partial<CheckSpec>);
     if (typeof spec === 'string') return error(400, spec);
-    // Targets on .invalid or .test hosts never answer, so the demo can show a failed test.
     const offline = /\.(invalid|test)\b|offline/.test(spec.target);
     const ms = 20 + Math.round(noise(spec.target.length, 7) * 180);
     if (spec.type === 'plugin') return json({ result: demoPluginCheck(spec.target) });
@@ -3111,7 +2992,6 @@ function route(method: string, url: URL, body: unknown): Response {
     const spec = normalise(body as Partial<CheckSpec>);
     if (typeof spec === 'string') return error(400, spec);
     if (spec.name !== checkName && findCheck(spec.name) >= 0) return error(409, 'a check with that name already exists');
-    // As the monitor does: a password left empty keeps the saved one, unless it is cleared.
     const old = state.checks[i];
     if (spec.type === 'redis' && !spec.password && !spec.clear_password && old.type === 'redis') spec.password = old.password;
     if (spec.type !== 'redis') delete spec.password;
@@ -3224,7 +3104,7 @@ function route(method: string, url: URL, body: unknown): Response {
     return json({ added: lines.length }, 201);
   }
   if (path.startsWith('/api/updates')) {
-    const answer = demoUpdatesRoute(method, path.split('/').slice(3).map(decodeURIComponent), body, localMachine); // after /api/updates
+    const answer = demoUpdatesRoute(method, path.split('/').slice(3).map(decodeURIComponent), body, localMachine);
     if (answer) return answer;
   }
   const appAction = path.match(/^\/api\/apps\/([a-z]+)\/(install|remove)$/);
@@ -3277,11 +3157,8 @@ function route(method: string, url: URL, body: unknown): Response {
   return error(404, 'Not Found');
 }
 
-// The demo's admin account: sign in as demo, password demo. The sign-in screen says so in the demo.
 const DEMO_LOGIN = { username: 'demo', password: 'demo' };
 
-// The demo's viewers: read-only accounts, as the admin makes them under Settings. One comes with the
-// demo (viewer, password "viewer password"), so the read-only dashboard can be tried.
 const demoViewers: { username: string; password: string; created: number }[] = [{ username: 'viewer', password: 'viewer password', created: now() - 12 * 86400 }];
 const ROLE_KEY = 'nightjar.demo.viewer';
 let demoViewer = (() => {
@@ -3296,13 +3173,9 @@ function setDemoViewer(name: string) {
   try {
     if (name) sessionStorage.setItem(ROLE_KEY, name);
     else sessionStorage.removeItem(ROLE_KEY);
-  } catch {
-    /* storage unavailable: it lasts until a reload */
-  }
+  } catch {}
 }
-// What only the admin may see, as the monitor has it; every change is the admin's too.
 const ADMIN_ONLY = new Set(['/api/settings', '/api/backup', '/api/setup', '/api/ssh/keys', '/api/agent/download', '/api/statuspage/proxy', '/api/plugins', '/api/auth/viewers']);
-// ADMIN_ONLY_PATH are the admin-only routes with an id in them, and SSH logins: as the real API.
 const ADMIN_ONLY_PATH = /^\/api\/(sshd|tailscale|hosts\/[^/]+\/(sshd|tailscale)|units\/[^/]+\/logs)(\/|$)/;
 const viewerList = () => demoViewers.map((v) => ({ username: v.username, created: v.created, sessions: v.username === demoViewer ? 1 : 0 }));
 
@@ -3328,8 +3201,6 @@ function demoViewerRoutes(method: string, path: string, body: Record<string, str
   return json({ viewers: viewerList() });
 }
 
-// Signed in or out, as the demo has it: kept for the tab, so a reload stays the way it was. A
-// signed-out demo answers only what the real monitor answers without a session.
 const SIGNED_OUT_KEY = 'nightjar.demo.signedOut';
 let demoSignedOut = (() => {
   try {
@@ -3343,14 +3214,10 @@ function setDemoSignedOut(out: boolean) {
   try {
     if (out) sessionStorage.setItem(SIGNED_OUT_KEY, '1');
     else sessionStorage.removeItem(SIGNED_OUT_KEY);
-  } catch {
-    /* storage unavailable: it lasts until a reload */
-  }
+  } catch {}
 }
 const PUBLIC = new Set(['/api/config', '/api/status', '/health']);
 
-// demoSignIn checks the demo account, and with two-factor sign-in on, asks for a code as the
-// monitor does (any six digits, or a recovery code, will do).
 function demoSignIn(body: Record<string, string> | undefined): Response {
   const viewer = demoViewers.find((v) => v.username.toLowerCase() === (body?.username ?? '').trim().toLowerCase() && v.password === body?.password);
   if (viewer) {
@@ -3369,7 +3236,6 @@ function demoSignIn(body: Record<string, string> | undefined): Response {
   return json({ username: DEMO_LOGIN.username, role: 'admin' });
 }
 
-// demoFetch answers API requests from the demo data, after a short, realistic delay.
 export async function demoFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, window.location.origin);
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
@@ -3393,7 +3259,6 @@ export async function demoFetch(input: RequestInfo | URL, init: RequestInit = {}
   return demoViewerRoutes(method, url.pathname, body) ?? route(method, url, body);
 }
 
-// The status page's domain in nginx, in the demo: set up or not, in this tab only.
 let demoProxyOn = false;
 function demoProxy() {
   const domain = state.settings.STATUS_PAGE_DOMAIN ?? '';

@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-// GPU is one NVIDIA GPU as reported by nvidia-smi.
 type GPU struct {
 	Name           string  `json:"name"`
 	DriverVersion  string  `json:"driver_version"`
@@ -27,7 +26,6 @@ type GPU struct {
 	PowerLimit     float64 `json:"power_limit"`
 }
 
-// GPUReader queries nvidia-smi when it is installed.
 type GPUReader struct {
 	once      sync.Once
 	available bool
@@ -44,7 +42,6 @@ func (g *GPUReader) Available() bool {
 
 const gpuQuery = "name,driver_version,utilization.gpu,utilization.memory,memory.total,memory.used,temperature.gpu,power.draw,power.limit"
 
-// Read returns the first GPU, or nil when none is available.
 func (g *GPUReader) Read() *GPU {
 	if !g.Available() {
 		return nil
@@ -75,7 +72,6 @@ func (g *GPUReader) Read() *GPU {
 	return gpu
 }
 
-// Fan is one hwmon fan reading.
 type Fan struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
@@ -86,13 +82,11 @@ type thermalZone struct {
 	kind, tempFile string
 }
 
-// Sensors reads thermal zones and hwmon fans from sysfs.
 type Sensors struct {
 	zones   []thermalZone
 	fanDirs [2][]string
 }
 
-// hwmon drivers whose fan files are known to hang or misreport.
 var fanBlacklist = map[string]bool{"nouveau": true, "amdgpu": true, "radeon": true, "nvidia": true}
 
 func NewSensors() *Sensors {
@@ -124,7 +118,6 @@ func NewSensors() *Sensors {
 
 func (s *Sensors) Available() bool { return len(s.zones) > 0 }
 
-// CPUTemperature prefers zones named cpu/processor/core and falls back to the hottest zone.
 func (s *Sensors) CPUTemperature() *float64 {
 	var cpuTemp, maxTemp *float64
 	for _, z := range s.zones {
@@ -153,7 +146,6 @@ func (s *Sensors) CPUTemperature() *float64 {
 	return maxTemp
 }
 
-// Fans reads hwmon fan inputs, falling back to device directories when hwmon has none.
 func (s *Sensors) Fans() []Fan {
 	for _, dirs := range s.fanDirs {
 		var fans []Fan

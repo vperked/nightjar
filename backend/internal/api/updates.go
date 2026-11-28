@@ -10,13 +10,8 @@ import (
 	"nightjar/internal/updates"
 )
 
-// Update targets: list, check, install and manage them.
-
-// commandsLocked keeps a token-less dashboard from choosing what the monitor runs as root:
-// without a token, any local process could reach the API.
 const commandsLocked = "Commands, paths, release downloads, services and app addresses can be edited here only when WEB_AUTH_TOKEN is set. Without a token, any program on this machine could use the API to run commands as root."
 
-// needUpdates answers 503 when the monitor runs without an update manager.
 func (s *Server) needUpdates(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.ctx.Updates == nil {
@@ -47,7 +42,6 @@ func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// saveUpdateTarget adds a target (POST) or replaces the one in the path (PUT).
 func (s *Server) saveUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -61,8 +55,6 @@ func (s *Server) saveUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if !s.signInRequired() {
-		// Not the commands alone: what a release downloads, which service restarts and where an
-		// app's stored key is sent decide what runs as root just as much.
 		var before updates.Spec
 		if old, ok := s.ctx.Updates.Get(id); ok {
 			before = old.Spec
@@ -92,7 +84,6 @@ func (s *Server) deleteUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkUpdates queues a check of every target, or of the one in the path.
 func (s *Server) checkUpdates(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("id"); id != "" {
 		if _, ok := s.ctx.Updates.Get(id); !ok {
@@ -114,7 +105,6 @@ func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"queued": true})
 }
 
-// detectUpdates adds what detection finds that is not listed yet.
 func (s *Server) detectUpdates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"added": s.ctx.Updates.AddDetected(s.detect())})
 }

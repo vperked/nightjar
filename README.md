@@ -321,6 +321,18 @@ disk over `DISK_THRESHOLD`, and a drive whose SMART health turns to warning or f
 recovery message once it is back a little under the limit (5° or 5 points under; 2 for disks), so it does not flap. A server can be
 muted from its page. `sudo nightjar-agent uninstall` removes the agent.
 
+The agent keeps itself online: every 20 seconds it checks its own port and that its newest reading is
+fresh, and after three misses it exits for systemd to start it again, reporting why. The dashboard
+counts an agent whose readings stop changing as offline, and when a server with an SSH login goes
+offline it logs in, tells a down server from a down agent, and restarts or reinstalls the agent, trying
+again further apart each time (`AGENT_AUTO_RECOVER`, on by default).
+
+**Remote desktop** on a server's page opens a VNC session in the browser, in a viewer of Nightjar's own.
+The agent relays it, over its pinned HTTPS, to a VNC server on that machine's own loopback (x11vnc,
+TigerVNC, wayvnc, or a virtual machine's console), so the VNC server needs no port open to the network.
+It logs in with no password or a VNC password; admin only. `GET /api/hosts/{id}/vnc?port=5900` is its
+WebSocket.
+
 `GET /api/hosts`, `GET /api/hosts/{id}`, `POST /api/hosts`, `PUT /api/hosts/{id}`, `DELETE /api/hosts/{id}`
 `POST /api/hosts/token` (a fresh token) and `GET /api/agent/download?arch=amd64|arm64` drive it. An agent is `{"name", "address", "token"}` (an empty
 token keeps the saved one on `PUT`); a ping-only server is `{"kind": "check", "name", "check": {"type":

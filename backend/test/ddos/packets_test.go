@@ -13,8 +13,6 @@ import (
 	"nightjar/internal/ddos"
 )
 
-// frame builds an Ethernet frame carrying an IPv4 packet: proto 6 (TCP, with flags), 17 (UDP, from
-// srcPort to dstPort) or 1 (ICMP of type icmp). fragment sets the more-fragments bit.
 func frame(src [4]byte, proto byte, srcPort, dstPort uint16, flags, icmp byte, fragment bool) []byte {
 	f := make([]byte, 14+20+20)
 	binary.BigEndian.PutUint16(f[12:], 0x0800)
@@ -64,7 +62,7 @@ func TestTheExactKindOfFloodIsNamedFromItsPackets(t *testing.T) {
 	cases := []struct {
 		name string
 		add  func(p *ddos.Profile)
-		want string // the first kind, with its detail
+		want string
 	}{
 		{"SYN flood", func(p *ddos.Profile) {
 			for i := range 900 {
@@ -116,7 +114,6 @@ func TestTheExactKindOfFloodIsNamedFromItsPackets(t *testing.T) {
 			}
 		})
 	}
-	// Fragments are a kind of their own when they are a large share.
 	ks := kindsOf(func(p *ddos.Profile) {
 		for i := range 4000 {
 			p.Add(frame([4]byte{8, 8, 4, 4}, 17, 53, uint16(30000+i%30000), 0, 0, i%5 == 0))
@@ -128,7 +125,6 @@ func TestTheExactKindOfFloodIsNamedFromItsPackets(t *testing.T) {
 }
 
 func TestQuietTrafficIsNotCalledAFlood(t *testing.T) {
-	// A normal second: a few dozen acknowledgements and some torrent UDP.
 	ks := kindsOf(func(p *ddos.Profile) {
 		for range 53 {
 			p.Add(frame([4]byte{203, 0, 113, 9}, 6, 50000, 443, ack, 0, false))
@@ -144,13 +140,11 @@ func TestQuietTrafficIsNotCalledAFlood(t *testing.T) {
 
 func TestOddFramesAreReadOrSkippedSafely(t *testing.T) {
 	ks := kindsOf(func(p *ddos.Profile) {
-		// A VLAN-tagged SYN.
 		f := frame([4]byte{1, 2, 3, 4}, 6, 1, 80, syn, 0, false)
 		tagged := append(append(append([]byte{}, f[:12]...), 0x81, 0x00, 0x00, 0x05), f[12:]...)
 		for range 600 {
 			p.Add(tagged)
 		}
-		// An IPv6 UDP packet from port 123.
 		v6 := make([]byte, 14+40+8)
 		binary.BigEndian.PutUint16(v6[12:], 0x86dd)
 		v6[14] = 0x60
@@ -159,7 +153,6 @@ func TestOddFramesAreReadOrSkippedSafely(t *testing.T) {
 		for range 600 {
 			p.Add(v6)
 		}
-		// Junk.
 		p.Add(nil)
 		p.Add([]byte{1, 2, 3})
 		p.Add(make([]byte, 20))
@@ -170,7 +163,6 @@ func TestOddFramesAreReadOrSkippedSafely(t *testing.T) {
 	}
 }
 
-// webLog builds an interval's web log: n requests from line(i).
 func webLog(t *testing.T, n int, line func(i int) string) *ddos.WebStats {
 	path := filepath.Join(t.TempDir(), "access.log")
 	os.WriteFile(path, nil, 0o644)
@@ -235,7 +227,6 @@ func TestTheKindOfHTTPFloodIsNamed(t *testing.T) {
 			}
 		})
 	}
-	// Slow POSTs that time out.
 	slow := webLog(t, 300, func(i int) string {
 		if i%2 == 0 {
 			return req("45.1.1.1", "POST", "/upload", 408, browser)
@@ -258,7 +249,6 @@ func TestTheAttackCarriesItsExactKinds(t *testing.T) {
 	}
 	flood := ddos.Counters{UDPIn: 500000, UDPNoPorts: 1000, RxPackets: 500000, RxBytes: 9e7}
 	m.step(w, flood, ddos.Table{}, 0, ddos.Busy{})
-	// The packet sample comes back between the first spike and the second.
 	w.SetKinds([]ddos.Kind{{ID: "udp_reflect_53", Name: "DNS amplification", Detail: "from port 53", Share: 0.92}})
 	m.step(w, flood, ddos.Table{}, 0, ddos.Busy{})
 	v := w.View()

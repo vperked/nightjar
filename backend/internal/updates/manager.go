@@ -24,127 +24,95 @@ const (
 	maxRuns      = 5
 	lastCheckKey = "updates.last_check"
 	seededKey    = "updates.seeded"
-	// recipesKey is the version of the update recipes last filled into saved targets.
-	recipesKey = "updates.recipes"
-	recipes    = "4"
-	// probeTimeout is the longest one check may take.
+	recipesKey   = "updates.recipes"
+	recipes      = "4"
 	probeTimeout = 15 * time.Minute
 )
 
-// Store keeps the targets and a few values of the manager's own. The monitor's database is one
-// (*storage.Store); the agent, which has no database, keeps a file instead (FileStore).
 type Store interface {
-	// UpdateTargets returns the stored targets in display order.
 	UpdateTargets() []record.UpdateTarget
-	// SaveUpdateTarget inserts or replaces a target's definition, keeping its place and state.
 	SaveUpdateTarget(id string, spec []byte) error
-	// SaveUpdateState stores a target's last known state.
 	SaveUpdateState(id string, state []byte) error
 	DeleteUpdateTarget(id string) error
-	// Meta is a value kept for the manager, "" when unset.
 	Meta(key string) string
 	SetMeta(key, value string) error
-	// Available says whether changes can be kept at all.
 	Available() bool
 }
 
-// Options configure a Manager. Zero values get working defaults.
 type Options struct {
-	Store       Store
-	Run         Runner
-	HTTP        *http.Client
-	GitHubAPI   string
-	GitHubToken string
-	// Timeout is the longest one update may take.
-	Timeout time.Duration
-	// Poll is how often a restarting service is looked at.
-	Poll time.Duration
-	// Alerts receives update news; nil logs only.
-	Alerts discord.Sender
-	// NotifyAvailable announces updates that wait for the dashboard.
+	Store           Store
+	Run             Runner
+	HTTP            *http.Client
+	GitHubAPI       string
+	GitHubToken     string
+	Timeout         time.Duration
+	Poll            time.Duration
+	Alerts          discord.Sender
 	NotifyAvailable bool
-	// Restart restarts the monitor after it updated itself.
-	Restart func()
-	// Settle, when set, runs before the first job, for as long as an update may take: the agent
-	// waits in it for update steps that it left running when it restarted, which run on outside it.
-	Settle func(context.Context)
+	Restart         func()
+	Settle          func(context.Context)
 }
 
-// State is a target's last known state, kept across restarts.
 type State struct {
 	Result
-	Checked float64 `json:"checked,omitempty"`
-	Error   string  `json:"error,omitempty"`
-	// Notified and Attempted name the update already announced and already auto-installed,
-	// so neither happens again until a newer one appears.
-	Notified  string `json:"notified,omitempty"`
-	Attempted string `json:"attempted,omitempty"`
-	Runs      []Run  `json:"runs,omitempty"` // newest first
-	// Running is the update under way, kept from its start: one that a restart cut off is still
-	// known afterwards, and counted as a run whose end nobody saw.
-	Running *Run `json:"running,omitempty"`
+	Checked   float64 `json:"checked,omitempty"`
+	Error     string  `json:"error,omitempty"`
+	Notified  string  `json:"notified,omitempty"`
+	Attempted string  `json:"attempted,omitempty"`
+	Runs      []Run   `json:"runs,omitempty"`
+	Running   *Run    `json:"running,omitempty"`
 }
 
-// Run is one update attempt.
 type Run struct {
-	At     float64 `json:"at"`
-	From   string  `json:"from,omitempty"`
-	To     string  `json:"to,omitempty"`
-	OK     bool    `json:"ok"`
-	Auto   bool    `json:"auto"`
-	Detail string  `json:"detail,omitempty"`
-	// Log is the end of what the update did and printed.
-	Log []string `json:"log,omitempty"`
+	At     float64  `json:"at"`
+	From   string   `json:"from,omitempty"`
+	To     string   `json:"to,omitempty"`
+	OK     bool     `json:"ok"`
+	Auto   bool     `json:"auto"`
+	Detail string   `json:"detail,omitempty"`
+	Log    []string `json:"log,omitempty"`
 }
 
-// Status is a target as the dashboard sees it. The API key never leaves the server.
 type Status struct {
 	Spec
 	State
 	APIKeySet bool   `json:"api_key_set,omitempty"`
 	CanUpdate bool   `json:"can_update"`
-	Busy      string `json:"busy,omitempty"` // "checking", "updating" or "queued"
-	// Live is what the update under way has done so far.
-	Live *Live `json:"live,omitempty"`
+	Busy      string `json:"busy,omitempty"`
+	Live      *Live  `json:"live,omitempty"`
 }
 
 type target struct {
 	spec  Spec
 	state State
 	busy  string
-	live  *liveLog // while it updates
+	live  *liveLog
 }
 
 type job struct {
-	key  string // "check", "check:<id>" or "apply:<id>"
+	key  string
 	id   string
 	auto bool
 }
 
-// Manager checks and updates targets one at a time, on a worker of its own.
 type Manager struct {
 	opt Options
 
-	mu        sync.Mutex
-	order     []string
-	targets   map[string]*target
-	arrAPI    map[string]string
-	queued    map[string]bool
-	jobs      chan job
-	running   sync.WaitGroup
-	lastCheck float64
-	checking  bool
-	applying  string // the target being updated now, if any
-	stopping  bool   // Wait was called: no job starts after it
-	// windowHeld is when an open window found a check round in the way of its automatic updates;
-	// they are queued when the round ends, even if the window has closed by then.
-	windowHeld time.Time
-	// interrupted are the targets whose update a restart cut off, for the worker to account for.
+	mu          sync.Mutex
+	order       []string
+	targets     map[string]*target
+	arrAPI      map[string]string
+	queued      map[string]bool
+	jobs        chan job
+	running     sync.WaitGroup
+	lastCheck   float64
+	checking    bool
+	applying    string
+	stopping    bool
+	windowHeld  time.Time
 	interrupted []string
 }
 
-// New loads the stored targets. On the first start it stores what detect finds; legacyAuto turns on
-// automatic OS package updates for monitors that had SYSTEM_UPDATE_APPLY set.
 func New(opt Options, detect func() []Spec, legacyAuto bool) *Manager {
 	if opt.Run == nil {
 		opt.Run = Exec
@@ -167,7 +135,6 @@ func New(opt Options, detect func() []Spec, legacyAuto bool) *Manager {
 		m.order = append(m.order, spec.ID)
 		m.targets[spec.ID] = tg
 		if tg.state.Running != nil {
-			// Shown as updating until the worker has waited for what may still be running.
 			tg.busy = "updating"
 			m.interrupted = append(m.interrupted, spec.ID)
 		}
@@ -183,7 +150,6 @@ func New(opt Options, detect func() []Spec, legacyAuto bool) *Manager {
 		opt.Store.SetMeta(seededKey, "1")
 		opt.Store.SetMeta(recipesKey, recipes)
 	}
-	// Targets saved before Nightjar knew how to update them get the way now, once.
 	if opt.Store.Available() && opt.Store.Meta(recipesKey) != recipes && detect != nil {
 		m.fillRecipes(detect())
 		opt.Store.SetMeta(recipesKey, recipes)
@@ -192,9 +158,6 @@ func New(opt Options, detect func() []Spec, legacyAuto bool) *Manager {
 	return m
 }
 
-// ---------- reading ----------
-
-// Statuses lists every target in display order.
 func (m *Manager) Statuses() []Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -215,7 +178,6 @@ func (m *Manager) status(t *target) Status {
 	return s
 }
 
-// Get returns one target.
 func (m *Manager) Get(id string) (Status, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -226,23 +188,18 @@ func (m *Manager) Get(id string) (Status, bool) {
 	return m.status(t), true
 }
 
-// Applying is the target being updated now ("" when none): its download looks like a surge of traffic.
 func (m *Manager) Applying() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.applying
 }
 
-// Activity reports whether a check round is running and when the last one finished.
 func (m *Manager) Activity() (checking bool, lastCheck float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.checking, m.lastCheck
 }
 
-// ---------- changing ----------
-
-// Save adds a target (oldID "") or replaces the one called oldID. An empty API key keeps the stored one.
 func (m *Manager) Save(oldID string, spec Spec) (Status, error) {
 	if err := spec.normalize(); err != nil {
 		return Status{}, err
@@ -272,8 +229,6 @@ func (m *Manager) Save(oldID string, spec Spec) (Status, error) {
 	if spec.APIKey == "" {
 		spec.APIKey = t.spec.APIKey
 	}
-	// The dashboard does not send the release download a recipe checks; with the same command, it
-	// stays (without it, the command refuses to install an unchecked download).
 	spec = spec.KeepUnsent(t.spec)
 	data, _ := json.Marshal(spec)
 	if err := m.opt.Store.SaveUpdateTarget(spec.ID, data); err != nil {
@@ -301,7 +256,6 @@ func (m *Manager) add(spec Spec) error {
 	if reservedIDs[spec.ID] {
 		return ErrReservedID
 	}
-	// The monitor has one checkout: one kept under an older name (servermonitor) is the same one.
 	if spec.Self && slices.ContainsFunc(m.order, func(id string) bool { return m.targets[id].spec.Self }) {
 		return ErrExists
 	}
@@ -314,7 +268,6 @@ func (m *Manager) add(spec Spec) error {
 	return nil
 }
 
-// Delete removes a target.
 func (m *Manager) Delete(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -333,7 +286,6 @@ func (m *Manager) Delete(id string) error {
 	return nil
 }
 
-// AddDetected stores the detected targets not already present and returns them.
 func (m *Manager) AddDetected(detected []Spec) []Status {
 	m.fillRecipes(detected)
 	var added []Status
@@ -347,9 +299,6 @@ func (m *Manager) AddDetected(detected []Spec) []Status {
 	return added
 }
 
-// fillRecipes gives a saved target that cannot update the update command detection now knows for
-// it, with the version command and restart that go with it. A target that has an update command,
-// one set up by hand, is left alone.
 func (m *Manager) fillRecipes(detected []Spec) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -358,8 +307,6 @@ func (m *Manager) fillRecipes(detected []Spec) {
 		if t == nil || d.UpdateCommand == "" || t.spec.Kind != d.Kind || t.busy != "" {
 			continue
 		}
-		// One set up by hand stays; one from an older recipe gets the newer. One from this recipe
-		// gets what goes with it now: who runs it, and the download it checks.
 		same := t.spec.UpdateCommand == d.UpdateCommand
 		if t.spec.UpdateCommand != "" && !same && !fromOlderRecipe(t.spec.UpdateCommand, d.UpdateCommand) {
 			continue
@@ -383,7 +330,6 @@ func (m *Manager) fillRecipes(detected []Spec) {
 	}
 }
 
-// fromOlderRecipe says whether a saved command is the recipe's command as an older Nightjar wrote it.
 func fromOlderRecipe(saved, recipe string) bool {
 	if saved == recipe {
 		return false
@@ -395,15 +341,10 @@ func fromOlderRecipe(saved, recipe string) bool {
 	return upgraded == recipe
 }
 
-// ---------- scheduling ----------
-
-// CheckAll queues a check of every target that is not paused.
 func (m *Manager) CheckAll() { m.enqueue(job{key: "check"}) }
 
-// Check queues a check of one target.
 func (m *Manager) Check(id string) { m.enqueue(job{key: "check:" + id, id: id}) }
 
-// Apply queues an update of one target.
 func (m *Manager) Apply(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -418,16 +359,12 @@ func (m *Manager) Apply(id string) error {
 	return nil
 }
 
-// Tick runs from the monitoring loop: it starts a check round when one is due (and at the start of
-// each update window), then queues automatic updates while the window is open. The monitor's own
-// update goes last, since it restarts the process.
 func (m *Manager) Tick(now time.Time, interval time.Duration, window Window) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	last := time.Unix(int64(m.lastCheck), 0)
 	open := window.Contains(now)
 	hasAuto := slices.ContainsFunc(m.order, func(id string) bool { return m.targets[id].spec.Auto })
-	// A round under way counts: lastCheck moves only when it ends.
 	if !m.checking && (now.Sub(last) >= interval || (open && hasAuto && !window.Always() && last.Before(window.Opened(now)))) {
 		m.enqueueLocked(job{key: "check"})
 	}
@@ -437,8 +374,6 @@ func (m *Manager) Tick(now time.Time, interval time.Duration, window Window) {
 		}
 		return
 	}
-	// A short window (04:00–04:05) can close while its opening check round still runs: what that
-	// round finds is installed when it ends, once.
 	held := !m.windowHeld.IsZero() && now.Sub(m.windowHeld) < 12*time.Hour
 	m.windowHeld = time.Time{}
 	if !open && !held {
@@ -482,10 +417,6 @@ func (m *Manager) enqueueLocked(j job) {
 	}
 }
 
-// Wait stops new jobs from starting and blocks until the running one ends, so shutdown does not
-// cut it short. A check gets timeout. An update gets as long as it may take, however long that is:
-// apt or dpkg stopped halfway leaves the machine's packages broken, and a restart replaces this
-// process, which stops it at its next line of output.
 func (m *Manager) Wait(timeout time.Duration) {
 	m.mu.Lock()
 	m.stopping = true
@@ -516,11 +447,9 @@ func (m *Manager) work() {
 			continue
 		}
 		m.running.Add(1)
-		// Marked with the job taken, so Wait cannot miss an update about to start.
 		if strings.HasPrefix(j.key, "apply:") {
 			m.applying = j.id
 		}
-		// And a check round as running from here, so a Tick in between does not queue another.
 		if j.key == "check" {
 			m.checking = true
 		}
@@ -551,10 +480,6 @@ func (m *Manager) work() {
 	}
 }
 
-// recover accounts for the updates a restart cut off: it waits for what they left running (see
-// Options.Settle), then records each as a run whose end is not known and checks it again, so the
-// page shows what is installed now. Their Attempted was kept when they started, so an automatic
-// update is not tried again on top of one that may still be going.
 func (m *Manager) recover() {
 	m.mu.Lock()
 	ids := m.interrupted
@@ -584,8 +509,6 @@ func (m *Manager) recover() {
 	}
 }
 
-// ---------- jobs ----------
-
 func (m *Manager) begin(id, busy string) (Spec, State, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -597,7 +520,6 @@ func (m *Manager) begin(id, busy string) (Spec, State, bool) {
 	return t.spec, t.state, true
 }
 
-// finish stores a target's new state, unless it was deleted meanwhile.
 func (m *Manager) finish(id string, update func(*State)) State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -638,8 +560,6 @@ func (m *Manager) checkAll() {
 	m.announce(news)
 }
 
-// checkOne checks a target and reports whether it found an update not announced before that
-// waits for the dashboard.
 func (m *Manager) checkOne(r *round, id string) (Status, bool) {
 	spec, _, ok := m.begin(id, "checking")
 	if !ok || spec.Paused {
@@ -679,7 +599,6 @@ func (m *Manager) apply(id string, auto bool) {
 	if !ok {
 		return
 	}
-	// Check first, so it installs what is on offer now rather than at the last check.
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	if res, err := m.probe(ctx, &round{latest: map[string]string{}}, spec); err == nil {
 		before.Result = res
@@ -690,9 +609,6 @@ func (m *Manager) apply(id string, auto bool) {
 		log.Info("Nothing to update", "target", spec.Name)
 		return
 	}
-	// Attempted and the run under way are kept before it starts: a restart in the middle (the
-	// agent's memory cap, a stop that outlasts systemd's patience) must not have the next tick
-	// start the same update again on top of the one still running.
 	m.mu.Lock()
 	live := newLiveLog()
 	if t := m.targets[id]; t != nil {
@@ -746,9 +662,6 @@ func (m *Manager) apply(id string, auto bool) {
 	}
 }
 
-// ---------- alerts ----------
-
-// Change describes an update in a few words: "4.0.14 → 4.0.15", "12 packages" or "3 commits".
 func Change(s Spec, r Result) string { return change(s, r) }
 
 func change(s Spec, r Result) string {

@@ -1,6 +1,3 @@
-/* Toasts */
-
-/* Top right, just under the header; the newest sits on top. */
 .toasts {
   position: fixed;
   right: 20px;
@@ -114,7 +111,6 @@
   color: var(--ink);
   background: var(--bg-sunk);
 }
-/* The time left, as a hairline along the bottom edge. It stops while the pointer rests on the toast. */
 .toast-time {
   position: absolute;
   left: 0;
@@ -133,7 +129,6 @@
     transform: scaleX(0);
   }
 }
-/* No slide: it fades in and settles from a hair smaller, and leaves the same way. */
 @keyframes toast-in {
   from {
     opacity: 0;

@@ -16,7 +16,6 @@ describe('Update form without an access token', () => {
     show({ id: 'app', name: 'App', kind: 'release', auto: false, paused: false, repo: 'owner/app', unit: 'app.service', restart: true }, false);
     for (const label of ['GitHub repository', 'Tag prefix', 'Version command', 'Update command', 'systemd unit']) expect(screen.getByLabelText(label)).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: /Restart it after updating/ })).toBeDisabled();
-    // What decides nothing that runs stays open.
     expect(screen.getByLabelText('Name')).toBeEnabled();
     expect(screen.getByRole('checkbox', { name: /Update automatically/ })).toBeEnabled();
   });

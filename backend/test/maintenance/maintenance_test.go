@@ -8,7 +8,7 @@ import (
 	"nightjar/internal/storage"
 )
 
-func at(day, h, m int) time.Time { return time.Date(2026, 11, day, h, m, 0, 0, time.Local) } // Nov 1 2026 is a Sunday
+func at(day, h, m int) time.Time { return time.Date(2026, 11, day, h, m, 0, 0, time.Local) }
 
 func TestWeeklyWindowAcrossMidnight(t *testing.T) {
 	w := maintenance.Window{Title: "Backups", Days: []int{0}, From: "23:30", To: "01:00", Checks: []string{"nas"}}
@@ -79,7 +79,6 @@ func TestWeeklyWindowKeepsItsWallClockOnDaylightSavingDays(t *testing.T) {
 	if err := w.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	// Clocks went forward at 2:00 on Sunday 8 March 2026 and back at 2:00 on Sunday 1 November 2026.
 	for _, day := range []time.Time{time.Date(2026, 3, 8, 0, 30, 0, 0, ny), time.Date(2026, 11, 1, 0, 30, 0, 0, ny)} {
 		s, ok := w.At(day)
 		start, end := time.Unix(int64(s.Start), 0).In(ny), time.Unix(int64(s.End), 0).In(ny)

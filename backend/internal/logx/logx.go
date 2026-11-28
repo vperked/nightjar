@@ -1,6 +1,3 @@
-// Package logx configures slog: one clean line per record on stderr (styled for journald, a terminal
-// or a pipe), a size-rotated log file, and an in-memory log for the dashboard, with secrets masked
-// everywhere.
 package logx
 
 import (
@@ -14,18 +11,14 @@ import (
 )
 
 var secretPatterns = []*regexp.Regexp{
-	// Discord webhooks (and ptb., canary., versioned API paths), Telegram bot tokens and Slack
-	// webhooks carry their secret in the URL.
 	regexp.MustCompile(`(https?://(?:[a-z]+\.)?(?:discord|discordapp)\.com/api/(?:v\d+/)?webhooks/\d+/)[A-Za-z0-9_\-]+`),
 	regexp.MustCompile(`(/bot\d+:)[A-Za-z0-9_\-]+`),
 	regexp.MustCompile(`(hooks\.slack\.com/(?:services|workflows|triggers)/)[^\s"'<>]+`),
 	regexp.MustCompile(`(?i)((?:password|token|secret|api[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',]+`),
 }
 
-// secretKey names attributes whose whole value is a secret.
 var secretKey = regexp.MustCompile(`(?i)(password|passwd|token|secret|api[_-]?key|webhook)$`)
 
-// Redact masks webhook URLs, bot tokens and key=value secrets.
 func Redact(s string) string {
 	for _, re := range secretPatterns {
 		s = re.ReplaceAllString(s, "${1}***")
@@ -33,7 +26,6 @@ func Redact(s string) string {
 	return s
 }
 
-// fanout sends each record to several handlers.
 type fanout []slog.Handler
 
 func (f fanout) Enabled(ctx context.Context, l slog.Level) bool {
@@ -82,28 +74,22 @@ func parseLevel(s string) slog.Level {
 	return slog.LevelInfo
 }
 
-// level is shared by every destination, so SetLevel changes them all at once.
 var level = new(slog.LevelVar)
 
-// SetLevel changes the log level while running (LOG_LEVEL is a live setting).
 func SetLevel(name string) { level.Set(parseLevel(name)) }
 
-// Options configure Setup.
 type Options struct {
 	Level    string
-	File     string // "" for none
+	File     string
 	MaxBytes int64
 	Backups  int
-	JSON     bool // one JSON object per line, everywhere
+	JSON     bool
 }
 
 var recent = NewRecent(level)
 
-// RecentEntries is the in-memory log the dashboard shows.
 func RecentEntries() *Recent { return recent }
 
-// Setup installs the default logger: stderr styled for where it goes (journald, a terminal, or a
-// pipe), the rotating file, and the in-memory log. A file that cannot be opened is reported and skipped.
 func Setup(o Options) {
 	SetLevel(o.Level)
 	stderr := consoleStyle()
@@ -121,8 +107,6 @@ func Setup(o Options) {
 	slog.SetDefault(slog.New(handlers))
 }
 
-// consoleStyle picks stderr's style: under systemd, journald adds the time and reads the priority;
-// in a terminal, colour and a short clock; anywhere else (a pipe, Docker), plain lines with the date.
 func consoleStyle() Style {
 	if os.Getenv("JOURNAL_STREAM") != "" {
 		return Style{Priority: true}
@@ -133,7 +117,6 @@ func consoleStyle() Style {
 	return Style{Time: "full"}
 }
 
-// base is the handler every Component logger delegates to; Setup swaps it.
 var base atomic.Pointer[slog.Handler]
 
 func init() {
@@ -160,8 +143,6 @@ func (d dynamic) WithAttrs(a []slog.Attr) slog.Handler {
 }
 func (d dynamic) WithGroup(g string) slog.Handler { return d.handler().WithGroup(g) }
 
-// Component returns a logger tagged component=name that follows later Setup calls,
-// so it is safe to create in a package-level var.
 func Component(name string) *slog.Logger {
 	return slog.New(dynamic{attrs: []slog.Attr{slog.String("component", name)}})
 }

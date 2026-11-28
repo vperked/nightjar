@@ -47,11 +47,9 @@ func at(day, hour, minute int) float64 {
 
 func TestNightlyHeartbeat(t *testing.T) {
 	m, spec := heartbeat(t, "0 3 * * *", map[string]any{"max_runtime": "3600"})
-	// Added in the afternoon: nothing is due until tomorrow's run.
 	if r := m.Heartbeat(spec, at(2, 15, 0)); !r.Up || !strings.Contains(r.Detail, "no ping yet") {
 		t.Fatalf("waiting: %+v", r)
 	}
-	// The run starts at 03:00 and finishes at 03:20, inside the hour it may take.
 	m.Ping(spec.Target, "start", "", at(3, 3, 0))
 	if r := m.Heartbeat(spec, at(3, 3, 15)); !r.Up || !strings.Contains(r.Detail, "running since") {
 		t.Fatalf("running: %+v", r)
@@ -63,20 +61,17 @@ func TestNightlyHeartbeat(t *testing.T) {
 	if !r.Up || r.LatencyMS == nil || *r.LatencyMS != 20*60*1000 {
 		t.Fatalf("ran well, taking 20 minutes: %+v", r)
 	}
-	// The next night it never runs: down once the grace has passed.
 	if r := m.Heartbeat(spec, at(4, 3, 5)); !r.Up {
 		t.Fatalf("still within the grace: %+v", r)
 	}
 	if r := m.Heartbeat(spec, at(4, 3, 11)); r.Up || !strings.Contains(r.Detail, "missed the run") {
 		t.Fatalf("missed: %+v", r)
 	}
-	// It runs late and fails with exit code 3.
 	m.Ping(spec.Target, "start", "", at(4, 4, 0))
 	m.Ping(spec.Target, "3", "rsync: connection unexpectedly closed", at(4, 4, 2))
 	if r := m.Heartbeat(spec, at(4, 4, 3)); r.Up || !strings.Contains(r.Detail, "code 3") || !strings.Contains(r.Detail, "connection unexpectedly closed") {
 		t.Fatalf("failed: %+v", r)
 	}
-	// The night after, it hangs.
 	m.Ping(spec.Target, "start", "", at(5, 3, 0))
 	if r := m.Heartbeat(spec, at(5, 4, 1)); r.Up || !strings.Contains(r.Detail, "still running") {
 		t.Fatalf("too long: %+v", r)
@@ -118,8 +113,6 @@ func TestRepairSpec(t *testing.T) {
 	}
 }
 
-// A heartbeat that never pings goes late though Nightjar restarts more often than its schedule:
-// when it began listening is kept, not started over on each restart.
 func TestHeartbeatNeverPingedAcrossRestarts(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()

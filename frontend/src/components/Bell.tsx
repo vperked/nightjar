@@ -10,8 +10,6 @@ import { useNow } from '../hooks/useNow';
 import { AREA_SHORT, delivery, linkFor, plain } from './notifications';
 import { useToast } from './Toasts';
 
-// The header's bell: how many alerts are unread, and a panel with the latest few.
-
 const GLYPH: Record<Severity, string> = { critical: 'M8 8l8 8M16 8l-8 8', warning: 'M12 7v6M12 16.5v.5', ok: 'M7.5 12.5l3 3 6-6.5', info: 'M12 11v5.5M12 7.5v.5' };
 
 export const SeverityIcon = ({ severity }: { severity: Severity }) => (
@@ -28,7 +26,6 @@ const BellIcon = () => (
   </svg>
 );
 
-// NotificationLine is one notification in the bell's panel.
 function NotificationLine({ n, now, onOpen }: { n: Notification; now: number; onOpen: () => void }) {
   return (
     <li>
@@ -56,9 +53,6 @@ export function Bell() {
   const [items, setItems] = useState<Notification[]>();
   const [ringing, setRinging] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  // The panel is not modal: opening it puts focus on the panel itself (so the first thing Tab
-  // reaches is the first control, not a surprise "Mark all read"), and closing it while focus is
-  // inside, with Escape or a link, puts focus back on the bell.
   const panel = useRef<HTMLDivElement>(null);
   useDialog(panel, open, { modal: false, focus: 'self' });
   const seen = useRef<number>();
@@ -67,12 +61,8 @@ export function Bell() {
   const navigate = useNavigate();
   const now = useNow(30000);
   const counts = summary?.counts;
-  // Read state is shared with the admin, so a viewer reads without marking anything.
   const canEdit = useCanEdit();
 
-  // The bell rings once when a new warning or critical arrives. The timer that stops it lives in a
-  // ref, not this effect's cleanup: counts change on every refresh, and a refresh within the ring
-  // would otherwise cancel the stop and leave the bell ringing for good.
   useEffect(() => {
     if (!counts) return;
     const before = seen.current;
@@ -85,7 +75,6 @@ export function Bell() {
   }, [counts]);
   useEffect(() => () => clearTimeout(ringTimer.current), []);
 
-  // The panel loads when it opens, and again when something new arrives while it is open.
   useEffect(() => {
     if (!open) return;
     api.notifications().then(
@@ -116,7 +105,6 @@ export function Bell() {
     if (!n.read && canEdit) api.markRead([n.id]).then(refresh, () => undefined);
     go(linkFor(n));
   };
-  // Only marked read here once the server has them read too; otherwise they would come back unread.
   const readAll = async () => {
     try {
       await api.markRead();

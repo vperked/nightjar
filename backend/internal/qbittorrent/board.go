@@ -5,24 +5,20 @@ import (
 	"sync"
 )
 
-// maxSamples is an hour of speed history at the loop's default pace (a fetch every 10s).
 const maxSamples = 360
 
-// Entry is a torrent as the dashboard shows it, with what the monitor knows about its stalls.
 type Entry struct {
 	Torrent
-	StalledFor float64 `json:"stalled_for,omitempty"` // seconds the download has been stalled
-	Recoveries int     `json:"recoveries,omitempty"`  // reannounce/resume attempts so far
+	StalledFor float64 `json:"stalled_for,omitempty"`
+	Recoveries int     `json:"recoveries,omitempty"`
 }
 
-// Sample is the global speed at one fetch.
 type Sample struct {
 	TS float64 `json:"ts"`
 	DL int64   `json:"dl"`
 	UP int64   `json:"up"`
 }
 
-// View is the latest state for the dashboard.
 type View struct {
 	Connected bool      `json:"connected"`
 	Error     string    `json:"error,omitempty"`
@@ -34,14 +30,11 @@ type View struct {
 	History   []Sample  `json:"history"`
 }
 
-// Board holds what the monitoring loop last saw, so the dashboard never waits on qBittorrent
-// and the client is only used from the loop.
 type Board struct {
 	mu   sync.Mutex
 	view View
 }
 
-// Publish records a fetch. When it failed, the last torrent list stays, marked as disconnected.
 func (b *Board) Publish(now float64, url, version, failure string, torrents []Entry, transfer *Transfer) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -63,7 +56,6 @@ func (b *Board) Publish(now float64, url, version, failure string, torrents []En
 	}
 }
 
-// View returns a copy of the latest state.
 func (b *Board) View() View {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -79,8 +71,6 @@ func (b *Board) View() View {
 	return v
 }
 
-// Refresh replaces the torrent list between the loop's fetches (after a dashboard action), keeping
-// what the loop knows about stalls. Speeds and history wait for the loop.
 func (b *Board) Refresh(now float64, torrents []Torrent) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

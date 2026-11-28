@@ -8,18 +8,13 @@ import (
 	"strings"
 )
 
-// The dashboard's look is chosen in Settings → Appearance: a style (the dot matrix or rounded
-// cards), how charts and meters are drawn, how dense the pages are, and the owner's own CSS on top.
-// It is kept with the dashboard's other settings in the database and applies in every browser.
-
 const appearanceKey = "dashboard.appearance"
 
-// Appearance is how the dashboard looks.
 type Appearance struct {
-	Style   string `json:"style"`   // matrix or cards
-	Charts  string `json:"charts"`  // dots or lines; empty follows the style
-	Density string `json:"density"` // comfortable or compact
-	CSS     string `json:"css"`     // the owner's own, applied over the style
+	Style   string `json:"style"`
+	Charts  string `json:"charts"`
+	Density string `json:"density"`
+	CSS     string `json:"css"`
 }
 
 var (
@@ -49,19 +44,16 @@ func (a *Appearance) validate() error {
 	if !slices.Contains(densities, a.Density) {
 		return fmt.Errorf("the density must be one of %s", strings.Join(densities, ", "))
 	}
-	// The owner's code keeps its own spacing; only its ends are trimmed.
 	a.CSS = strings.TrimSpace(a.CSS)
 	if len(a.CSS) > maxCSS {
 		return fmt.Errorf("the CSS is longer than %d characters", maxCSS)
 	}
-	// A closing tag would end the style element the CSS is placed in.
 	if strings.Contains(strings.ToLower(a.CSS), "</style") {
 		return fmt.Errorf("the CSS cannot contain </style")
 	}
 	return nil
 }
 
-// appearance is the stored look, or the default one.
 func (s *Server) appearance() Appearance {
 	a := defaultAppearance()
 	if raw := s.cfg.Store.Meta(appearanceKey); raw != "" {
@@ -73,7 +65,6 @@ func (s *Server) appearance() Appearance {
 	return a
 }
 
-// publicAppearance is the look for the config: without a sign-in, the style but not the owner's CSS.
 func (s *Server) publicAppearance(signedIn bool) Appearance {
 	a := s.appearance()
 	if !signedIn {

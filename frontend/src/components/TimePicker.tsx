@@ -1,10 +1,6 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import { browserZone, useServerZone, zoneOf } from '../api/ConfigContext';
 
-// TimePicker is the dashboard's time field: a button showing the time and a small panel of hour and
-// minute columns, in place of the browser's own picker. The value is "HH:MM" on a 24-hour clock;
-// what it shows follows the browser's language, so 23:00 reads "11:00 PM" where that is the custom.
-
 const pad = (n: number) => String(n).padStart(2, '0');
 
 function parse(value: string): [number, number] {
@@ -34,7 +30,6 @@ const ClockIcon = () => (
 
 function Column({ label, items, selected, onPick }: { label: string; items: { value: number; text: string }[]; selected: number; onPick: (v: number) => void }) {
   const list = useRef<HTMLDivElement>(null);
-  // Opens with the chosen item in the middle of the column.
   useEffect(() => {
     const el = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (el && list.current) list.current.scrollTop = el.offsetTop - list.current.clientHeight / 2 + el.clientHeight / 2;
@@ -79,7 +74,6 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
   const show = () => {
     const rect = button.current?.getBoundingClientRect();
     setAbove(!!rect && window.innerHeight - rect.bottom < 300 && rect.top > window.innerHeight - rect.bottom);
-    // Lines up with the field's right edge when the panel would run off the screen.
     setRight(!!rect && rect.left + 220 > window.innerWidth - 8);
     setOpen(true);
   };
@@ -87,8 +81,6 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
     setOpen(false);
     button.current?.focus();
   };
-  // Arrow keys on the closed field step a quarter of an hour, wrapping round midnight. Escape closes
-  // the panel from the field too, where focus stays after opening it.
   const onKey = (e: KeyboardEvent) => {
     if (open && e.key === 'Escape') {
       e.preventDefault();
@@ -104,7 +96,6 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
   };
   const onPanelKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      // Closes the panel only, not a form it sits in.
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -116,8 +107,6 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
   const hours = hour12 ? Array.from({ length: 12 }, (_, i) => ({ value: i === 0 ? 12 : i, text: String(i === 0 ? 12 : i) })) : Array.from({ length: 24 }, (_, i) => ({ value: i, text: pad(i) }));
   const pm = h >= 12;
 
-  // Closes when focus moves on to something else on the page, as tabbing past the panel does. A blur
-  // with nowhere to go (a click on a button Safari does not focus) is left to the mousedown above.
   const onBlur = (e: FocusEvent) => {
     if (open && e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) setOpen(false);
   };
@@ -178,8 +167,6 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-// inYourTime is a server-clock from–to in the browser's time, moved by shift minutes: "22:00–23:00",
-// with the days it falls on there when the move crosses midnight ("Sat, Sun 22:00–23:00").
 export function inYourTime(from: string, to: string, shift: number, days?: number[]): string {
   const [fh, fm] = parse(from);
   const start = fh * 60 + fm + shift;
@@ -195,9 +182,6 @@ export function inYourTime(from: string, to: string, shift: number, days?: numbe
   return `${moved.map((d) => DAY_NAMES[d]).join(', ')} ${span}`;
 }
 
-// ServerTime labels times that run on the server's clock (weekly maintenance and quiet hours) and,
-// where the browser's clock differs, says what they come to in the browser's time. tz is another
-// machine's zone (an agent server's update window), in place of this Nightjar's.
 export function ServerTime({ from, to, days, tz }: { from?: string; to?: string; days?: number[]; tz?: { name: string; offset: number } }) {
   const own = useServerZone();
   const zone = tz ? zoneOf(tz) : own;

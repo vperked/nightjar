@@ -14,8 +14,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// Restoring a backup made without secrets puts a server's agent token back only when the backup has
-// that server at the address it is at now: one saved before it moved must not get the token sent there.
 func TestRestoreWithoutSecretsKeepsTokensOnlyAtTheSameAddress(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "b.db"))
 	t.Cleanup(db.Close)

@@ -16,7 +16,6 @@ func TestUnavailableStoreSaysSo(t *testing.T) {
 	if v, err := s.MetaValue("firewall.rules"); v != "" || !errors.Is(err, storage.ErrUnavailable) {
 		t.Fatalf("an unreadable value is not an unset one: %q %v", v, err)
 	}
-	// The analytics API sends these as a list, never null.
 	if b := s.SampleBuckets("local", 0, 60); b == nil || len(b) != 0 {
 		t.Fatalf("buckets of an unavailable store: %#v", b)
 	}
@@ -48,7 +47,6 @@ func TestPruneDropsOldRepairsToo(t *testing.T) {
 
 func TestPeaksAreKeptPerMinute(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "h.db")
-	// A database from before the peaks were kept, with one minute in it.
 	old, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

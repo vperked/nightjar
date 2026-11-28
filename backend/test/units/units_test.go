@@ -13,10 +13,9 @@ import (
 	"nightjar/internal/units"
 )
 
-// fakeSystemd serves list-units, show and journalctl from a table of services the test edits.
 type fakeSystemd struct {
 	mu    sync.Mutex
-	units map[string]map[string]string // name → properties
+	units map[string]map[string]string
 	calls []string
 }
 
@@ -149,7 +148,6 @@ func TestRestartLoop(t *testing.T) {
 	if ev := poll(t, m, t0.Add(3*time.Minute)); len(ev) != 0 {
 		t.Fatalf("a restart loop is announced once: %s", kinds(ev))
 	}
-	// Quiet for longer than the window: a new loop is new news.
 	poll(t, m, t0.Add(20*time.Minute))
 	poll(t, m, t0.Add(21*time.Minute))
 	f.set("sonarr.service", "active", "running", 7)
@@ -234,8 +232,6 @@ func TestCauseShowsUntilRecovery(t *testing.T) {
 	}
 }
 
-// A service restarted from the dashboard while a poll reads systemd is not announced as failed on
-// the poll's older reading, then as running again on the next.
 func TestARestartDuringAPollRaisesNoAlerts(t *testing.T) {
 	f := newFake()
 	m := units.New()
@@ -247,7 +243,6 @@ func TestARestartDuringAPollRaisesNoAlerts(t *testing.T) {
 	restartMidPoll := true
 	m.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		out, err := f.run(ctx, name, args...)
-		// The poll's reading is taken; the dashboard restarts the service before the poll compares.
 		if restartMidPoll && name == "systemctl" && args[0] == "show" && len(args) > 4 {
 			restartMidPoll = false
 			f.set("sonarr.service", "active", "running", 0)

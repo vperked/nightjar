@@ -9,10 +9,6 @@ import { SettingsGroup } from './SettingsGroup';
 import { useToast } from './Toasts';
 import { Seg } from './ui';
 
-// Appearance is Settings' choice of look: a style, how charts and meters are drawn, the density,
-// and the owner's own CSS. A change shows on the whole dashboard at once, as a preview, and stays
-// only once saved; leaving Settings unsaved puts the saved look back.
-
 const MAX_CSS = 50000;
 
 const STYLES: { value: Appearance['style']; name: string; hint: string }[] = [
@@ -20,7 +16,6 @@ const STYLES: { value: Appearance['style']; name: string; hint: string }[] = [
   { value: 'cards', name: 'Cards', hint: 'Rounded panels, sans type' },
 ];
 
-// What the CSS box can lean on: the colours and sizes every page draws with, and its main parts.
 const HOOKS: [string, string][] = [
   ['--bg, --surface, --surface-2', 'The page, and panels or menus over it'],
   ['--ink, --ink-2, --ink-3', 'Text, from strongest to quietest'],
@@ -47,11 +42,8 @@ export function AppearancePanel() {
   const [error, setError] = useState('');
   const current = draft ?? saved;
   const dirty = draft !== undefined && !same(draft, saved);
-  // The draft is outside a form, edited with buttons: say so, so a new build does not reload it away.
   useUnsaved(dirty);
 
-  // The draft is shown everywhere while it differs from the saved look; once the saved look
-  // catches up (after a save) or the draft is dropped, the saved one shows again.
   useEffect(() => previewAppearance(dirty ? current : null), [dirty, current]);
   useEffect(() => () => previewAppearance(null), []);
 

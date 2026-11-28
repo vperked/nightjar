@@ -30,7 +30,6 @@ func TestMaintenanceAndPublicNotices(t *testing.T) {
 		t.Fatalf("bad window: %d", code)
 	}
 
-	// The check rests: it is not due to run, and shows as in maintenance.
 	if due := m.ctx.Services.Claim(float64(now)); len(due) != 0 {
 		t.Fatalf("a check in maintenance does not run: %v", due)
 	}

@@ -5,8 +5,6 @@ import type { AppConfig, FirewallLock, FirewallStatus, SSHAccess } from '../src/
 import { FirewallManager, serviceName, type FirewallTarget } from '../src/components/Firewall';
 import { ToastProvider } from '../src/components/Toasts';
 
-// A firewall with postgres on 5432 and a script on 8000, and locks that a target changes as the API
-// would.
 function target(locks: FirewallLock[] | null | undefined = []) {
   const st = {
     full: true,
@@ -74,7 +72,6 @@ describe('Port locks', () => {
     await waitFor(() => expect(calls).toEqual(['lock 5432/tcp']));
     const locked = (await screen.findByText('Locked ports')).closest('.fw-locks') as HTMLElement;
     expect(within(locked).getByText('held by its service')).toBeInTheDocument();
-    // A locked port offers no second lock.
     expect(screen.queryByRole('button', { name: 'Lock 5432/tcp to postgresql@16-main' })).not.toBeInTheDocument();
     fireEvent.click(within(locked).getByRole('button', { name: 'Unlock' }));
     await waitFor(() => expect(calls).toEqual(['lock 5432/tcp', 'unlock l5432']));
@@ -120,7 +117,6 @@ describe('Port locks', () => {
 
 describe('Firewall clocks and viewers', () => {
   it('counts down on the machine’s clock, not the browser’s', async () => {
-    // The machine's clock is two minutes behind the browser's; its change goes back in a minute.
     const machineNow = Math.round(Date.now() / 1000) - 120;
     const st = { full: true, tool: 'iptables', default: 'drop', pending: { default: 'drop', until: machineNow + 60 }, now: machineNow, rules: [], listening: [] } as unknown as FirewallStatus;
     const { t } = target();

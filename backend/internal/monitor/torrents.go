@@ -12,7 +12,6 @@ import (
 	"nightjar/internal/qbittorrent"
 )
 
-// torrentWatcher tracks torrents across cycles to recover stalls, apply the cleanup policy and notify.
 type torrentWatcher struct {
 	handler
 	counter int
@@ -25,7 +24,7 @@ type trackedTorrent struct {
 	stalledSince, unstalledSince                       *float64
 	lastStalledAction                                  *float64
 	recoveryAttempts                                   int
-	replaced                                           bool // handed to Sonarr or Radarr to replace
+	replaced                                           bool
 	lastRatioAction                                    float64
 }
 
@@ -61,13 +60,11 @@ func (h *torrentWatcher) check(s *Snapshot) {
 		fail("qBittorrent is not answering")
 		return
 	}
-	// A nil list means the fetch failed (or timed out); an empty one, that there are no torrents.
 	torrents := withTimeout(h.ctx, 15*time.Second, []qbittorrent.Torrent(nil), "qBittorrent torrent list", func() []qbittorrent.Torrent {
 		t, _ := qb.List()
 		return t
 	})
 	if torrents == nil {
-		// An empty list from a failed fetch must not be mistaken for "every torrent is gone".
 		h.log.Debug("qBittorrent torrent list unavailable")
 		fail("could not list torrents")
 		return
@@ -80,8 +77,6 @@ func (h *torrentWatcher) check(s *Snapshot) {
 		live[t.Hash] = true
 		h.process(t, s.Now)
 	}
-	// Forgetting what is gone keeps tracked no bigger than qBittorrent's own list. Nothing live is
-	// ever dropped: that would reset its stall clock and cooldowns on every check.
 	for hash := range h.tracked {
 		if !live[hash] {
 			delete(h.tracked, hash)
@@ -93,7 +88,6 @@ func (h *torrentWatcher) check(s *Snapshot) {
 	h.ctx.Heartbeat()
 }
 
-// publish hands the dashboard this fetch, with each torrent's stall time and recovery attempts.
 func (h *torrentWatcher) publish(board *qbittorrent.Board, qb *qbittorrent.Client, torrents []qbittorrent.Torrent, now float64) {
 	entries := make([]qbittorrent.Entry, 0, len(torrents))
 	for _, t := range torrents {
@@ -156,7 +150,6 @@ func (h *torrentWatcher) handleStall(t qbittorrent.Torrent, tr *trackedTorrent, 
 	}
 	duration := now - *tr.stalledSince
 	if tr.notifiedStalled && tr.recoveryAttempts >= cfg.StalledMaxRecoveryAttempts {
-		// Recovery did not help: once more time has passed, Sonarr or Radarr replace it.
 		if !tr.replaced && cfg.StalledReplace && tr.lastStalledAction != nil && now-*tr.lastStalledAction >= cfg.StalledActionCooldown {
 			tr.replaced = true
 			go h.replace(t, duration)
@@ -206,7 +199,6 @@ func (h *torrentWatcher) applyCleanup(t qbittorrent.Torrent, tr *trackedTorrent,
 	if now-tr.lastRatioAction < cfg.SeedingRatioActionCooldown {
 		return
 	}
-	// Paused downloads may be partial; never delete their files.
 	deleteFiles := cfg.SeedingRatioDeleteFiles && reason == "ratio"
 	actions := withTimeout(h.ctx, 15*time.Second, []string(nil), "torrent cleanup", func() []string { return ctx.QBittorrent.Delete(t.Hash, deleteFiles) })
 	if reason == "inactive" {
@@ -260,8 +252,6 @@ func (h *torrentWatcher) notifyProgress(t qbittorrent.Torrent, tr *trackedTorren
 	}
 }
 
-// replace has whichever of Sonarr and Radarr queued a stalled download remove it, blocklist the
-// release and search for another, and says so.
 func (h *torrentWatcher) replace(t qbittorrent.Torrent, stalled float64) {
 	cfg := h.ctx.Config()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

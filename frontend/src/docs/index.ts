@@ -1,12 +1,9 @@
-// The docs, in reading order. Titles live here (each page's own first heading must match), so the
-// finder can list them without loading every page; the pages themselves load with the Docs page.
-
 export interface DocEntry {
   slug: string;
   title: string;
   group: string;
-  summary: string; // one line, for the docs home
-  words: string; // extra search words for the finder
+  summary: string;
+  words: string;
 }
 
 export const DOC_GROUPS: { name: string; pages: DocEntry[] }[] = [

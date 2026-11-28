@@ -142,8 +142,6 @@ func TestClient(t *testing.T) {
 	}
 }
 
-// Plex sends an item's own id as "guid", a string, beside its "Guid" list; Go matches keys regardless of
-// case, so the string must not fail the library (it did: "cannot unmarshal string into ... guid").
 func TestItemsWithBothGuidKeys(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/library/sections/2/all" || r.URL.Query().Get("includeGuids") != "1" {
@@ -320,7 +318,6 @@ func TestMonitorStop(t *testing.T) {
 	if snap := m.Snapshot(false); len(snap.Streams) != 1 || snap.Streams[0].ID != "2" {
 		t.Errorf("stopped stream should leave the list: %+v", snap.Streams)
 	}
-	// The next poll no longer sees it and records it as finished.
 	f.streams = f.streams[1:]
 	m.Poll(20)
 	if snap := m.Snapshot(false); len(snap.Recent) != 1 || snap.Recent[0].Title != "A" {
@@ -355,7 +352,6 @@ func TestHistory(t *testing.T) {
 	if got[0].User != "sam" || got[0].Show != "Severance" || got[1].User != "alex" || got[1].Kind != "movie" {
 		t.Fatalf("entries with their accounts' names: %+v", got)
 	}
-	// A finished stream is announced, so it can be kept.
 	f := &fake{streams: []plex.Stream{{ID: "1", Title: "A", Kind: "movie", User: "sam", Decision: plex.Transcode, DurationMS: 5400000}}}
 	m := plex.NewMonitor(f, 10, 1)
 	m.Poll(0)
@@ -402,8 +398,6 @@ func TestTranscodeReasons(t *testing.T) {
 	}
 }
 
-// A library too big for one answer is read in pages; one that changes while it is read is an
-// error, not a list missing an item.
 func TestItemsArePaged(t *testing.T) {
 	const n = 1234
 	total, grow := n, true
@@ -419,7 +413,7 @@ func TestItemsArePaged(t *testing.T) {
 		}
 		fmt.Fprintf(w, `{"MediaContainer":{"totalSize":%d,"Metadata":[%s]}}`, total, strings.Join(items, ","))
 		if grow && start > 0 {
-			total = n + 1 // an item added after the first page
+			total = n + 1
 		}
 	}))
 	defer srv.Close()
@@ -434,8 +428,6 @@ func TestItemsArePaged(t *testing.T) {
 	}
 }
 
-// A server that ignores the paging and sends the whole library each time is read once, not
-// asked again forever, whether or not it says how many items there are.
 func TestItemsUnpagedServer(t *testing.T) {
 	const n = 700
 	for _, total := range []int{n, 0} {
@@ -457,7 +449,6 @@ func TestItemsUnpagedServer(t *testing.T) {
 	}
 }
 
-// An answer over the limit is refused as too large, not parsed cut short.
 func TestOversizedAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"MediaContainer":{"Directory":[{"title":"`))
@@ -471,8 +462,6 @@ func TestOversizedAnswer(t *testing.T) {
 	}
 }
 
-// Watch history that could not be read in full is an error: the media cleanup would take what is
-// missing as never watched.
 func TestEverWatchedReadsAllOrFails(t *testing.T) {
 	entries, total := 2500, 2500
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -490,14 +479,12 @@ func TestEverWatchedReadsAllOrFails(t *testing.T) {
 	if err != nil || len(seen) != entries || !seen["2499"] {
 		t.Fatalf("the whole history: %v %d", err, len(seen))
 	}
-	entries = 1800 // deleted while it was read
+	entries = 1800
 	if _, err := c.EverWatched(); err == nil {
 		t.Fatal("history read short should fail")
 	}
 }
 
-// A stream says what the file is, what the player is sent, which tracks play, and what hardware
-// converts it; a finished one keeps all that, with the most bandwidth it used.
 func TestStreamDetails(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"MediaContainer":{"Metadata":[
@@ -531,7 +518,6 @@ func TestStreamDetails(t *testing.T) {
 	if dune.HWDecode != "VA-API" || dune.HWEncode != "Intel (VA-API)" {
 		t.Errorf("hardware %q %q", dune.HWDecode, dune.HWEncode)
 	}
-	// Played as it is: the file, no output, and a subtitle track nobody turned on is not named.
 	if heat.Decision != plex.DirectPlay || heat.Output != nil || heat.Source == nil || heat.Source.Audio != "Dolby Digital 5.1" || heat.SubtitleTrack != "" || heat.AudioTrack != "English (AC3 5.1)" {
 		t.Errorf("direct play %+v source %+v", heat, heat.Source)
 	}
@@ -560,8 +546,6 @@ func TestFinishedStreamKeepsItsDetails(t *testing.T) {
 	}
 }
 
-// When a player restarts playback Plex opens a new session but keeps listing the old one for minutes;
-// the player must show once, as its newest session, while other players are left alone.
 func TestStalePlayerSessionIsDropped(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"MediaContainer":{"size":3,"Metadata":[

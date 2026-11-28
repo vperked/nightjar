@@ -8,8 +8,6 @@ import (
 	"nightjar/internal/kernel"
 )
 
-// warning is one repeat of a driver stuck in a loop, the way dmesg prints it: the message, then the
-// register and stack dump that comes with every repeat.
 func warning(t float64, addr string) string {
 	lines := []string{
 		"nouveau %s: timeout",
@@ -38,7 +36,7 @@ func warning(t float64, addr string) string {
 
 func TestAKernelRepeatingAWarningIsSeenAndNamed(t *testing.T) {
 	var b strings.Builder
-	for i := range 200 { // 2600 lines in a tenth of a second
+	for i := range 200 {
 		b.WriteString(warning(2062668+float64(i)*0.0005, "0000:01:00.0"))
 	}
 	f := kernel.ParseFlood([]byte(b.String()), 2062668.2)
@@ -49,7 +47,6 @@ func TestAKernelRepeatingAWarningIsSeenAndNamed(t *testing.T) {
 		t.Fatalf("it names the message, not the dump that comes with it: %q", f.Top)
 	}
 
-	// A quiet kernel: the same number of lines, over a day.
 	var q strings.Builder
 	for i := range 2000 {
 		fmt.Fprintf(&q, "[%12.6f] usb 1-%d: new high-speed USB device number %d\n", float64(i)*43.2, i%4, i)
@@ -58,12 +55,9 @@ func TestAKernelRepeatingAWarningIsSeenAndNamed(t *testing.T) {
 		t.Fatalf("a quiet kernel is not a flood: %+v", f)
 	}
 
-	// The same flood, over two minutes ago: the kernel went quiet since, so it is not flooding now
-	// (and the journal's crash checks, skipped during a flood, run again).
 	if f := kernel.ParseFlood([]byte(b.String()), 2062668+130); f != nil {
 		t.Fatalf("an old flood is still a flood: %+v", f)
 	}
-	// Without the time, measured to the newest message, as before.
 	if f := kernel.ParseFlood([]byte(b.String()), 0); f == nil {
 		t.Fatal("a flood without the time")
 	}

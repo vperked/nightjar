@@ -24,11 +24,9 @@ const RANGES = [
 
 const ms = (v: number) => `${Math.round(v)}ms`;
 
-// shortTime reads like "Nov 2, 10:56 AM" in the browser's own language.
 const shortTime = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const clockTime = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-// span reads like "Nov 2, 10:27 – 10:49 PM", naming the day twice only when it changes.
 function span(from: number, to: number): string {
   if (from === to) return shortTime(from);
   const sameDay = new Date(from * 1000).toDateString() === new Date(to * 1000).toDateString();
@@ -37,8 +35,6 @@ function span(from: number, to: number): string {
 
 type Outage = { from: number; to: number; fails: number; detail: string };
 
-// outages folds failed checks in a row with the same reason into one, so a long outage reads as
-// one line rather than a page of identical ones. A passing check in between starts a new one.
 function outages(points: HistoryPoint[]): Outage[] {
   const out: Outage[] = [];
   let open: Outage | undefined;
@@ -67,8 +63,6 @@ export function ServiceDetail() {
   const history = usePoll(fetchHistory, 30000, true, `history:${name}:${hours}`);
   const now = useNow(5000);
 
-  // Until the new range (or check) answers, the points in hand are another range's: none rather
-  // than the old ones counted under the new label.
   const loadingHistory = !history.data || history.stale;
   const points = useMemo(() => (history.stale ? [] : (history.data?.points ?? [])), [history.data, history.stale]);
   const series = useMemo(() => [{ label: 'Response time', color: 'var(--series-1)', points: points.map((p) => ({ t: p.ts, v: p.latency_ms })) }], [points]);
@@ -86,7 +80,6 @@ export function ServiceDetail() {
   const notify = useToast();
   const canEdit = useCanEdit();
 
-  // act runs a change to this check, then refreshes the shared services poll.
   const act = async (change: (spec: CheckSpec) => Promise<void>) => {
     try {
       const spec = (await api.checks()).checks.find((c) => c.name === name);

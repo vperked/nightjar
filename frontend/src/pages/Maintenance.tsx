@@ -13,14 +13,10 @@ import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 import { IncidentsTabs } from './Incidents';
 
-// Planned downtime. While a window is on, the checks it covers do not run: no alerts, no repairs,
-// and nothing against their uptime. A window over everything also holds back every other alert.
-
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const stamp = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
-// local is a unix time as a datetime-local input's value, and back.
 const local = (ts?: number) => {
   if (!ts) return '';
   const d = new Date(ts * 1000);
@@ -44,8 +40,6 @@ function blank(): MaintenanceWindow {
 function WindowForm({ initial, onDone }: { initial: MaintenanceWindow; onDone: (saved: boolean) => void }) {
   const [w, setW] = useState(initial);
   const [error, setError] = useState('');
-  // While a save is out, the button is off and a second submit (a double click) does nothing,
-  // so one click adds one window.
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const checks = useServices().data?.services.map((s) => s.name) ?? [];
@@ -121,7 +115,6 @@ function WindowForm({ initial, onDone }: { initial: MaintenanceWindow; onDone: (
               <label>
                 to <input className="field short" type="time" aria-label="To" value={w.to ?? ''} onChange={(e) => set({ to: e.target.value })} />
               </label>
-              {/* Weekly windows follow the server's clock, which may not be this browser's. */}
               <ServerTime from={w.from} to={w.to} days={w.days} />
             </div>
           ) : (
@@ -135,7 +128,6 @@ function WindowForm({ initial, onDone }: { initial: MaintenanceWindow; onDone: (
               {w.start && w.end && w.end > w.start && (
                 <span className="form-help">
                   {formatDuration(w.end - w.start)}
-                  {/* A one-off window is set in the browser's time; said only where the server's differs. */}
                   {zone?.shift ? ` · your time (${browserZone()})` : ''}
                 </span>
               )}
@@ -223,8 +215,6 @@ export function MaintenancePage() {
       </div>
       {canEdit && editing && (
         <WindowForm
-          // Keyed so Edit on another window while the form is open starts it afresh;
-          // the form holds its own copy and would otherwise save over the first one.
           key={editing.id || 'new'}
           initial={editing}
           onDone={(saved) => {
@@ -257,7 +247,6 @@ export function MaintenancePage() {
                     <strong>{w.title}</strong>
                     <span className="maint-meta">
                       {describe(w)}
-                      {/* A weekly window is on the server's clock: where this browser's differs, both are given. */}
                       {w.days?.length && zone?.shift ? ` server time (${inYourTime(w.from ?? '', w.to ?? '', zone.shift, w.days)} your time)` : ''} ·{' '}
                       {w.checks.length ? w.checks.join(', ') : 'everything'}
                       {w.public ? ' · on the status page' : ''}

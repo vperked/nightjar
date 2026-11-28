@@ -77,8 +77,6 @@ type diskCleanup struct {
 	lastCleanup float64
 }
 
-// rootPercent is how full the root filesystem is. What disk cleanup frees (logs, temporary files,
-// caches) lives there, so another disk filling up, or the total across disks, must not set it off.
 func rootPercent(s *Snapshot) float64 {
 	for _, p := range s.Partitions {
 		if p.Mountpoint == "/" {
@@ -91,9 +89,6 @@ func rootPercent(s *Snapshot) float64 {
 	return 0
 }
 
-// logsPercent is how full the filesystem holding the logs is. Emptying logs frees space only there,
-// so that is what must set it off: with /var/log on a partition of its own, a full root is not
-// helped by emptying it, and a full log partition is, whatever root says.
 func logsPercent(ctx *Context, s *Snapshot) float64 {
 	dir := "/var/log"
 	if ctx.Cleaner != nil && ctx.Cleaner.Logs != nil && ctx.Cleaner.Logs.LogDir != "" {
@@ -137,9 +132,6 @@ func (h *diskCleanup) check(s *Snapshot) {
 	}
 }
 
-// cleanLogs is the log step for a filling log partition: at DISK_CLEANUP_THRESHOLD it removes
-// rotated archives only, and only at DISK_AGGRESSIVE_CLEANUP_THRESHOLD does it empty the logs
-// themselves, as the settings say.
 func (h *diskCleanup) cleanLogs(s *Snapshot, percent float64) {
 	ctx := h.ctx
 	aggressive := percent >= ctx.Cfg.DiskAggressiveCleanupThreshold
@@ -162,8 +154,6 @@ func (h *diskCleanup) cleanLogs(s *Snapshot, percent float64) {
 	h.lastCleanup = s.Now
 }
 
-// notify sends what a cleanup did through the alert gate under key, so a disk that stays full
-// does not repeat it on every run (every interval seconds) but backs off like any other alert.
 func (h handler) notify(key string, now, interval float64, sev discord.Severity, title, desc string, fields []discord.Field, footer string) {
 	ctx := h.ctx
 	h.raiseAlertEvery(key, now, interval, title, ctx.DiskWebhook, func() bool {
@@ -236,21 +226,14 @@ func (h diskAlerts) gateOK(key string, now float64) bool {
 	return true
 }
 
-// largestBudget is the longest an alert waits for the largest directories on its disk; the alert
-// goes without them after that. It runs inside the loop, so it stays short.
 const largestBudget = 10 * time.Second
 
-// largest sizes the biggest directories inside path for an alert, within largestBudget in all: one
-// slow subdirectory after another (or a hung network mount) must not hold up the loop for long.
-// LargestSubdirs stops itself after twice perDir, so nothing is left running much past that.
 func (h handler) largest(path string, limit int, perDir time.Duration) []cleanup.DirEntry {
 	return withTimeout(h.ctx, largestBudget, []cleanup.DirEntry(nil), "sizing the largest directories in "+path, func() []cleanup.DirEntry {
 		return cleanup.LargestSubdirs(path, limit, perDir)
 	})
 }
 
-// alertPartitions alerts on each partition past the threshold, when partitions are watched one by
-// one; otherwise alertTotal alerts on the total across disks.
 func (h diskAlerts) alertPartitions(s *Snapshot) {
 	cfg, ctx := h.ctx.Cfg, h.ctx
 	if !cfg.MonitorIndividualPartitions {
@@ -318,7 +301,6 @@ func (h *partitionMaintenance) maintain(p collect.Partition, now float64) {
 	since := now - h.lastCleanup[key]
 	switch {
 	case key == "/":
-		// diskCleanup looks after the root filesystem every cycle.
 	case p.Percent >= cfg.DiskEmergencyThreshold:
 		if since >= diskEmergencyCooldown {
 			h.emergency(p, now)
@@ -326,13 +308,11 @@ func (h *partitionMaintenance) maintain(p collect.Partition, now float64) {
 	case p.Percent >= cfg.DiskCleanupThreshold && since >= diskCleanupCooldownNormal:
 		h.routine(p, now)
 	}
-	// Past DiskThreshold, alertPartitions has already alerted.
 	if p.Percent < cfg.DiskThreshold && p.Percent >= cfg.DiskEarlyWarningThreshold {
 		h.earlyWarning(p, now)
 	}
 }
 
-// run runs one partition's cleanup; ran is false when it was skipped for one still going.
 func (h *partitionMaintenance) run(name string, fn func() cleanup.Stats) (st cleanup.Stats, ran bool) {
 	h.ctx.Heartbeat()
 	st, ran = cleanupStep(h.handler, 5*time.Minute, cleanup.Stats{Errors: []string{"cleanup timed out"}}, name, fn)

@@ -12,7 +12,6 @@ describe('usePoll stale', () => {
     expect(result.current.stale).toBe(false);
 
     rerender({ f: month });
-    // Stale from the very render the range changes, so nothing is drawn under the wrong label.
     expect(result.current.data).toBe('7d');
     expect(result.current.stale).toBe(true);
 

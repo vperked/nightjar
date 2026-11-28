@@ -5,8 +5,6 @@ import { ServicesProvider } from '../src/api/ServicesContext';
 import { ToastProvider } from '../src/components/Toasts';
 import { ServerDetail } from '../src/pages/Servers';
 
-// A plain-HTTP agent's token has crossed the network; moving it to HTTPS takes a new one.
-
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 afterEach(() => {

@@ -8,10 +8,6 @@ import (
 	"nightjar/internal/setup"
 )
 
-// The setup guide: what is set up, and what was found on this machine.
-
-// resolveDetected swaps the "use Plex's own token" marker for the token itself, read on the server
-// so it never travels to the browser.
 func resolveDetected(values map[string]string) error {
 	if values["PLEX_TOKEN"] == setup.DetectedToken {
 		token := setup.PlexToken()
@@ -23,7 +19,6 @@ func resolveDetected(values map[string]string) error {
 	return nil
 }
 
-// setupStatus says what is set up and what the monitor found on this machine to offer.
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := s.ctx.Config()
 	channels := []string{}

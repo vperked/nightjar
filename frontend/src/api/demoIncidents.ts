@@ -18,9 +18,6 @@ import type {
   WeeklyReport,
 } from './types';
 
-// The demo's incidents, repairs and heartbeat: one open incident, and four over the last ten days
-// that show each kind of cause Nightjar finds. Times are relative to now.
-
 const now = () => Date.now() / 1000;
 const MIN = 60;
 const HOUR = 3600;
@@ -30,8 +27,6 @@ let nextID = 9000;
 
 type Ev = [offset: number, role: IncidentEvent['role'], severity: IncidentEvent['severity'], area: string, title: string, body?: string, subject?: string];
 
-// readings draws the machine's minutes from half an hour before to ten minutes after, shaped by
-// what happened: memory filling, the processor busy, or a disk near full.
 function readings(start: number, end: number, shape: 'memory' | 'cpu' | 'disk' | 'calm') {
   const out: Incident['series'] = [];
   for (let t = Math.floor((start - 30 * MIN) / 60) * 60; t <= end + 10 * MIN; t += 60) {
@@ -81,7 +76,6 @@ function incident(
   };
 }
 
-// Feedback, notices and maintenance windows last as long as the tab, as the demo's checks do.
 function kept<T>(key: string): Map<string, T> {
   try {
     return new Map(Object.entries(JSON.parse(sessionStorage.getItem(key) ?? '{}')));
@@ -92,16 +86,12 @@ function kept<T>(key: string): Map<string, T> {
 function keep<T>(key: string, m: Map<string, T>) {
   try {
     sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(m)));
-  } catch {
-    // Storage unavailable: it lasts until the page reloads.
-  }
+  } catch {}
 }
 const feedback = kept<IncidentFeedback>('nightjar.demo.feedback');
 const notices = kept<IncidentNotice>('nightjar.demo.notices');
-// Incidents are rebuilt on every request, so their feedback and notices are kept by start.
 const keyOf = (i: Incident) => String(Math.round(i.started / 60));
 
-// draft words an incident for visitors, as the backend does.
 function draft(i: Incident): IncidentNotice | null {
   const names = i.affected.filter((a) => a.kind === 'check').map((a) => (a.label === 'plex' ? 'Movies & TV' : a.label === 'nas-backup' ? 'Backups' : a.label));
   if (!names.length) return null;
@@ -233,8 +223,6 @@ export function demoIncidents(days: number): Incident[] {
   return list.filter((i) => i.started >= t - days * DAY).map((i) => ({ ...i, feedback: feedback.get(keyOf(i)) ?? null, notice: notices.get(keyOf(i)) ?? null, draft: draft(i) }));
 }
 
-// ---------- repairs ----------
-
 const repairs: RepairAttempt[] = [];
 
 function seedRepairs() {
@@ -294,9 +282,6 @@ export function demoRepairNow(spec: CheckSpec): RepairAttempt {
   return rec;
 }
 
-// ---------- the heartbeat ----------
-
-// demoPings: the nightly backup ran at 03:00 today and took 14 minutes.
 export function demoPings(): Pings {
   const start = new Date();
   start.setHours(3, 0, 0, 0);
@@ -311,8 +296,6 @@ export function demoHeartbeatDetail(): string {
   const h = Math.floor((now() - p.ok) / HOUR);
   return `last ran ${h ? `${h}h` : `${Math.floor((now() - p.ok) / 60)} min`} ago; next run ${next}`;
 }
-
-// ---------- maintenance ----------
 
 let windows: MaintenanceWindow[] | null = null;
 
@@ -338,7 +321,6 @@ function seedWindows(): MaintenanceWindow[] {
   return windows;
 }
 
-// occurrence is a window's current or next time, as the backend works it out.
 function occurrence(w: MaintenanceWindow, t: number): { start: number; end: number } | null {
   if (!w.days?.length) return (w.end ?? 0) > t ? { start: w.start ?? 0, end: w.end ?? 0 } : null;
   const [fh, fm] = (w.from ?? '00:00').split(':').map(Number);
@@ -406,8 +388,6 @@ export function demoPublicMaintenance() {
     }));
 }
 
-// ---------- Docker ----------
-
 export const demoContainers: Container[] = [
   { name: 'bazarr', image: 'lscr.io/linuxserver/bazarr', state: 'running', status: 'Up 21 minutes (unhealthy)', health: 'unhealthy' },
   { name: 'prowlarr', image: 'lscr.io/linuxserver/prowlarr', state: 'running', status: 'Up 3 days', health: undefined },
@@ -415,8 +395,6 @@ export const demoContainers: Container[] = [
   { name: 'sonarr', image: 'lscr.io/linuxserver/sonarr', state: 'running', status: 'Up 3 days (healthy)', health: 'healthy' },
   { name: 'unpackerr', image: 'golift/unpackerr', state: 'exited', status: 'Exited (0) 2 days ago' },
 ];
-
-// ---------- the weekly report ----------
 
 export function demoReport(checks: { name: string; uptime_7d: number | null }[]): WeeklyReport {
   const t = now();
@@ -448,9 +426,6 @@ export function demoReport(checks: { name: string; uptime_7d: number | null }[])
   };
 }
 
-// ---------- Plex ----------
-
-// demoPlexStats is a household's week or month on Plex.
 export function demoPlexStats(days: number): PlexStats {
   const t = now();
   const k = days / 7;
@@ -507,8 +482,6 @@ export function demoPlexStats(days: number): PlexStats {
     ],
   };
 }
-
-// ---------- the media cleanup ----------
 
 const GB = 1024 ** 3;
 let cleanup: CleanupView | null = null;
@@ -600,8 +573,6 @@ export function demoCleanupScan(): CleanupView {
   keepCleanup();
   return v;
 }
-
-// ---------- the activity log and two-factor sign-in ----------
 
 export function demoActivity(): ActivityEntry[] {
   const t = now();

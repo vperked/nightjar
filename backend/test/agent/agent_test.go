@@ -50,7 +50,6 @@ func TestReadingsNeedTheToken(t *testing.T) {
 	if r.Version != agent.Version || r.Agent != "test" || r.CPU.Count == 0 || r.Memory.Total == 0 || r.System.Hostname == "" {
 		t.Fatalf("readings: %+v", r)
 	}
-	// Lists are never null, so the dashboard can map over them.
 	for _, list := range []string{`"fans":null`, `"disks":null`, `"drives":null`} {
 		if strings.Contains(rec.Body.String(), list) {
 			t.Errorf("%s in %s", list, rec.Body.String())
@@ -91,7 +90,6 @@ func TestInstallChecksItsInputFirst(t *testing.T) {
 		}
 	}
 	unit := agent.Unit()
-	// It runs from its state folder, the one place it may write, so it can replace itself.
 	for _, want := range []string{"ExecStart=" + agent.ExePath, "StateDirectory=nightjar-agent", "EnvironmentFile=" + agent.EnvPath, "ProtectSystem=strict", "NoNewPrivileges=true"} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("the unit should have %q", want)
@@ -99,9 +97,6 @@ func TestInstallChecksItsInputFirst(t *testing.T) {
 	}
 }
 
-// A plain-HTTP agent's token has crossed the network, and over HTTPS the token is the agent's key:
-// moving it to HTTPS takes a new token, and asking for HTTPS without one says so instead of quietly
-// staying on plain HTTP.
 func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 	const old, fresh = "the-old-plain-token-0123456789", "a-fresh-token-for-https-0123456789"
 	plainAgent := agent.Settings{Listen: ":9101", Token: old, Plain: true}
@@ -129,7 +124,6 @@ func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 	}
 }
 
-// Connections that idle or crawl are let go, so a pile of them cannot fill the agent's memory.
 func TestTheAgentsServerLetsIdleConnectionsGo(t *testing.T) {
 	srv := agent.NewHTTPServer(http.NotFoundHandler())
 	if srv.IdleTimeout <= 0 || srv.ReadTimeout <= 0 || srv.ReadHeaderTimeout <= 0 || srv.WriteTimeout <= 0 {
@@ -154,7 +148,7 @@ func TestTheAgentServesHTTPSWithTheKeyItsTokenGives(t *testing.T) {
 	}
 	var resp *http.Response
 	var err error
-	for range 50 { // the listener and the first sample take a moment
+	for range 50 {
 		if resp, err = get(token); err == nil && resp.StatusCode == http.StatusOK {
 			break
 		}
@@ -216,7 +210,6 @@ func TestTheDashboardManagesTheFirewall(t *testing.T) {
 		t.Fatalf("view: %d %s", rec.Code, rec.Body)
 	}
 
-	// A rule goes in; one that would cut off the dashboard asking does not.
 	if rec := call(h, "POST", agent.FirewallPath+"/rules", `{"action": "block", "port": "9101"}`, token); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "the dashboard") {
 		t.Fatalf("cutting off the dashboard: %d %s", rec.Code, rec.Body)
 	}
@@ -228,12 +221,10 @@ func TestTheDashboardManagesTheFirewall(t *testing.T) {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 	}
 
-	// Unblocking lifts the defense's block.
 	if rec := call(h, "DELETE", agent.BlockedPath+"/203.0.113.7", "", token); rec.Code != http.StatusOK || len(d.View().Blocked) != 0 {
 		t.Fatalf("unblock: %d %s", rec.Code, rec.Body)
 	}
 
-	// Over plain HTTP it shows the firewall but changes nothing.
 	plain := agent.Handler(s, token, nil, false)
 	if rec := call(plain, "GET", agent.FirewallPath, "", token); rec.Code != http.StatusOK {
 		t.Fatalf("plain view: %d", rec.Code)
@@ -241,7 +232,6 @@ func TestTheDashboardManagesTheFirewall(t *testing.T) {
 	if rec := call(plain, "POST", agent.FirewallPath+"/rules", `{"action": "block", "source": "198.51.100.9"}`, token); rec.Code != http.StatusForbidden {
 		t.Fatalf("plain change: %d", rec.Code)
 	}
-	// An agent without a firewall to manage says so.
 	if rec := call(agent.Handler(agent.NewSampler("test"), token, nil, true), "GET", agent.FirewallPath, "", token); rec.Code != http.StatusNotFound {
 		t.Fatalf("no firewall: %d", rec.Code)
 	}

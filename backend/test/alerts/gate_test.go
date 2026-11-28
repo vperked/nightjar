@@ -113,7 +113,6 @@ func TestPruneIsSafeWhileGatesAreInUse(t *testing.T) {
 }
 
 func TestSlowConditionStaysOneEpisode(t *testing.T) {
-	// Looked at every 600s, past the 300s recovery: each look must not start a new episode.
 	s := alerts.NewGates(300, 3600, 2, 300)
 	var sent []float64
 	for now := 0.0; now <= 3000; now += 600 {
@@ -124,7 +123,6 @@ func TestSlowConditionStaysOneEpisode(t *testing.T) {
 	if want := []float64{0, 600, 1200, 2400}; fmt.Sprint(sent) != fmt.Sprint(want) {
 		t.Fatalf("alerted at %v, want the backoff's %v", sent, want)
 	}
-	// A condition looked at every cycle still ends its episode after the recovery period.
 	if !s.Get("cpu", 0).Allow(0) || s.Get("cpu", 100).Allow(100) || !s.Get("cpu", 500).Allow(500) {
 		t.Fatal("a per-cycle gate ends its episode after 300s without a report")
 	}
@@ -133,7 +131,6 @@ func TestSlowConditionStaysOneEpisode(t *testing.T) {
 func TestSetRecoveryFollowsTheCheckInterval(t *testing.T) {
 	s := alerts.NewGates(600, 3600, 2, 300)
 	s.Get("cpu", 0).Allow(0)
-	// The check interval was raised to 400s: cycles are now further apart than the old recovery.
 	s.SetRecovery(1200)
 	if s.Get("cpu", 400).Allow(400) {
 		t.Fatal("the next cycle's report is the same episode, still in its cooldown")
@@ -148,7 +145,6 @@ func TestClearEndsTheEpisode(t *testing.T) {
 	for now := 0.0; now <= 3000; now += 600 {
 		s.GetEvery("service:api", now, 600).Allow(now)
 	}
-	// Recovered, then down again well inside three intervals of the last report.
 	s.Clear("service:api")
 	if !s.GetEvery("service:api", 3300, 600).Allow(3300) {
 		t.Fatal("a new outage after a recovery alerts at once")
@@ -156,5 +152,5 @@ func TestClearEndsTheEpisode(t *testing.T) {
 	if s.GetEvery("service:api", 3400, 600).Allow(3400) {
 		t.Fatal("the new outage still backs off")
 	}
-	s.Clear("never-seen") // a no-op
+	s.Clear("never-seen")
 }

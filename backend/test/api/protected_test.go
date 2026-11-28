@@ -19,8 +19,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// public are the routes anyone may call: the page's own config, health, the status page, signing in,
-// and the endpoints with their own credential (a heartbeat's token, Discord's signature).
 var public = map[string]bool{
 	"GET /health":                true,
 	"GET /api/config":            true,
@@ -31,7 +29,6 @@ var public = map[string]bool{
 	"POST /discord/interactions": true,
 }
 
-// Every route the server has, read from its source, so a new one cannot be added unguarded.
 func routes(t *testing.T) []string {
 	src, err := os.ReadFile("../../internal/api/server.go")
 	if err != nil {
@@ -81,7 +78,6 @@ func TestEveryRouteButThePublicOnesNeedsSigningIn(t *testing.T) {
 		t.Fatalf("checked only %d routes", checked)
 	}
 
-	// A wrong API token is turned away, and guessing is soon locked out.
 	codes := map[int]int{}
 	for range 12 {
 		req := httptest.NewRequest(http.MethodGet, "/api/services", nil)

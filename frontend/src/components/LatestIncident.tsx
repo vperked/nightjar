@@ -5,7 +5,6 @@ import { formatAgo, formatDuration } from '../format';
 import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 
-// LatestIncident is the overview's line about the newest incident of the last three days.
 export function LatestIncident() {
   const fetch = useCallback(() => api.incidents(3), []);
   const { data } = usePoll(fetch, 60000, true, 'incidents:3');
@@ -13,7 +12,6 @@ export function LatestIncident() {
   const inc = data?.incidents[0];
   if (!inc) return null;
   const ongoing = inc.ended === null;
-  // Whole minutes, as the line moves on only every half minute: seconds would jump by 30 at a time.
   const lasted = now - inc.started;
   const sofar = lasted < 60 ? 'under a minute so far' : `${formatDuration(Math.floor(lasted / 60) * 60)} so far`;
   return (

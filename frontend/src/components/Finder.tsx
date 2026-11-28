@@ -8,18 +8,14 @@ import { DOCS } from '../docs';
 import { useDialog } from '../hooks/useDialog';
 import { useToast } from './Toasts';
 
-// The finder (Ctrl+K, ⌘K or /) jumps anywhere: a page, an uptime check, a system service, a
-// setting, or a common action, by typing a few letters of it.
-
 interface Item {
   kind: 'Page' | 'Check' | 'Service' | 'Setting' | 'Action' | 'Help';
   label: string;
   hint?: string;
-  words: string; // what the query matches, lower-cased
+  words: string;
   run: () => void;
 }
 
-// match keeps items containing every word of the query, best matches (label starts with it) first.
 function match(items: Item[], query: string): Item[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return items.filter((i) => i.kind === 'Page' || i.kind === 'Action');
@@ -65,17 +61,13 @@ export function Finder({ onToggleTheme }: { onToggleTheme: () => void }) {
   const [units, setUnits] = useState<Unit[]>([]);
   const [settings, setSettings] = useState<SettingsResponse>();
   const input = useRef<HTMLInputElement>(null);
-  // Focus starts in the search box (its first control), Tab stays in the finder, and closing it
-  // puts focus back where it was.
   const box = useRef<HTMLDivElement>(null);
   useDialog(box, open);
   const navigate = useNavigate();
   const notify = useToast();
   const { data: checks } = useServices();
-  // A viewer gets no actions that change things, and no settings, which are the admin's.
   const canEdit = useCanEdit();
 
-  // Ctrl+K / ⌘K anywhere, or / when not typing in a field.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName));
@@ -93,7 +85,6 @@ export function Finder({ onToggleTheme }: { onToggleTheme: () => void }) {
     };
   }, []);
 
-  // Services and settings are fetched when the finder opens, not on every page.
   useEffect(() => {
     if (!open) return;
     setQuery('');
@@ -103,9 +94,8 @@ export function Finder({ onToggleTheme }: { onToggleTheme: () => void }) {
       () => undefined,
     );
     if (!settings && canEdit) api.settings().then(setSettings, () => undefined);
-  }, [open]); // only on opening: settings arriving later must not clear what was typed
+  }, [open]);
 
-  // Worked out only while open: closed, the checks' poll would rebuild the list for nobody.
   const items = useMemo<Item[]>(() => {
     if (!open) return [];
     const go = (to: string) => () => navigate(to);
@@ -168,7 +158,6 @@ export function Finder({ onToggleTheme }: { onToggleTheme: () => void }) {
       e.preventDefault();
       choose(shown[active]);
     } else if (e.key === 'Escape') {
-      // Escape closes only the finder, not a sheet or menu open underneath it.
       e.preventDefault();
       e.stopPropagation();
       setOpen(false);
@@ -237,8 +226,6 @@ export const SearchIcon = () => (
   </svg>
 );
 
-// shortcutLabel is the finder's shortcut as this keyboard writes it.
 export const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
-// openFinder lets buttons elsewhere open it.
 export const openFinder = () => window.dispatchEvent(new Event('open-finder'));

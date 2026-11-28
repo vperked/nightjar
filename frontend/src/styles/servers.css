@@ -1,5 +1,3 @@
-/* Servers: other machines watched through their agents, the add-server sheet and one server's page. */
-
 .host-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -149,8 +147,6 @@
   color: var(--ink-2);
 }
 
-/* ---------- adding a server ---------- */
-
 .add-steps {
   display: grid;
   gap: 16px;
@@ -238,7 +234,6 @@
   width: 100%;
 }
 
-/* How to watch it: two cards to choose between. */
 .add-how {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -284,8 +279,6 @@
 .host-metrics.check {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
-
-/* ---------- one server ---------- */
 
 .host-net {
   display: flex;
@@ -342,7 +335,6 @@
   }
 }
 
-/* SSH: a login Nightjar keeps for a server, and what it can do with it. */
 .ssh-new-key {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -467,7 +459,6 @@
   cursor: default;
 }
 
-/* How the key gets onto the server, asked once the key is chosen. */
 .ssh-place {
   display: grid;
   gap: 8px;
@@ -488,13 +479,11 @@
 .ssh-place .form-help {
   margin: 0;
 }
-/* A server's host key, to compare on the server before the password goes to it. */
 .ssh-host-key p {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-/* Whether the saved login works, from the last time it was used. */
 .ssh-status {
   --tone: var(--ink-3);
   display: grid;
@@ -571,7 +560,6 @@
   }
 }
 
-/* Choosing servers to act on together. */
 .page-actions {
   display: flex;
   flex-wrap: wrap;
@@ -609,7 +597,6 @@ main.choosing-servers {
   margin-top: 12px;
 }
 
-/* Each server's outcome of the last thing done to several at once. */
 .bulk-results {
   margin-bottom: 16px;
 }
@@ -688,7 +675,6 @@ main.choosing-servers {
 .host-select + .min0 {
   flex: 1;
 }
-/* On a phone the servers' actions wrap under the count rather than scroll out of sight. */
 @media (max-width: 640px) {
   .bulk-bar.servers-bar {
     left: 12px;
@@ -716,16 +702,12 @@ main.choosing-servers {
   }
 }
 
-/* ---------- A server's page ---------- */
-
-/* Shortcuts beside Mute: its firewall, and down to managing it. */
 .server-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
-/* Each core's figure under its bar, spread as the bars are. */
 .core-figures {
   display: flex;
   gap: 4px;
@@ -739,7 +721,6 @@ main.choosing-servers {
   min-width: 0;
   text-align: center;
 }
-/* Managing the server, under what it reports: how it is reached, and logging in, side by side. */
 .server-manage {
   margin-top: 34px;
   padding-top: 18px;
@@ -770,8 +751,6 @@ main.choosing-servers {
   }
 }
 
-/* Firewall… for the selected servers: what to add, as the firewall's own choice cards, then a rule's
-   fields in one row (wrapping on a phone). */
 .bulk-firewall {
   display: grid;
   gap: 12px;
@@ -800,7 +779,6 @@ main.choosing-servers {
   flex: 1 1 140px;
   min-width: 0;
 }
-/* The two menus take the width of their words; the address and port share the rest. */
 .bulk-fw-rule > select.field {
   flex: 0 0 auto;
   width: auto;
@@ -823,4 +801,198 @@ main.choosing-servers {
 .bulk-fw-foot p {
   margin: 0;
   flex: 1 1 240px;
+}
+
+.ssh-status.agent-recovery.warn {
+  --tone: var(--warn-mark);
+}
+.ssh-status.agent-recovery.busy {
+  --tone: var(--ink-2);
+}
+.ssh-status.agent-recovery.busy .ssh-status-mark {
+  animation: ssh-pulse 1s ease-in-out infinite alternate;
+}
+.agent-log summary {
+  cursor: pointer;
+}
+.agent-log pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink-2);
+}
+
+.vnc-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+}
+.vnc-port {
+  display: grid;
+  gap: 4px;
+}
+.vnc-port .field {
+  width: 96px;
+}
+.vnc-found {
+  display: flex;
+  gap: 4px;
+}
+.vnc-help {
+  flex-basis: 100%;
+  margin: 0;
+}
+.btn-quiet.on {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.vnc {
+  display: grid;
+  gap: 8px;
+  margin: 24px 0;
+  padding: 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color var(--dur-quick) var(--ease-out);
+}
+.vnc.bell {
+  border-color: var(--warn-mark);
+}
+.vnc:fullscreen {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  grid-template-rows: auto auto 1fr;
+  background: var(--bg);
+}
+.vnc-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-width: 0;
+}
+.vnc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  --tone: var(--ink-3);
+}
+.vnc-state.connected {
+  --tone: var(--good-mark);
+}
+.vnc-state.password {
+  --tone: var(--warn-mark);
+}
+.vnc-state.closed {
+  --tone: var(--crit-mark);
+}
+.vnc-state.connecting .vnc-dot {
+  animation: ssh-pulse 1s ease-in-out infinite alternate;
+}
+.vnc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--tone);
+}
+.vnc-title {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 13px;
+}
+.vnc-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.vnc-clip {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+.vnc-clip label {
+  display: grid;
+  gap: 4px;
+}
+.vnc-clip textarea {
+  resize: vertical;
+  font-size: 12.5px;
+}
+.vnc-clip-actions {
+  display: grid;
+  gap: 4px;
+}
+@media (max-width: 720px) {
+  .vnc-clip {
+    grid-template-columns: 1fr;
+  }
+}
+.vnc-screen {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: #000;
+}
+.vnc-screen canvas {
+  display: block;
+  outline: none;
+  touch-action: none;
+}
+.vnc-screen canvas:focus-visible {
+  box-shadow: 0 0 0 2px var(--rule-strong);
+}
+.vnc-screen canvas.idle {
+  opacity: 0.35;
+}
+.vnc-screen.fit canvas {
+  max-width: 100%;
+  max-height: 78vh;
+  object-fit: contain;
+}
+.vnc:fullscreen .vnc-screen.fit canvas {
+  max-height: calc(100vh - 70px);
+}
+.vnc-over {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(380px, calc(100% - 32px));
+  height: fit-content;
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+}
+.vnc-over.quiet {
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: center;
+}
+.vnc-over-head {
+  font-weight: 600;
+}
+.vnc-why {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }

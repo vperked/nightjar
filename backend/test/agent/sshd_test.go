@@ -50,7 +50,6 @@ func TestTheDashboardManagesSSHLoginsOverHTTPSOnly(t *testing.T) {
 	if rec := call(h, "PUT", agent.SSHDPath+"/keys-only", `{"on": true, "user": "root"}`, token); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "no account") {
 		t.Fatalf("refused: %d %s", rec.Code, rec.Body)
 	}
-	// Over plain HTTP it shows the logins but changes nothing.
 	plain := agent.Handler(s, token, nil, false)
 	if rec := call(plain, "GET", agent.SSHDPath, "", token); rec.Code != http.StatusOK {
 		t.Fatalf("plain view: %d", rec.Code)
@@ -59,7 +58,6 @@ func TestTheDashboardManagesSSHLoginsOverHTTPSOnly(t *testing.T) {
 	if rec := call(plain, "PUT", agent.SSHDPath+"/keys-only", `{"on": false}`, token); rec.Code != http.StatusForbidden || len(ran) != 0 {
 		t.Fatalf("plain change: %d %v", rec.Code, ran)
 	}
-	// An agent without SSH logins to manage says so.
 	if rec := call(agent.Handler(agent.NewSampler("test"), token, nil, true), "GET", agent.SSHDPath, "", token); rec.Code != http.StatusNotFound {
 		t.Fatalf("no manager: %d", rec.Code)
 	}

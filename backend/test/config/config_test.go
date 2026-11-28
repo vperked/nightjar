@@ -134,7 +134,6 @@ func TestEveryFieldIsDescribed(t *testing.T) {
 
 func TestLoadDefaultsAreConsistent(t *testing.T) {
 	s := config.LoadFrom(os.LookupEnv)
-	// The documented defaults must survive cross-validation unchanged.
 	if s.DiskThreshold != 80 || s.DiskEarlyWarningThreshold != 75 || s.DiskCleanupThreshold != 85 ||
 		s.DiskAggressiveCleanupThreshold != 92 || s.DiskEmergencyThreshold != 95 {
 		t.Fatalf("disk thresholds changed: %+v", s)
@@ -204,7 +203,6 @@ func TestLiveAndEssentialFlags(t *testing.T) {
 			advanced++
 		}
 	}
-	// The lists are by key; a typo would silently leave a setting needing a restart or folded away.
 	for _, k := range []string{"CPU_THRESHOLD", "SEEDING_RATIO_LIMIT", "STATUS_PAGE_TITLE", "UPDATES_WINDOW_END"} {
 		if !liveKeys[k] {
 			t.Errorf("%s should be a live setting", k)
@@ -228,7 +226,6 @@ func TestEnvironLeavesOutSecrets(t *testing.T) {
 	}
 }
 
-// A short API token is easy to guess, so it is not taken; a long one is.
 func TestShortAuthTokenIsIgnored(t *testing.T) {
 	short := config.LoadFrom(config.MapLookup(map[string]string{"WEB_AUTH_TOKEN": "t0ken"}))
 	if short.WebAuthToken != "" {

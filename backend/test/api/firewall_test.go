@@ -54,7 +54,6 @@ func TestThisMachinesWholeFirewallIsManagedFromTheDashboard(t *testing.T) {
 	if code != http.StatusOK || v.Firewall.Rules[0].Source != "203.0.113.0/24" {
 		t.Fatalf("a block goes before the allow: %d %+v", code, v.Firewall.Rules)
 	}
-	// The browser asking must keep reaching the dashboard.
 	if code, v := call("POST", "/api/firewall/rules", `{"action":"block","source":"198.51.100.0/24"}`); code != 422 || !strings.Contains(v.Error, "cut off you") {
 		t.Fatalf("cutting off the dashboard: %d %+v", code, v)
 	}
@@ -74,7 +73,6 @@ func TestThisMachinesWholeFirewallIsManagedFromTheDashboard(t *testing.T) {
 		t.Fatalf("no order: %d", code)
 	}
 
-	// The default changes at once and waits to be kept; undone, it goes back at once.
 	if code, _ := call("PUT", "/api/firewall/default", `{}`); code != http.StatusBadRequest {
 		t.Fatalf("no default: %d", code)
 	}
@@ -91,7 +89,6 @@ func TestThisMachinesWholeFirewallIsManagedFromTheDashboard(t *testing.T) {
 	if code, v = call("DELETE", "/api/firewall/rules/"+block.ID, ""); code != http.StatusOK || len(v.Firewall.Rules) != 1 {
 		t.Fatalf("remove: %d %+v", code, v)
 	}
-	// Locks pin a port to the service on it; with nothing listening there is nothing to lock it to.
 	if code, _ := call("POST", "/api/firewall/locks", `{}`); code != http.StatusBadRequest {
 		t.Fatalf("no port: %d", code)
 	}

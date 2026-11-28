@@ -10,8 +10,6 @@ import (
 	"nightjar/internal/units"
 )
 
-// systemd services and drive health.
-
 func (s *Server) listUnits(w http.ResponseWriter, r *http.Request) {
 	cfg := s.ctx.Config()
 	if s.ctx.Units == nil {
@@ -41,8 +39,6 @@ func (s *Server) unitLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"lines": out, "findings": s.ctx.Units.Diagnose(name, out)})
 }
 
-// controlUnit starts, stops or restarts a service the monitor knows. Stopping the monitor itself
-// is refused: the dashboard would go with it.
 func (s *Server) controlUnit(w http.ResponseWriter, r *http.Request) {
 	name, action := r.PathValue("name"), r.PathValue("action")
 	if s.ctx.Units == nil {
@@ -58,8 +54,6 @@ func (s *Server) controlUnit(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, errBody(units.ErrUnknown.Error()))
 			return
 		}
-		// Restarting the monitor ends this request with it: answer first. systemd carries the restart
-		// out once asked, even though the systemctl that asked is stopped along with the monitor.
 		log.Info("Service changed from the dashboard", "unit", name, "action", action)
 		writeJSON(w, http.StatusAccepted, map[string]any{"restarting": true})
 		time.AfterFunc(300*time.Millisecond, func() {

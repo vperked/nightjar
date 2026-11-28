@@ -18,15 +18,10 @@ import { usePoll } from '../hooks/usePoll';
 type Filter = 'all' | 'problems' | 'running';
 const short = (name: string) => name.replace(/\.service$/, '');
 
-// Restarting one of these can cut off the way in (ssh, the network) or take much else down with it
-// (every container), so the Restart button asks first, as it does for the monitor itself.
 const CAREFUL = /^(ssh|sshd|docker|containerd|networking|NetworkManager|systemd-[^.]+|dbus|dbus-broker)\.service$/;
 
-// selfRestartCut tells an answer the monitor's own restart cut short from a real refusal: no answer
-// in time, the systemctl it ran killed with the rest of the monitor, or a proxy's bad gateway.
 const selfRestartCut = (message: string) => message.startsWith('No answer') || /signal: (terminated|killed)/.test(message) || /: HTTP 50[234]$/.test(message);
 
-// ServicesTabs switches between uptime checks and systemd services under the Services tab.
 export function ServicesTabs({ current }: { current: 'checks' | 'system' }) {
   return (
     <SubTabs
@@ -55,7 +50,7 @@ function Logs({ name }: { name: string }) {
     );
   useEffect(() => {
     load();
-  }, [name]); // load is recreated each render but only depends on name
+  }, [name]);
   return (
     <div className="unit-logs">
       <Diagnosis findings={findings} />
@@ -80,7 +75,6 @@ function Logs({ name }: { name: string }) {
 
 function UnitRow({ u, self, open, focus, onToggle, onChanged, now }: { u: Unit; self?: string; open: boolean; focus?: boolean; onToggle: () => void; onChanged: () => void; now: number }) {
   const row = useRef<HTMLLIElement>(null);
-  // Arriving from a link to this service brings it into view.
   useEffect(() => {
     if (focus) row.current?.scrollIntoView?.({ block: 'center' });
   }, [focus]);
@@ -96,10 +90,6 @@ function UnitRow({ u, self, open, focus, onToggle, onChanged, now }: { u: Unit; 
     setBusy(action);
     setConfirmStop(false);
     setConfirmRestart(false);
-    // Restarting the monitor ends the request with it: no answer, or none in time, means it is
-    // restarting, so wait for it to come back as the settings do. So does an answer the restart
-    // itself cut short: the systemctl it ran killed along with the monitor, or a proxy in front
-    // saying the monitor went away. Any other answer is a refusal to show.
     if (isSelf && action === 'restart') {
       try {
         await api.controlUnit(u.name, action);
@@ -146,7 +136,6 @@ function UnitRow({ u, self, open, focus, onToggle, onChanged, now }: { u: Unit; 
               <span className="unit-desc truncate">{[u.description, why].filter(Boolean).join(' · ')}</span>
             )}
           </span>
-          {/* Inside the row's button, so only a tag; the unmute is in the opened row, by Stop. */}
           <MutedTag subject={`unit:${u.name}`} label={short(u.name)} compact readOnly />
           <span className="upd-change num">{u.flapping ? `${u.flapping} restarts in 10 min` : u.since ? `${running ? 'up' : 'since'} ${formatAgo(u.since, now).replace(' ago', '')}` : ''}</span>
           <svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -155,7 +144,6 @@ function UnitRow({ u, self, open, focus, onToggle, onChanged, now }: { u: Unit; 
         </button>
         {canEdit && (
           <div className="upd-controls">
-            {/* Down services get the strong button; running ones a quiet one; finished one-shot jobs none. */}
             {u.sub === 'exited' ? (
               <span className="small-btn-space" />
             ) : confirmRestart ? (
@@ -191,7 +179,6 @@ function UnitRow({ u, self, open, focus, onToggle, onChanged, now }: { u: Unit; 
             </div>
             <div>
               <dt>State</dt>
-              {/* "failed (failed)" says it twice: the sub-state only shows when it adds something. */}
               <dd className="truncate">{u.sub && u.sub !== u.active ? `${u.active} · ${u.sub}` : u.active}</dd>
             </div>
             <div>
@@ -203,13 +190,9 @@ function UnitRow({ u, self, open, focus, onToggle, onChanged, now }: { u: Unit; 
               <dd className="num">{u.restarts}</dd>
             </div>
           </dl>
-          {/* A service's journal can hold secrets (qBittorrent's first password), so only the admin reads it. */}
           {canEdit && <Logs name={u.name} />}
-          {/* A viewer has no controls here, only the note on an ignored service. */}
           {(canEdit || u.ignored) && (
             <div className="upd-actions unit-foot">
-              {/* An ignored service never alerts, so there is nothing to mute; one muted before it was
-                  ignored still gets its unmute, as the row's own tag can't do it. */}
               {canEdit && (!u.ignored || muted) && <MuteButton subject={`unit:${u.name}`} label={short(u.name)} />}
               {canEdit && running && u.name !== self && (
                 <>
@@ -256,7 +239,6 @@ export function SystemServicesPage() {
   const now = useNow(15000);
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
-  // ?open=<unit> (from the overview's attention card) opens that service.
   const [params] = useSearchParams();
   const [open, setOpen] = useState<string | undefined>(() => params.get('open') ?? undefined);
   const data: UnitsResponse | undefined = poll.data;
@@ -266,7 +248,6 @@ export function SystemServicesPage() {
     (u) => (filter === 'all' || (filter === 'problems' ? isProblem(u) : u.active === 'active' && u.sub === 'running')) && `${u.name} ${u.description}`.toLowerCase().includes(query.toLowerCase()),
   );
   const paged = usePaged(shown, 25, `${filter}:${query}`);
-  // A service opened by link (?open=) is on whichever page holds it: show that page once it loads.
   const linked = params.get('open');
   const linkedAt = linked ? shown.findIndex((u) => u.name === linked) : -1;
   const { setPage } = paged;

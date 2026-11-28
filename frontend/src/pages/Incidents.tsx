@@ -13,19 +13,14 @@ import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 import { useArrivals } from '../hooks/useArrivals';
 
-// Incidents are built from every alert Nightjar raised and the machine's own readings: each
-// stretch of trouble, what happened in the minutes before and during it, and the likely cause.
-
 const RANGES = [
   { value: 1, label: '24h' },
   { value: 7, label: '7d' },
   { value: 30, label: '30d' },
   { value: 90, label: '90d' },
 ];
-// LAST is each range in words, for sentences: "in the last 7 days".
 const LAST: Record<number, string> = { 1: '24 hours', 7: '7 days', 30: '30 days', 90: '90 days' };
 
-// KIND names a cause in a few words, for the summary and the tag beside it.
 export const KIND: Record<IncidentCause['kind'], string> = {
   memory: 'Out of memory',
   disk: 'Disk full',
@@ -44,8 +39,6 @@ const ROLE: Record<IncidentEvent['role'], string> = { before: 'before', problem:
 const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
-// offset is an event's time from the incident's start: "−5m", "+40s", "+17m", "+1h 05m". Units are
-// spelled out, as "+17:00" reads as an hour of the day rather than minutes in.
 function offset(seconds: number): string {
   const s = Math.round(Math.abs(seconds));
   const sign = seconds < 0 ? '−' : '+';
@@ -59,7 +52,6 @@ function length(inc: Incident, now: number) {
   return (inc.ended ?? now) - inc.started;
 }
 
-// fixedByNightjar: a repair ran in it and it ended.
 const fixedByNightjar = (inc: Incident) => inc.ended !== null && inc.events.some((e) => e.role === 'action' && e.severity !== 'warning');
 
 function Cause({ cause, also }: { cause: IncidentCause | null; also: IncidentCause[] }) {
@@ -105,7 +97,6 @@ function Timeline({ inc }: { inc: Incident }) {
   );
 }
 
-// Readings shows the machine's processor and memory around the incident, marking where it began.
 function Readings({ inc }: { inc: Incident }) {
   const series = useMemo(
     () => [
@@ -126,7 +117,6 @@ function Readings({ inc }: { inc: Incident }) {
   );
 }
 
-// IncidentsTabs joins incidents, planned maintenance and the weekly report under one tab.
 export function IncidentsTabs({ current }: { current: '/incidents' | '/incidents/maintenance' | '/incidents/report' }) {
   return (
     <SubTabs
@@ -143,8 +133,6 @@ export function IncidentsTabs({ current }: { current: '/incidents' | '/incidents
 
 const KINDS = Object.keys(KIND) as IncidentCause['kind'][];
 
-// Feedback asks whether the cause was right, and what it really was if not. What the owner says
-// weighs the causes of later incidents of the same checks and services.
 function Feedback({ inc, onSaved }: { inc: Incident; onSaved: () => void }) {
   const [verdict, setVerdict] = useState<'right' | 'wrong' | null>(null);
   const [actual, setActual] = useState<IncidentCause['kind'] | ''>('');
@@ -182,7 +170,6 @@ function Feedback({ inc, onSaved }: { inc: Incident; onSaved: () => void }) {
         )}
       </div>
     );
-  // A viewer sees the owner's answer, but is not asked.
   if (!canEdit) return null;
   return (
     <div className="inc-feedback">
@@ -213,7 +200,6 @@ function Feedback({ inc, onSaved }: { inc: Incident; onSaved: () => void }) {
   );
 }
 
-// NoticeEditor puts an incident on the public status page, in words drafted for visitors.
 function NoticeEditor({ inc, onSaved }: { inc: Incident; onSaved: () => void }) {
   const start = inc.notice ?? inc.draft;
   const [open, setOpen] = useState(false);
@@ -222,7 +208,6 @@ function NoticeEditor({ inc, onSaved }: { inc: Incident; onSaved: () => void }) 
   const notify = useToast();
   const canEdit = useCanEdit();
   const published = inc.notice?.published ?? false;
-  // A viewer only sees that a notice is up.
   if (!start || (!canEdit && !published)) return null;
   const save = async (publish: boolean | null) => {
     try {
@@ -305,7 +290,6 @@ function IncidentCard({ inc, now, open: startOpen, arrived, onChanged }: { inc: 
             to={a.kind === 'check' ? `/services/${encodeURIComponent(a.label)}` : a.kind === 'service' ? '/system' : '/notifications'}
           >
             {a.label}
-            {/* A problem with nothing to recover from (a memory warning) has no end of its own. */}
             <span>{a.up ? `back after ${formatDuration(a.up - a.down)}` : a.subject ? 'still down' : clock(a.down)}</span>
           </Link>
         ))}
@@ -334,7 +318,6 @@ export function IncidentsPage() {
   const { data, error, refresh } = usePoll(fetch, 30000, true, `incidents:${days}`);
   const now = useNow(10000);
   const list = data?.incidents ?? [];
-  // An incident that opens while the page is up slides in at the top.
   const arrived = useArrivals(
     list.map((i) => ({ key: String(i.id), at: i.started })),
     data ? String(days) : '',

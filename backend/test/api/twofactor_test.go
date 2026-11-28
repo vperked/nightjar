@@ -48,7 +48,6 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 		t.Fatal("setup")
 	}
 
-	// Two-factor: begin, confirm with a code, and the recovery codes come back once.
 	_, begin := call("POST", "/api/auth/2fa/begin", `{}`)
 	secret := begin["secret"].(string)
 	if !strings.HasPrefix(begin["link"].(string), "otpauth://totp/Nightjar:jay?") {
@@ -58,7 +57,6 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 		t.Fatal("a wrong code turned it on")
 	}
 	now := time.Now().Unix()
-	// A session alone cannot tie the account to an authenticator: it takes the password.
 	if code, _ := call("POST", "/api/auth/2fa/enable", `{"code":"`+accounts.TOTP(secret, now)+`"}`); code != http.StatusBadRequest || acc.TwoFactor() {
 		t.Fatal("it was turned on without the password")
 	}
@@ -66,19 +64,16 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 	if code != http.StatusOK || len(en["recovery"].([]any)) != 10 {
 		t.Fatalf("enable: %d %v", code, en)
 	}
-	// Nor can it swap the authenticator for another while it is on.
 	if code, _ := call("POST", "/api/auth/2fa/begin", `{}`); code != http.StatusBadRequest {
 		t.Fatalf("a new authenticator while one is on: %d", code)
 	}
 	recovery := en["recovery"].([]any)[0].(string)
 
-	// Signing in now needs the code: the password alone is asked for one.
 	cookie = nil
 	code, body := call("POST", "/api/auth/login", `{"username":"jay","password":"correct horse battery"}`)
 	if code != http.StatusUnauthorized || body["need_code"] != true || cookie != nil {
 		t.Fatalf("password alone: %d %v", code, body)
 	}
-	// The code used to turn it on cannot be used again.
 	if code, _ := call("POST", "/api/auth/login", `{"username":"jay","password":"correct horse battery","code":"`+accounts.TOTP(secret, now)+`"}`); code != http.StatusUnauthorized {
 		t.Fatalf("a replayed code: %d", code)
 	}
@@ -96,7 +91,6 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 		t.Fatalf("config: %v", cfg["account"])
 	}
 
-	// The activity log: changes are kept, by whom; tries and reads are not.
 	call("POST", "/api/checks/test", `{"name":"x","type":"tcp","target":"127.0.0.1:1"}`)
 	if code, _ := call("POST", "/api/checks", `{"name":"nas","type":"tcp","target":"127.0.0.1:1"}`); code != http.StatusCreated {
 		t.Fatal("add check")
@@ -117,7 +111,6 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 		t.Errorf("a test is not a change: %s", got)
 	}
 
-	// A backup leaves secrets out unless asked; restoring it puts a deleted check back.
 	call("PUT", "/api/settings", `{"values":{"CPU_THRESHOLD":"85","PLEX_TOKEN":"hunter2"}}`)
 	db.SetMeta("remote.hosts", `[{"id":"nas","name":"NAS","address":"https://10.0.0.20:9101","token":"agent-token-agent-token"}]`)
 	db.SetMeta("plugins.state", `{"weather":{"enabled":true,"settings":{"API_KEY":"plugin-secret"}}}`)
@@ -126,7 +119,6 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 	if settings["CPU_THRESHOLD"] != "85" || settings["PLEX_TOKEN"] != nil || b["secrets"] != false || len(b["checks"].([]any)) != 1 {
 		t.Fatalf("backup: %v", b)
 	}
-	// Agent tokens and plugin secrets are secrets too.
 	if raw, _ := json.Marshal(b); strings.Contains(string(raw), "agent-token") || strings.Contains(string(raw), "plugin-secret") || !strings.Contains(string(raw), "10.0.0.20") {
 		t.Fatalf("a backup without secrets holds them: %s", raw)
 	}
@@ -145,7 +137,6 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 	if !ctx.Services.Has("nas") {
 		t.Fatal("the check is back")
 	}
-	// Restoring it keeps the secrets already here.
 	if !strings.Contains(db.Meta("remote.hosts"), "agent-token-agent-token") || !strings.Contains(db.Meta("plugins.state"), "plugin-secret") {
 		t.Fatalf("a restore without secrets dropped them: %s %s", db.Meta("remote.hosts"), db.Meta("plugins.state"))
 	}
@@ -153,7 +144,6 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 		t.Fatalf("a backup cannot replace the account: %d", code)
 	}
 
-	// Turning it off takes the password and a code.
 	if code, _ := call("POST", "/api/auth/2fa/disable", `{"password":"wrong password here","code":"`+accounts.TOTP(secret, now+30)+`"}`); code != http.StatusBadRequest {
 		t.Fatal("off without the password")
 	}

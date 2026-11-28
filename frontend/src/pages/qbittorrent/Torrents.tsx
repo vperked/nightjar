@@ -8,11 +8,8 @@ import { formatAgo, formatBytes, formatDuration, formatRate, plural } from '../.
 import { useNow } from '../../hooks/useNow';
 import { TONE, UNKNOWN_ETA, WORD, group } from './states';
 
-// The torrent list's rows, and the actions on one torrent or a selection.
-
 const DONE: Record<QBAction, string> = { start: 'Started', stop: 'Stopped', reannounce: 'Reannounced', recheck: 'Rechecking', delete: 'Deleted' };
 
-// useActions runs torrent actions and reports how they went.
 export function useActions(refresh: () => void) {
   const notify = useToast();
   const [busy, setBusy] = useState(false);
@@ -52,8 +49,6 @@ const ActionIcon = ({ name }: { name: string }) => (
   </svg>
 );
 
-// Actions are the buttons for one torrent or a selection. Deleting asks first, and whether to keep the files.
-// In a torrent's details they are full buttons with icons; the selection bar keeps them plain.
 export function Actions({ torrents, run, busy, onDone, panel = false }: { torrents: QBTorrent[]; run: ReturnType<typeof useActions>['run']; busy: boolean; onDone?: () => void; panel?: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const stopped = torrents.every((t) => group(t.state) === 'paused');
@@ -104,8 +99,6 @@ export function Actions({ torrents, run, busy, onDone, panel = false }: { torren
   );
 }
 
-// CopyValue is a long value (a path, a hash) with a button that copies it.
-// On plain http, with no clipboard, the value is selected and the button says to press Ctrl+C.
 function CopyValue({ label, value }: { label: string; value: string }) {
   const shown = useRef<HTMLSpanElement>(null);
   const copy = useCopy(value, shown);
@@ -169,7 +162,6 @@ export function TorrentRow({
               </span>
             ) : null}
           </div>
-          {/* Phones: state and speed sit under the name, so the name gets the row's width. */}
           <div className="show-sm qb-phone-line">
             <span className={`state ${TONE[g]}`}>{WORD[t.state] ?? t.state}</span>
             <span className="num ink-2">

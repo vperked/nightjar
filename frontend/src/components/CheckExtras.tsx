@@ -9,22 +9,15 @@ import { CodeBlock } from './Markdown';
 import { Section } from './ui';
 import { useToast } from './Toasts';
 
-// The parts of a check's page that only some checks have: a heartbeat's ping URL and what it has
-// heard, and the repairs Nightjar made.
-
-// pingURL is where a heartbeat's job pings.
 export const pingURL = (token: string) => `${window.location.origin}/ping/${token}`;
 
 const when = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-// runtime is how long a heartbeat's last run took, when it pinged both ends.
 export function runtime(svc: Service): number | null {
   const p = svc.pings;
   return p && p.start > 0 && p.ok >= p.start ? p.ok - p.start : null;
 }
 
-// usePingToken is a heartbeat's token. The services list leaves it out, since viewers read it too and
-// whoever has it can report the job's runs; the admin gets it from the check itself.
 function usePingToken(svc: Service): string | undefined {
   const canEdit = useCanEdit();
   const [token, setToken] = useState<string>();

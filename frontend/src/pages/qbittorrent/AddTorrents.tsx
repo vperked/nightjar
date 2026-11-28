@@ -4,7 +4,6 @@ import { Select } from '../../components/Select';
 import { useToast } from '../../components/Toasts';
 import { plural } from '../../format';
 
-// AddTorrents takes magnet links or URLs, one per line.
 export function AddTorrents({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
   const notify = useToast();
   const [urls, setUrls] = useState('');

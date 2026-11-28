@@ -18,7 +18,6 @@ func TestUptimeSeriesAndPrune(t *testing.T) {
 	}{{10, true}, {20, false}, {30, true}, {40, true}} {
 		s.Record("svc", p.ts, p.up, &lat, "d")
 	}
-	// Two buckets over 10..50: the first holds the failure at 20, the second only successes.
 	b := s.Buckets("svc", 10, 50, 2)
 	if len(b) != 2 || b[0].TS != 10 || b[0].Up || b[0].Fails != 1 || b[0].Detail != "d" || *b[0].LatencyMS != 5 || !b[1].Up || b[1].Fails != 0 {
 		t.Fatalf("buckets %+v", b)
@@ -57,7 +56,7 @@ func TestCounts(t *testing.T) {
 	s.Record("svc", slot+1, true, nil, "")
 	s.Record("svc", slot+2, false, nil, "boom")
 	s.Record("svc", slot-300, true, &lat, "")
-	s.Record("svc", now-86400*40, true, nil, "") // outside the window
+	s.Record("svc", now-86400*40, true, nil, "")
 	got := map[float64]storage.Count{}
 	for _, c := range s.Counts("svc", 300, 8640) {
 		got[c.TS] = c

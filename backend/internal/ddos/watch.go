@@ -12,91 +12,71 @@ import (
 	"time"
 )
 
-// Attack is one attack from start to end: the methods it used at their strongest, the most traffic it
-// brought, and the addresses most involved.
 type Attack struct {
 	ID      string    `json:"id"`
 	Start   float64   `json:"start"`
-	End     float64   `json:"end,omitempty"` // 0 while it goes on
-	Methods []Finding `json:"methods"`       // each at its peak
-	Kinds   []Kind    `json:"kinds"`         // the exact types, from sampled packets and the web log
+	End     float64   `json:"end,omitempty"`
+	Methods []Finding `json:"methods"`
+	Kinds   []Kind    `json:"kinds"`
 	PeakRx  float64   `json:"peak_rx_bits"`
 	PeakPPS float64   `json:"peak_rx_packets"`
 	Sources []Source  `json:"sources"`
 }
 
-// View is the watcher's state for the dashboard: calm or under attack, what each method reads now,
-// what is running that explains traffic, and the attacks seen.
 type View struct {
-	Attacking bool      `json:"attacking"`
-	Current   *Attack   `json:"current,omitempty"`
-	Findings  []Finding `json:"findings"` // this moment's, expected ones included
-	Busy      Busy      `json:"busy"`
-	RxBits    float64   `json:"rx_bits"`
-	RxPackets float64   `json:"rx_packets"`
-	Learning  bool      `json:"learning"` // still learning what is normal; only the floors apply
-	History   []Attack  `json:"history"`  // newest first
-	Methods   []Method  `json:"methods"`
-	// Defense is what is being done about it, when the watcher defends.
-	Defense *DefenseView `json:"defense,omitempty"`
+	Attacking bool         `json:"attacking"`
+	Current   *Attack      `json:"current,omitempty"`
+	Findings  []Finding    `json:"findings"`
+	Busy      Busy         `json:"busy"`
+	RxBits    float64      `json:"rx_bits"`
+	RxPackets float64      `json:"rx_packets"`
+	Learning  bool         `json:"learning"`
+	History   []Attack     `json:"history"`
+	Methods   []Method     `json:"methods"`
+	Defense   *DefenseView `json:"defense,omitempty"`
 }
 
-// Watcher samples every Interval and keeps track of attacks.
 type Watcher struct {
-	Interval time.Duration
-	// WebLogs are web server access logs to count requests in (nginx's combined format).
-	WebLogs []string
-	// Busy says what is running that explains traffic; nil reads /proc.
-	Busy func() Busy
-	// OnStart and OnEnd hear when an attack begins and ends (with its full record).
+	Interval       time.Duration
+	WebLogs        []string
+	Busy           func() Busy
 	OnStart, OnEnd func(Attack)
-	// Proc is where /proc is, for tests.
-	Proc string
-	// Defender, when set, answers attacks in the firewall.
-	Defender *Defender
+	Proc           string
+	Defender       *Defender
 
-	mu      sync.Mutex
-	base    Baselines
-	prev    Counters
-	prevAt  time.Time
-	tails   []*LogTail
-	streak  int // attacking samples in a row (or, negative, calm ones)
-	current *Attack
-	history []Attack
-	view    View
-	sources map[string]*Source
-	// kinds are the exact types the last packet sample showed; capturing is whether one is being
-	// taken, and captured when the last was.
+	mu        sync.Mutex
+	base      Baselines
+	prev      Counters
+	prevAt    time.Time
+	tails     []*LogTail
+	streak    int
+	current   *Attack
+	history   []Attack
+	view      View
+	sources   map[string]*Source
 	kinds     []Kind
 	capturing bool
 	captured  time.Time
 }
 
-// sampleEvery is how often packets are sampled while an attack goes on.
 const sampleEvery = 30 * time.Second
 
-// maxHistory is how many attacks the watcher remembers.
 const maxHistory = 30
 
-// maxSources is how many addresses an attack keeps track of; beyond it those that did the least are
-// forgotten, so a long attack from ever-changing addresses does not grow without end.
 const maxSources = 2000
 
-// Restore gives the watcher the attacks it saw before a restart.
 func (w *Watcher) Restore(history []Attack) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.history = slices.Clone(history)
 }
 
-// History is the attacks seen, newest first, for keeping.
 func (w *Watcher) History() []Attack {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Clone(w.history)
 }
 
-// View is the latest state.
 func (w *Watcher) View() View {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -120,8 +100,6 @@ func (w *Watcher) View() View {
 	return v
 }
 
-// Run samples until ctx ends, then takes the defender's rules away: nothing would watch them after,
-// to lift its blocks or undo its measures once the attack is over.
 func (w *Watcher) Run(ctx context.Context) {
 	if w.Interval <= 0 {
 		w.Interval = 5 * time.Second
@@ -190,8 +168,6 @@ func (w *Watcher) sample(ctx context.Context, now time.Time) {
 	}
 }
 
-// Situation is what the defender needs to know of this moment: whether an attack is under way, how
-// it is made, and the busiest addresses with their requests over the last interval.
 func (w *Watcher) Situation(table Table, requests int) Situation {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -209,8 +185,6 @@ func (w *Watcher) Situation(table Table, requests int) Situation {
 	return s
 }
 
-// sampleKinds reads a second of packet headers and works out the exact kinds of flood, adding what
-// the web log shows of an HTTP flood.
 func (w *Watcher) sampleKinds(iface string, web *WebStats, webConns int) {
 	var kinds []Kind
 	if p, err := Capture(iface, time.Second, 20000); err == nil {
@@ -220,7 +194,6 @@ func (w *Watcher) sampleKinds(iface string, web *WebStats, webConns int) {
 	w.SetKinds(kinds)
 }
 
-// SetKinds records the exact kinds a sample showed, for the attack under way (or about to start).
 func (w *Watcher) SetKinds(kinds []Kind) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -234,7 +207,6 @@ func (w *Watcher) SetKinds(kinds []Kind) {
 	}
 }
 
-// mergeKinds keeps each kind at the largest share it has had.
 func mergeKinds(have, more []Kind) []Kind {
 	out := slices.Clone(have)
 	for _, k := range more {
@@ -258,8 +230,6 @@ func mergeKinds(have, more []Kind) []Kind {
 	return out
 }
 
-// HTTPKinds names an HTTP flood by what its requests ask for and how they arrive. web is an
-// interval's requests from the log; webConns the connections open to the web ports now.
 func HTTPKinds(web *WebStats, webConns int) []Kind {
 	if web == nil {
 		return nil
@@ -269,8 +239,6 @@ func HTTPKinds(web *WebStats, webConns int) []Kind {
 		out = append(out, Kind{ID: id, Name: name, Detail: detail, How: how, Share: min(1, share)})
 	}
 	total := float64(web.Requests)
-	// Slow requests: connections held open, sending a request too slowly to finish. They make few
-	// log lines (nginx writes 408 when it gives up on one), so the open connections tell it too.
 	slow := web.Statuses[408] + web.ByRequest["- -"]
 	if webConns >= 1000 && float64(web.Requests) < float64(webConns)/20 {
 		add("http_slowloris", "Slowloris", fmt.Sprintf("%d connections, few requests", webConns),
@@ -310,7 +278,6 @@ func HTTPKinds(web *WebStats, webConns int) []Kind {
 		add("http_many", "HTTP flood (many pages)", "",
 			"Requests spread over many pages, to look like real visitors while keeping the web server busy.", 1)
 	}
-	// One user agent, or none, behind most of it marks a single tool.
 	if agent, n := topOf(web.Agents); float64(n) >= 0.8*total {
 		detail := "every request says it is " + agent
 		if agent == "" {
@@ -341,8 +308,6 @@ func topMethod(web *WebStats) string {
 	return m
 }
 
-// Step takes one reading: the counters' totals, the connection table and the web requests logged
-// since the last. Run calls it; tests call it directly.
 func (w *Watcher) Step(now time.Time, c Counters, table Table, requests int, link float64, busy Busy) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -356,7 +321,7 @@ func (w *Watcher) Step(now time.Time, c Counters, table Table, requests int, lin
 	}
 	rate := func(cur, old uint64) float64 {
 		if cur < old {
-			return 0 // the counter wrapped or reset
+			return 0
 		}
 		return float64(cur-old) / dt
 	}
@@ -380,7 +345,7 @@ func (w *Watcher) Step(now time.Time, c Counters, table Table, requests int, lin
 	findings := w.base.Detect(s, busy)
 	attacking := Attacking(findings)
 	if len(findings) == 0 {
-		w.base.learn(s) // only calm moments teach what normal is
+		w.base.learn(s)
 	}
 	w.view = View{Attacking: w.current != nil, Findings: findings, Busy: busy, RxBits: s.RxBits, RxPackets: s.RxPackets, Learning: w.base.n < learnAfter}
 
@@ -418,7 +383,6 @@ func (w *Watcher) Step(now time.Time, c Counters, table Table, requests int, lin
 	w.view.Attacking = w.current != nil
 }
 
-// record adds a sample to the attack under way: each method's peak and the addresses taking part.
 func (w *Watcher) record(s Sample, findings []Finding) {
 	a := w.current
 	first := len(a.Methods) == 0
@@ -471,7 +435,6 @@ func (w *Watcher) record(s Sample, findings []Finding) {
 	}
 }
 
-// topSources are the addresses with the most connections and requests, and the most one holds.
 func topSources(t Table, n int) ([]Source, int) {
 	out := make([]Source, 0, len(t.BySource))
 	most := 0
@@ -492,7 +455,6 @@ func topSources(t Table, n int) ([]Source, int) {
 	return out[:min(n, len(out))], most
 }
 
-// defaultInterface is the one the default route leaves by, from /proc/net/route.
 func defaultInterface(proc string) string {
 	b, err := os.ReadFile(proc + "/net/route")
 	if err != nil {
@@ -507,7 +469,6 @@ func defaultInterface(proc string) string {
 	return ""
 }
 
-// linkBits is an interface's speed in bits a second, 0 when it does not say (Wi-Fi, virtual).
 func linkBits(iface string) float64 {
 	if iface == "" {
 		return 0
@@ -523,7 +484,6 @@ func linkBits(iface string) float64 {
 	return mbps * 1e6
 }
 
-// Describe puts an attack's methods in words, for alerts: "SYN flood and UDP flood".
 func Describe(a Attack) string {
 	var names []string
 	for _, k := range a.Kinds {
@@ -531,7 +491,7 @@ func Describe(a Attack) string {
 	}
 	for _, f := range a.Methods {
 		if len(a.Kinds) > 0 {
-			break // the exact kinds say it better
+			break
 		}
 		if i := order(f.Method); i >= 0 {
 			names = append(names, Methods[i].Name)
@@ -546,7 +506,6 @@ func Describe(a Attack) string {
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
-// FormatValue says a finding's strength in its method's unit.
 func FormatValue(f Finding) string {
 	if f.Method == Volumetric {
 		return fmt.Sprintf("%.0f%% %s", f.Value*100, Methods[order(f.Method)].Unit)

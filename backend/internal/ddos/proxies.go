@@ -9,25 +9,15 @@ import (
 	"time"
 )
 
-// A site behind a CDN other than Cloudflare, or a load balancer, gets every visitor's traffic from a
-// handful of the proxy's addresses, and each of them holds the connections of many visitors at
-// once. Blocked, one of them takes all those visitors with it. nginx already knows such proxies: it
-// is told to take the visitor's own address from their requests with set_real_ip_from. The
-// defender reads those lines and never blocks those networks, as it never blocks Cloudflare.
-
-// defaultNginxDir is where nginx's settings are, when the defender is not told otherwise.
 const defaultNginxDir = "/etc/nginx"
 
-// proxiesEvery is how often nginx's settings are read again.
 const proxiesEvery = 5 * time.Minute
 
-// Limits on what is read, so a strange settings folder cannot slow the defender down.
 const (
 	maxNginxFiles    = 500
 	maxNginxFileSize = 1 << 20
 )
 
-// proxiesLocked are the networks nginx takes visitors' addresses from, read again now and then.
 func (d *Defender) proxiesLocked() []string {
 	now := d.now()
 	if d.proxiesRead.IsZero() || now.Sub(d.proxiesRead) >= proxiesEvery || now.Before(d.proxiesRead) {
@@ -40,10 +30,6 @@ func (d *Defender) proxiesLocked() []string {
 	return d.proxies
 }
 
-// RealIPFrom reads the addresses and networks in the set_real_ip_from lines of nginx's settings
-// under dir ("-" for none). A network so wide it would take in a large part of the internet (as
-// set_real_ip_from 0.0.0.0/0, a common shortcut, does) is left out: trusting it would turn the
-// defender off.
 func RealIPFrom(dir string) []string {
 	if dir == "-" {
 		return nil
@@ -57,7 +43,6 @@ func RealIPFrom(dir string) []string {
 		if e.IsDir() {
 			return nil
 		}
-		// Links are how sites-enabled names its sites; Stat follows them.
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxNginxFileSize {
 			return nil
@@ -83,8 +68,6 @@ func RealIPFrom(dir string) []string {
 	return out
 }
 
-// narrowEnough says whether a set_real_ip_from value is an address, or a network no wider than an
-// IPv4 /8 or an IPv6 /16. Anything else (a unix socket, a host name, the whole internet) is not.
 func narrowEnough(s string) bool {
 	if ip := net.ParseIP(s); ip != nil {
 		return true

@@ -1,6 +1,3 @@
-// Package smart reads drive health with smartctl: the overall SMART verdict, temperature, and the
-// counters that rise before a disk dies (reallocated, pending and uncorrectable sectors; NVMe media
-// errors, wear and spare capacity). Sleeping disks are not woken: their last reading is kept.
 package smart
 
 import (
@@ -15,56 +12,48 @@ import (
 	"time"
 )
 
-// Drive is one disk's latest reading and the verdict drawn from it.
 type Drive struct {
-	Device   string `json:"device"`
-	Type     string `json:"type"` // smartctl's -d type: sat, nvme…
-	Model    string `json:"model,omitempty"`
-	Serial   string `json:"serial,omitempty"`
-	Capacity int64  `json:"capacity,omitempty"`
-	// Rotational is true for spinning disks (their temperature limit is lower).
-	Rotational bool `json:"rotational"`
+	Device     string `json:"device"`
+	Type       string `json:"type"`
+	Model      string `json:"model,omitempty"`
+	Serial     string `json:"serial,omitempty"`
+	Capacity   int64  `json:"capacity,omitempty"`
+	Rotational bool   `json:"rotational"`
 
 	Passed       *bool `json:"passed,omitempty"`
 	Temperature  *int  `json:"temperature,omitempty"`
 	PowerOnHours *int  `json:"power_on_hours,omitempty"`
 
-	// ATA counters (nil when the drive does not report them).
-	Reallocated   *int64 `json:"reallocated,omitempty"`
-	Pending       *int64 `json:"pending,omitempty"`
-	Uncorrectable *int64 `json:"uncorrectable,omitempty"`
-	CRCErrors     *int64 `json:"crc_errors,omitempty"`
-	// FailingAttributes are ATA attributes at or below their failure threshold now.
+	Reallocated       *int64   `json:"reallocated,omitempty"`
+	Pending           *int64   `json:"pending,omitempty"`
+	Uncorrectable     *int64   `json:"uncorrectable,omitempty"`
+	CRCErrors         *int64   `json:"crc_errors,omitempty"`
 	FailingAttributes []string `json:"failing_attributes,omitempty"`
 
-	// NVMe health log.
 	CriticalWarning *int   `json:"critical_warning,omitempty"`
 	PercentUsed     *int   `json:"percent_used,omitempty"`
+	BytesWritten    *int64 `json:"bytes_written,omitempty"`
 	AvailableSpare  *int   `json:"available_spare,omitempty"`
 	SpareThreshold  *int   `json:"spare_threshold,omitempty"`
 	MediaErrors     *int64 `json:"media_errors,omitempty"`
 	UnsafeShutdowns *int64 `json:"unsafe_shutdowns,omitempty"`
 
-	Asleep  bool    `json:"asleep"`            // in standby at the last check, so not read
-	Checked float64 `json:"checked,omitempty"` // when the reading below was taken
+	Asleep  bool    `json:"asleep"`
+	Checked float64 `json:"checked,omitempty"`
 	Error   string  `json:"error,omitempty"`
-	// Missing is when the scan stopped finding a drive it found before: a failing disk often drops
-	// off the bus. Zero while it is found. Its last reading stays, for a while (see forgetMissing).
 	Missing float64 `json:"missing,omitempty"`
 
-	Health   string   `json:"health"` // good, warning, failing or unknown
+	Health   string   `json:"health"`
 	Problems []string `json:"problems,omitempty"`
+	Notes    []string `json:"notes,omitempty"`
 }
 
-// Limits are the temperatures above which a drive runs too hot.
 type Limits struct{ HDD, SSD int }
 
-// Runner runs smartctl; tests replace it.
 type Runner func(ctx context.Context, args ...string) ([]byte, error)
 
 func execRunner(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := exec.CommandContext(ctx, "smartctl", args...).Output()
-	// smartctl's exit status is a bit mask that also flags warnings; its JSON says what happened.
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && len(out) > 0 {
 		return out, nil
@@ -72,26 +61,21 @@ func execRunner(ctx context.Context, args ...string) ([]byte, error) {
 	return out, err
 }
 
-// Reader keeps the last reading of each drive.
 type Reader struct {
 	Run Runner
 
 	mu     sync.Mutex
-	drives map[string]Drive // by key
+	drives map[string]Drive
 	order  []string
 	err    string
 }
 
-// key names one drive: its device and type, since the disks behind a RAID controller share one
-// device ("/dev/bus/0") and differ only in type ("megaraid,0", "megaraid,1"…).
 func key(device, typ string) string { return device + "|" + typ }
 
 func NewReader() *Reader { return &Reader{Run: execRunner, drives: map[string]Drive{}} }
 
-// ErrNoSmartctl means smartmontools is not installed.
 var ErrNoSmartctl = errors.New("smartctl is not installed (apt install smartmontools)")
 
-// Read scans for drives and reads each one that is awake. A sleeping drive keeps its previous reading.
 func (r *Reader) Read(ctx context.Context, now time.Time, limits Limits) ([]Drive, error) {
 	out, err := r.Run(ctx, "--scan", "--json")
 	if err != nil {
@@ -125,8 +109,6 @@ func (r *Reader) Read(ctx context.Context, now time.Time, limits Limits) ([]Driv
 			serials[d.Serial] = true
 		}
 	}
-	// A drive listed before and not found now is kept, marked missing, rather than dropped without a
-	// word; one found under another name (device names can change at a reboot) is not missing.
 	var missing []Drive
 	for _, k := range r.order {
 		if found[k] {
@@ -153,8 +135,6 @@ func (r *Reader) Read(ctx context.Context, now time.Time, limits Limits) ([]Driv
 	return drives, nil
 }
 
-// forgetMissing is how long a drive the scan no longer finds is still listed: one taken out on
-// purpose goes away by itself.
 const forgetMissing = 7 * 24 * time.Hour
 
 func (r *Reader) setErr(err error) {
@@ -167,7 +147,6 @@ func (r *Reader) readOne(ctx context.Context, device, typ string, now time.Time)
 	r.mu.Lock()
 	prev, known := r.drives[key(device, typ)]
 	r.mu.Unlock()
-	// -n standby: a sleeping disk answers "in standby" instead of spinning up.
 	out, err := r.Run(ctx, "--all", "--json", "--nocheck=standby", "--device="+typ, device)
 	if err != nil {
 		prev.Device, prev.Type, prev.Error = device, typ, err.Error()
@@ -187,9 +166,6 @@ func (r *Reader) readOne(ctx context.Context, device, typ string, now time.Time)
 	}
 	d := raw.drive(device, typ)
 	if d.Model == "" && d.Passed == nil {
-		// Nothing came back: the drive could not be opened or did not identify itself, which is
-		// how a dying disk often looks. Say so rather than show its last verdict; the reading
-		// stays unchecked, so what was already announced about it is left as it was.
 		d.Model, d.Serial, d.Capacity, d.Rotational = prev.Model, prev.Serial, prev.Capacity, prev.Rotational
 		d.Checked, d.Error = prev.Checked, raw.message()
 		return d
@@ -198,7 +174,6 @@ func (r *Reader) readOne(ctx context.Context, device, typ string, now time.Time)
 	return d
 }
 
-// Restore seeds the last readings (from before a restart), shown until the drives are read again.
 func (r *Reader) Restore(drives []Drive) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -211,7 +186,6 @@ func (r *Reader) Restore(drives []Drive) {
 	}
 }
 
-// Drives returns the last reading of every drive, and why the last scan failed if it did.
 func (r *Reader) Drives() ([]Drive, string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -222,10 +196,8 @@ func (r *Reader) Drives() ([]Drive, string) {
 	return out, r.err
 }
 
-// Assess draws the verdict from a reading: failing when the drive itself says so, warning on the
-// counters that precede failure, wear past its rating, or heat.
 func Assess(d *Drive, limits Limits) {
-	d.Problems = nil
+	d.Problems, d.Notes = nil, nil
 	failing := false
 	add := func(fail bool, format string, args ...any) {
 		d.Problems = append(d.Problems, fmt.Sprintf(format, args...))
@@ -252,8 +224,11 @@ func Assess(d *Drive, limits Limits) {
 	if v := d.CRCErrors; v != nil && *v > 0 {
 		add(false, "%d cable or connection (CRC) errors", *v)
 	}
-	if v := d.PercentUsed; v != nil && *v >= 100 {
-		add(false, "%d%% of its rated write endurance used", *v)
+	if w := WearWarning(*d); w != "" {
+		add(false, "%s", w)
+	} else if v := d.PercentUsed; v != nil && *v >= 100 {
+		d.Notes = append(d.Notes, fmt.Sprintf("Past its rated writes: %d%% of its rated endurance, by the drive's own estimate. "+
+			"That alone is not a fault: a wearing-out drive shows it in falling spare capacity or media errors, and this one has neither.", *v))
 	}
 	if d.AvailableSpare != nil && d.SpareThreshold != nil && *d.AvailableSpare <= *d.SpareThreshold+10 {
 		add(false, "spare capacity down to %d%% (fails at %d%%)", *d.AvailableSpare, *d.SpareThreshold)
@@ -278,6 +253,27 @@ func Assess(d *Drive, limits Limits) {
 	}
 }
 
+func WearWarning(d Drive) string {
+	if d.PercentUsed == nil || *d.PercentUsed < 100 {
+		return ""
+	}
+	var signs []string
+	if d.AvailableSpare != nil && *d.AvailableSpare < 100 {
+		signs = append(signs, fmt.Sprintf("its spare capacity is down to %d%%", *d.AvailableSpare))
+	}
+	if d.MediaErrors != nil && *d.MediaErrors > 0 {
+		signs = append(signs, "it reports media errors")
+	}
+	if d.CriticalWarning != nil && *d.CriticalWarning != 0 {
+		signs = append(signs, "it raises a critical warning")
+	}
+	if len(signs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Past its rated writes (%d%% of its rated endurance, by the drive's own estimate), and %s: plan to replace it",
+		*d.PercentUsed, strings.Join(signs, " and "))
+}
+
 func criticalWarning(v int) string {
 	var parts []string
 	for bit, what := range map[int]string{0x01: "spare capacity below threshold", 0x02: "temperature out of range", 0x04: "reliability degraded", 0x08: "read-only", 0x10: "volatile backup failed"} {
@@ -291,8 +287,6 @@ func criticalWarning(v int) string {
 	}
 	return fmt.Sprint(parts)
 }
-
-// ---------- smartctl JSON ----------
 
 type report struct {
 	Smartctl struct {
@@ -327,18 +321,16 @@ type report struct {
 		} `json:"table"`
 	} `json:"ata_smart_attributes"`
 	NVMe *struct {
-		CriticalWarning int   `json:"critical_warning"`
-		AvailableSpare  int   `json:"available_spare"`
-		SpareThreshold  int   `json:"available_spare_threshold"`
-		PercentageUsed  int   `json:"percentage_used"`
-		MediaErrors     int64 `json:"media_errors"`
-		UnsafeShutdowns int64 `json:"unsafe_shutdowns"`
+		CriticalWarning  int      `json:"critical_warning"`
+		AvailableSpare   int      `json:"available_spare"`
+		SpareThreshold   int      `json:"available_spare_threshold"`
+		PercentageUsed   int      `json:"percentage_used"`
+		DataUnitsWritten *float64 `json:"data_units_written"`
+		MediaErrors      int64    `json:"media_errors"`
+		UnsafeShutdowns  int64    `json:"unsafe_shutdowns"`
 	} `json:"nvme_smart_health_information_log"`
 }
 
-// asleep is smartctl saying the drive is in standby or asleep and was not checked. Its exit-status
-// bit for that (2) also means "device open failed" or "no IDENTIFY", so only the message tells a
-// sleeping disk from one that has stopped answering.
 func (r report) asleep() bool {
 	for _, m := range r.Smartctl.Messages {
 		if msg := strings.ToLower(m.String); strings.Contains(msg, "standby") || strings.Contains(msg, "sleep") {
@@ -391,6 +383,9 @@ func (r report) drive(device, typ string) Drive {
 		d.CriticalWarning, d.PercentUsed = ptr(n.CriticalWarning), ptr(n.PercentageUsed)
 		d.AvailableSpare, d.SpareThreshold = ptr(n.AvailableSpare), ptr(n.SpareThreshold)
 		d.MediaErrors, d.UnsafeShutdowns = ptr(n.MediaErrors), ptr(n.UnsafeShutdowns)
+		if u := n.DataUnitsWritten; u != nil && *u >= 0 && *u < 1e13 {
+			d.BytesWritten = ptr(int64(*u) * 512_000)
+		}
 	}
 	return d
 }

@@ -17,30 +17,20 @@ import (
 	"nightjar/internal/services"
 )
 
-// A backup is one JSON file with Nightjar's own setup, for moving to a new machine or undoing a
-// mistake: the checks, the settings made in the dashboard (secrets only when asked for), and the
-// rest it keeps: alert rules, maintenance windows, the appearance, the status page, other servers,
-// plugin settings, and what the owner said about incidents and kept from the cleanup. History
-// (check results, alerts, readings) stays behind.
-
-// backupKeys are the meta keys a backup carries.
 var backupKeys = []string{"notify.prefs", "maintenance.windows", "dashboard.appearance", "statuspage.design", "remote.hosts",
 	"plugins.state", "incidents.feedback", "incidents.notices", "mediacleanup.state"}
 
 type backup struct {
-	Nightjar string            `json:"nightjar"` // the version that made it
+	Nightjar string            `json:"nightjar"`
 	Made     float64           `json:"made"`
-	Secrets  bool              `json:"secrets"` // whether passwords, tokens and keys are in it
+	Secrets  bool              `json:"secrets"`
 	Checks   []services.Spec   `json:"checks"`
 	Settings map[string]string `json:"settings"`
 	Meta     map[string]any    `json:"meta"`
 }
 
-// backupSecrets are settings shown in the dashboard that a backup without secrets still leaves out:
-// on ntfy.sh, whoever knows the topic in NTFY_URL can read the alerts and send their own.
 var backupSecrets = map[string]bool{"NTFY_URL": true}
 
-// maxBackup is how big a backup may be to restore.
 const maxBackup = 16 << 20
 
 func (s *Server) makeBackup(w http.ResponseWriter, r *http.Request) {
@@ -49,8 +39,6 @@ func (s *Server) makeBackup(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Services != nil {
 		b.Checks = s.ctx.Services.Specs()
 		if !withSecrets {
-			// A redis check's password, a heartbeat's token (which alone lets a job ping), and the
-			// password or token in an address all stay behind.
 			for i := range b.Checks {
 				b.Checks[i] = b.Checks[i].WithoutSecrets()
 			}
@@ -83,12 +71,7 @@ func (s *Server) makeBackup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b)
 }
 
-// restoreBackup puts a backup's setup back: its checks are added or replaced (others are left),
-// its settings saved, and the rest replaced. Nightjar restarts when settings that need it changed.
 func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
-	// The parts restored are kept in memory too, and saved from there; only the restart that follows
-	// stops that undoing the restore. An update under way holds the restart until it ends, so the
-	// restore waits for it instead.
 	if s.ctx.Updates != nil && s.ctx.Updates.Applying() != "" {
 		writeJSON(w, http.StatusConflict, errBody("An update is being applied; restore the backup once it has finished"))
 		return
@@ -98,11 +81,8 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errBody("That is not a Nightjar backup"))
 		return
 	}
-	// Everything is checked before anything is changed.
 	var specs []services.Spec
 	for _, raw := range b.Checks {
-		// A backup without secrets leaves them out: the same check here keeps its own. This comes
-		// before parsing, which would give a heartbeat without a token a new one.
 		if !b.Secrets && s.ctx.Services != nil {
 			raw.KeepSecrets(s.ctx.Services.SpecOf(raw.Name))
 		}
@@ -149,7 +129,6 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 			done["checks"]++
 		}
 	}
-	// The rest goes in at once, or not at all.
 	if len(meta) > 0 || len(b.Settings) > 0 {
 		if err := s.cfg.Store.Restore(meta, b.Settings); err != nil {
 			writeJSON(w, http.StatusInternalServerError, errBody(err.Error()))
@@ -162,7 +141,6 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		done["settings"] = len(b.Settings)
 		restart = true
 	}
-	// Alert rules, windows and the rest are read at start, so a restart puts all of it in force.
 	restart = restart || done["parts"] > 0
 	restart = restart && s.cfg.Restart != nil
 	writeJSON(w, http.StatusOK, map[string]any{"restored": done, "restarting": restart})
@@ -171,8 +149,6 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// checkPart reports whether a part of a backup reads as what Nightjar keeps under its key, so a
-// part it could not load (and would then start without, or overwrite) is never restored.
 func checkPart(key string, data []byte) error {
 	if string(data) == "null" {
 		return errors.New("it is empty")
@@ -189,8 +165,6 @@ func checkPart(key string, data []byte) error {
 			err = a.validate()
 		}
 	case "statuspage.design":
-		// Not validated as a saved design is: renaming checks may have left one Nightjar shows as it
-		// is but would not take from the editor.
 		err = json.Unmarshal(data, new(StatusDesign))
 	case "remote.hosts":
 		err = json.Unmarshal(data, new([]remote.Host))
@@ -201,18 +175,11 @@ func checkPart(key string, data []byte) error {
 	case "incidents.notices":
 		err = json.Unmarshal(data, new(map[int64]incidents.Notice))
 	default:
-		// The media cleanup's state is its own; it is at least an object.
 		err = json.Unmarshal(data, new(map[string]any))
 	}
 	return err
 }
 
-// Besides the secret settings, two parts hold secrets: each server's agent token in remote.hosts
-// (whoever has it can change that server's firewall, or replace its agent with a program of their
-// own), and the plugins' secret settings in plugins.state. A backup without secrets leaves them out,
-// and restoring one keeps the secrets already here.
-
-// withoutSecrets is a part of the backup with its secrets taken out.
 func (s *Server) withoutSecrets(key string, v any) any {
 	switch key {
 	case "remote.hosts":
@@ -228,8 +195,6 @@ func (s *Server) withoutSecrets(key string, v any) any {
 		for id, st := range states {
 			m, _ := st.(map[string]any)
 			settings, _ := m["settings"].(map[string]any)
-			// A setting is kept only when the plugin says it is not a secret; one Nightjar
-			// cannot look up (the plugin is gone, or plugins are off) is left out.
 			for k := range settings {
 				if !plain[id][k] {
 					delete(settings, k)
@@ -240,7 +205,6 @@ func (s *Server) withoutSecrets(key string, v any) any {
 	return v
 }
 
-// plainPluginSettings is, by plugin, the settings that are not secrets.
 func (s *Server) plainPluginSettings() map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	if s.ctx.Plugins == nil {
@@ -257,10 +221,6 @@ func (s *Server) plainPluginSettings() map[string]map[string]bool {
 	return out
 }
 
-// keepSecrets is a part of a backup made without secrets, with the secrets already here put back:
-// the agent tokens of the servers it has, and the plugin settings it left out. A token goes back only
-// to the same server at the same address: one the backup has somewhere else (saved before the server
-// moved) would send it to whatever answers there, so that server has to be paired again.
 func (s *Server) keepSecrets(key string, v any) any {
 	var current any
 	if raw := s.cfg.Store.Meta(key); raw == "" || json.Unmarshal([]byte(raw), &current) != nil {

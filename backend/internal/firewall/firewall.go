@@ -1,15 +1,3 @@
-// Package firewall is the firewall the dashboard manages: rules that allow, block or limit traffic by
-// address and port, coming in or going out, checked in order with the first match deciding; and what
-// happens to incoming traffic no rule decides, left to the machine's own firewall or dropped. The rules
-// live in chains of their own (NIGHTJAR-RULES first in INPUT, NIGHTJAR-OUT first in OUTPUT), for IPv4
-// and IPv6, are saved, and are put back in place when the program starts, since iptables forgets them
-// on a reboot. It also reads what the rules caught, the traffic they dropped, which firewall the
-// machine runs with its own rules, and which ports are open.
-//
-// It refuses what would cut off what must keep reaching the machine: the dashboard that asked, and
-// whoever is logged in over SSH. Dropping what no rule allows keeps SSH, the dashboard's ports, ping
-// and replies open, and goes back by itself unless it is kept within a minute, so a change that cuts
-// the dashboard off undoes itself.
 package firewall
 
 import (
@@ -33,67 +21,46 @@ import (
 
 var log = logx.Component("Firewall")
 
-// The chains the rules live in: incoming, then outgoing. INPUT jumps to Chain just after the
-// defender's chain (ddos.Chain), whose limits and blocks answer a flood before any allow here can let
-// it in.
 const (
 	Chain    = ddos.RulesChain
 	OutChain = "NIGHTJAR-OUT"
 )
 
-// Rule is one rule: allow, block or limit traffic to a port or ports (empty for all) over tcp, udp
-// or both, from an address or network (empty for anyone); for an outgoing rule, to that address. A
-// limit drops what each address sends beyond its rate: new connections over tcp, packets over udp.
 type Rule struct {
-	ID     string `json:"id"`
-	Action string `json:"action"` // "allow", "block" or "limit"
-	// Direction is "out" for what this machine starts sending; empty is incoming.
-	Direction string `json:"direction,omitempty"`
-	// Source is the other end: where incoming traffic comes from, or where outgoing traffic goes.
-	Source string `json:"source,omitempty"`
-	Port   string `json:"port,omitempty"`  // "22", "8000:8100" or "80,443"
-	Proto  string `json:"proto,omitempty"` // "tcp", "udp", or empty for both
-	// Rate is a limit's rate for each address: "6/min", "20/sec" or "100/hour".
-	Rate string `json:"rate,omitempty"`
-	Note string `json:"note,omitempty"`
-	// Paused rules are kept but not in place.
-	Paused bool    `json:"paused,omitempty"`
-	Added  float64 `json:"added"`
+	ID        string  `json:"id"`
+	Action    string  `json:"action"`
+	Direction string  `json:"direction,omitempty"`
+	Source    string  `json:"source,omitempty"`
+	Port      string  `json:"port,omitempty"`
+	Proto     string  `json:"proto,omitempty"`
+	Rate      string  `json:"rate,omitempty"`
+	Note      string  `json:"note,omitempty"`
+	Paused    bool    `json:"paused,omitempty"`
+	Added     float64 `json:"added"`
 }
 
-// Out says whether a rule is for outgoing traffic.
 func (r Rule) Out() bool { return r.Direction == "out" }
 
-// Port is a port something listens on, and the service holding it.
 type Port struct {
 	Port  uint16 `json:"port"`
 	Proto string `json:"proto"`
 	Service
-	// Local is a port open on loopback only, which the network cannot reach anyway.
-	Local bool `json:"local,omitempty"`
-	// Allowed is a port anyone may reach whatever the default: a rule allows everyone to it, or it is
-	// kept open.
-	Allowed bool `json:"allowed,omitempty"`
-	// Blocked is a port a rule shuts for everyone, before anything keeps it open; Only are the
-	// addresses rules ahead of that block still let in ("only the dashboard on 9101").
+	Local   bool     `json:"local,omitempty"`
+	Allowed bool     `json:"allowed,omitempty"`
 	Blocked bool     `json:"blocked,omitempty"`
 	Only    []string `json:"only,omitempty"`
 }
 
-// Open is a port kept open to everyone however the rest is decided: SSH, the dashboard's.
 type Open struct {
 	Port uint16 `json:"port"`
 	What string `json:"what"`
 }
 
-// Hits is what one rule caught since the rules were last put in place.
 type Hits struct {
 	Packets uint64 `json:"packets"`
 	Bytes   uint64 `json:"bytes"`
 }
 
-// Drop is one packet the firewall dropped, from the kernel's log. Rule is the rule's ID, or "default"
-// for incoming traffic no rule allowed.
 type Drop struct {
 	At        float64 `json:"at"`
 	Rule      string  `json:"rule"`
@@ -104,78 +71,47 @@ type Drop struct {
 	Port      uint16  `json:"port,omitempty"`
 }
 
-// Pending is a change of the default waiting to be kept; at Until it goes back by itself.
 type Pending struct {
 	Default string  `json:"default"`
 	Until   float64 `json:"until"`
 }
 
-// Status is the machine's firewall as the dashboard shows it.
 type Status struct {
-	// Full is a firewall that knows outgoing rules, their order, pausing and the default; agents from
-	// before it answer without it.
-	Full bool `json:"full"`
-	// Tool is the firewall the machine runs: "ufw", "firewalld", or "iptables" for plain rules.
-	Tool string `json:"tool"`
-	// Policy is what the machine's INPUT does with what no rule decides: "ACCEPT" or "DROP".
-	Policy string `json:"policy,omitempty"`
-	// Default is what happens here to incoming traffic no rule decides: "" leaves it to the
-	// machine's own firewall, "drop" drops it.
-	Default string   `json:"default"`
-	Pending *Pending `json:"pending,omitempty"`
-	// Open are the ports kept open to everyone whatever the default.
-	Open      []Open `json:"open"`
-	Rules     []Rule `json:"rules"`
-	Listening []Port `json:"listening"`
-	// Locks are the ports pinned to a service (see Lock), and how each stands.
-	Locks []LockState `json:"locks"`
-	// Hits is what each rule caught, by ID, and "default" for what the default dropped, counted
-	// from Since, when the rules were last put in place.
-	Hits  map[string]Hits `json:"hits"`
-	Since float64         `json:"since,omitempty"`
-	// Drops are the latest packets dropped, newest first: a sample, at most a few a minute for each
-	// rule. DropsNote says why there are none to show when the log could not be read.
-	Drops     []Drop `json:"drops"`
-	DropsNote string `json:"drops_note,omitempty"`
-	// Native is the machine's own firewall rules, as its tool lists them.
-	Native string `json:"native,omitempty"`
-	// Problem says why rules cannot be set here.
-	Problem string `json:"problem,omitempty"`
-	// Now is this machine's clock as it answered: Pending.Until and Since are on it, and a browser
-	// on another clock counts down against it.
-	Now float64 `json:"now"`
+	Full      bool            `json:"full"`
+	Tool      string          `json:"tool"`
+	Policy    string          `json:"policy,omitempty"`
+	Default   string          `json:"default"`
+	Pending   *Pending        `json:"pending,omitempty"`
+	Open      []Open          `json:"open"`
+	Rules     []Rule          `json:"rules"`
+	Listening []Port          `json:"listening"`
+	Locks     []LockState     `json:"locks"`
+	Hits      map[string]Hits `json:"hits"`
+	Since     float64         `json:"since,omitempty"`
+	Drops     []Drop          `json:"drops"`
+	DropsNote string          `json:"drops_note,omitempty"`
+	Native    string          `json:"native,omitempty"`
+	Problem   string          `json:"problem,omitempty"`
+	Now       float64         `json:"now"`
 }
 
-// Reach is an address that must keep reaching a port here: the dashboard, an SSH login.
 type Reach struct {
 	Address string
 	Ports   []uint16
 	What    string
 }
 
-// Manager keeps the rules.
 type Manager struct {
-	// Load and Save read and keep the rules between runs.
-	Load func() []byte
-	Save func([]byte) error
-	// Exec runs iptables and the firewall tools, with stdin; nil runs them. For tests.
-	Exec func(ctx context.Context, stdin []byte, name string, args ...string) (string, error)
-	// Proc is where /proc is; empty is /proc.
-	Proc string
-	// Now is the clock; nil is time.Now.
-	Now func() time.Time
-	// Open are the ports to keep open to everyone besides SSH's: the dashboard's.
-	Open []Open
-	// KeepWithin is how long a change of the default waits to be kept; zero is a minute.
+	Load       func() []byte
+	Save       func([]byte) error
+	Exec       func(ctx context.Context, stdin []byte, name string, args ...string) (string, error)
+	Proc       string
+	Now        func() time.Time
+	Open       []Open
 	KeepWithin time.Duration
-	// CheckEvery is how often the rules in place are checked, and put back if a tool that reloads
-	// the whole firewall took them out, or the ports to keep open changed; zero is a minute.
 	CheckEvery time.Duration
-	// LockEvery is how often the locked ports are checked; zero is every 5 seconds.
-	LockEvery time.Duration
-	// OnLock hears of a locked port another program took, and of it given back (or let go), as
-	// the checks find it. It is called with nothing held.
-	OnLock func(LockState)
+	LockEvery  time.Duration
+	OnLock     func(LockState)
 
 	mu      sync.Mutex
 	started bool
@@ -185,10 +121,10 @@ type Manager struct {
 	def     string
 	pending *pendingChange
 	applied time.Time
-	built   string // what was last put in place, for each family
-	v6Err   string // why IPv6 last turned the rules down
+	built   string
+	v6Err   string
 	locks   []Lock
-	states  map[string]LockState // how each lock stood at the last check, by ID
+	states  map[string]LockState
 	watch   lockWatch
 }
 
@@ -232,8 +168,6 @@ func (m *Manager) run(ctx context.Context, stdin []byte, name string, args ...st
 	return string(out), err
 }
 
-// saved is how the rules are kept. Before version 2 the rules were not in order: blocks came first,
-// then limits, then allows, which is the order they are put in when read.
 type saved struct {
 	Version int    `json:"version"`
 	Rules   []Rule `json:"rules"`
@@ -241,7 +175,6 @@ type saved struct {
 	Locks   []Lock `json:"locks,omitempty"`
 }
 
-// Start loads the saved rules and puts them in place, then keeps them there until ctx ends.
 func (m *Manager) Start(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -250,7 +183,6 @@ func (m *Manager) Start(ctx context.Context) {
 	go m.watchLocks(ctx)
 }
 
-// keepInPlace checks the rules every CheckEvery until ctx ends.
 func (m *Manager) keepInPlace(ctx context.Context) {
 	t := time.NewTicker(cmp.Or(m.CheckEvery, time.Minute))
 	defer t.Stop()
@@ -266,17 +198,12 @@ func (m *Manager) keepInPlace(ctx context.Context) {
 	}
 }
 
-// checkLocked puts the rules back when they are not what was put in place: the ports to keep open
-// changed (SSH moved to another), or a tool that reloads the whole firewall (netfilter-persistent,
-// iptables-restore) took out the jumps to them.
 func (m *Manager) checkLocked(ctx context.Context) {
 	if !m.started || m.problem != "" {
 		return
 	}
 	needIn, needOut, rules := m.wantLocked()
 	if strings.Join(rules, "") != m.built {
-		// The ports to keep open changed, or the last try to put the rules in place failed (for IPv6
-		// alone, already said).
 		if m.v6Err == "" {
 			log.Info("Putting the firewall rules in place again", "open", fmt.Sprint(m.openLocked()))
 		}
@@ -303,8 +230,6 @@ func (m *Manager) checkLocked(ctx context.Context) {
 	}
 }
 
-// Uninstall takes the rules out of the firewall for good, their chains and the jumps to them in both
-// families, for when the program is removed. The saved rules are left to whoever removes them.
 func (m *Manager) Uninstall(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -350,11 +275,8 @@ func (m *Manager) startLocked(ctx context.Context) {
 			return
 		}
 		if _, err := exec.LookPath("ip6tables-restore"); err == nil {
-			// ip6tables can be installed on a kernel booted without IPv6 (ipv6.disable=1), where every
-			// change to it fails: the rules are then for IPv4 alone.
 			if _, err := m.run(ctx, nil, "ip6tables", "-w", "-S", "INPUT"); err != nil {
 				log.Info("IPv6 has no firewall here; the rules are for IPv4 only", "err", err)
-				// Should it have taken them in an earlier run, they would stay as they were.
 				m.takeOutLocked(ctx, "ip6tables", Chain, "INPUT")
 				m.takeOutLocked(ctx, "ip6tables", OutChain, "OUTPUT")
 			} else {
@@ -376,7 +298,6 @@ func rank(action string) int {
 	return map[string]int{"block": 0, "limit": 1, "allow": 2}[action]
 }
 
-// Status reads the machine's firewall, its open ports, the rules set here and what they caught.
 func (m *Manager) Status(ctx context.Context) Status {
 	m.mu.Lock()
 	if !m.started {
@@ -428,7 +349,6 @@ func (m *Manager) Status(ctx context.Context) Status {
 				countHits(out, st.Hits)
 			}
 		}
-		// A locked port's drops name its lock.
 		named := slices.Clone(st.Rules)
 		for _, l := range locks {
 			named = append(named, Rule{ID: l.ID})
@@ -448,7 +368,6 @@ func (m *Manager) Status(ctx context.Context) Status {
 	return st
 }
 
-// openLocked are the ports kept open: SSH's, as they are now, and the dashboard's.
 func (m *Manager) openLocked() []Open {
 	out := []Open{}
 	seen := map[uint16]bool{}
@@ -467,16 +386,11 @@ func (m *Manager) openLocked() []Open {
 	return out
 }
 
-// Allowed says whether anyone may reach a port whatever the default (see Reachable).
 func Allowed(p Port, rules []Rule, open []Open) bool {
 	allowed, _, _ := Reachable(p, rules, open)
 	return allowed
 }
 
-// Reachable is how everyone reaches a port, read as iptables reads it: the rules come first, in order,
-// and the first for everyone that covers the port decides; only when none does is a port kept open
-// (SSH's, the dashboard's) let in. So a block for everyone shuts a kept-open port too, and the
-// addresses allowed ahead of it are the only ones still let in (only).
 func Reachable(p Port, rules []Rule, open []Open) (allowed, blocked bool, only []string) {
 	for _, r := range rules {
 		if r.Paused || r.Out() || (r.Proto != "" && r.Proto != p.Proto) || !covers(r, p.Port) {
@@ -499,12 +413,6 @@ func Reachable(p Port, rules []Rule, open []Open) (allowed, blocked bool, only [
 	return kept, false, nil
 }
 
-// Add checks a rule, puts it in place and keeps it. keep are those who must keep reaching the machine
-// besides whoever is logged in over SSH, which it finds itself. A new allow goes last, unless it only
-// lets in part of what a block (or limit) stops: then it is an exception to that block ("allow my
-// other server on 5432" with "block everyone on the database ports") and goes just before it, where
-// it takes effect. A new block or limit goes before the allows, so it is not lifted by one, except
-// those that are exceptions to it, which stay ahead of it.
 func (m *Manager) Add(ctx context.Context, r Rule, keep []Reach) (Rule, error) {
 	r, err := m.check(r, keep)
 	if err != nil {
@@ -538,8 +446,6 @@ func (m *Manager) Add(ctx context.Context, r Rule, keep []Reach) (Rule, error) {
 	return r, nil
 }
 
-// Update changes a rule in place, keeping its ID and where it stands: what it matches, its note, or
-// whether it is paused.
 func (m *Manager) Update(ctx context.Context, id string, r Rule, keep []Reach) (Rule, error) {
 	r, err := m.check(r, keep)
 	if err != nil {
@@ -570,9 +476,6 @@ func (m *Manager) Update(ctx context.Context, id string, r Rule, keep []Reach) (
 	return r, nil
 }
 
-// Order puts the rules in the order given, which must name each of them once. An order that would
-// cut off one in keep (or an SSH login) is refused: an allow moved below the block it is an
-// exception to.
 func (m *Manager) Order(ctx context.Context, ids []string, keep ...Reach) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -601,8 +504,6 @@ func (m *Manager) Order(ctx context.Context, ids []string, keep ...Reach) error 
 	return m.changeLocked(ctx, rules)
 }
 
-// Remove takes a rule out, unless that would cut off one in keep (or an SSH login): the allow that a
-// block behind it makes an exception for.
 func (m *Manager) Remove(ctx context.Context, id string, keep ...Reach) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -625,9 +526,6 @@ func (m *Manager) Remove(ctx context.Context, id string, keep ...Reach) error {
 	return nil
 }
 
-// SetDefault changes what happens to incoming traffic no rule decides: "drop" drops it, "" leaves it
-// to the machine's own firewall. It is in place at once and goes back by itself unless Keep is called
-// within KeepWithin.
 func (m *Manager) SetDefault(ctx context.Context, def string) (Pending, error) {
 	if def != "" && def != "drop" {
 		return Pending{}, errors.New(`the default is "drop", or empty to leave it to the machine's firewall`)
@@ -661,7 +559,6 @@ func (m *Manager) SetDefault(ctx context.Context, def string) (Pending, error) {
 	return Pending{Default: def, Until: float64(p.until.Unix())}, nil
 }
 
-// Keep keeps a change of the default (keep) or puts it back now.
 func (m *Manager) Keep(ctx context.Context, keep bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -681,7 +578,6 @@ func (m *Manager) Keep(ctx context.Context, keep bool) error {
 	return m.applyLocked(context.WithoutCancel(ctx))
 }
 
-// lapse puts a change of the default back when it was not kept in time.
 func (m *Manager) lapse(p *pendingChange) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -696,16 +592,12 @@ func (m *Manager) lapse(p *pendingChange) {
 	}
 }
 
-// ErrNotFound is a rule that is not there.
 var ErrNotFound = errors.New("no such rule")
 
-// check puts a rule in one form; whether it may go in is for guardLocked, on the rules it would join.
 func (m *Manager) check(r Rule, _ []Reach) (Rule, error) {
 	return Normalize(r)
 }
 
-// guardLocked refuses rules, as they would stand after a change, that cut off those in keep or
-// whoever is logged in over SSH.
 func (m *Manager) guardLocked(rules []Rule, keep []Reach) error {
 	return guard(rules, append(slices.Clone(keep), sshLogins(m.proc())...))
 }
@@ -720,15 +612,12 @@ func (m *Manager) readyLocked(ctx context.Context) error {
 	return nil
 }
 
-// sameLocked says whether another rule (not skip) matches the same traffic the same way.
 func (m *Manager) sameLocked(r Rule, skip string) bool {
 	return slices.ContainsFunc(m.rules, func(o Rule) bool {
 		return o.ID != skip && o.Action == r.Action && o.Direction == r.Direction && o.Source == r.Source && o.Port == r.Port && o.Proto == r.Proto && o.Rate == r.Rate
 	})
 }
 
-// changeLocked puts rules in place and keeps them, or leaves things as they were if iptables turns
-// them down.
 func (m *Manager) changeLocked(ctx context.Context, rules []Rule) error {
 	before := m.rules
 	m.rules = rules
@@ -741,8 +630,6 @@ func (m *Manager) changeLocked(ctx context.Context, rules []Rule) error {
 	return nil
 }
 
-// saveLocked keeps the rules, and the default unless a change of it is still waiting to be kept: a
-// restart before then comes back with the old one.
 func (m *Manager) saveLocked() {
 	if m.Save == nil {
 		return
@@ -757,7 +644,6 @@ func (m *Manager) saveLocked() {
 	}
 }
 
-// familiesLocked are the iptables commands for the families the rules go to.
 func (m *Manager) familiesLocked() []string {
 	if m.ipv6 {
 		return []string{"iptables", "ip6tables"}
@@ -765,8 +651,6 @@ func (m *Manager) familiesLocked() []string {
 	return []string{"iptables"}
 }
 
-// wantLocked is what applyLocked puts in place: whether each chain is needed, and the rules of each
-// family in familiesLocked's order, none when neither chain is.
 func (m *Manager) wantLocked() (needIn, needOut bool, rules []string) {
 	open := []uint16{}
 	for _, o := range m.openLocked() {
@@ -783,7 +667,6 @@ func (m *Manager) wantLocked() (needIn, needOut bool, rules []string) {
 	return needIn, needOut, rules
 }
 
-// takeOutLocked takes a chain out of its hook however many times it is there, and deletes it.
 func (m *Manager) takeOutLocked(ctx context.Context, cmd, chain, hook string) {
 	for range 10 {
 		if _, err := m.run(ctx, nil, cmd, "-w", "-D", hook, "-j", chain); err != nil {
@@ -795,8 +678,6 @@ func (m *Manager) takeOutLocked(ctx context.Context, cmd, chain, hook string) {
 	}
 }
 
-// applyLocked puts the rules in place, in both families, and takes away a chain with nothing in it.
-// IPv6 turning them down is said in the log but does not stop IPv4 having them.
 func (m *Manager) applyLocked(ctx context.Context) error {
 	needIn, needOut, rules := m.wantLocked()
 	m.built = ""
@@ -811,7 +692,6 @@ func (m *Manager) applyLocked(ctx context.Context) error {
 			if cmd != "ip6tables" {
 				return err
 			}
-			// Left out of what was built, so the next check tries again.
 			if v6Err = err.Error(); v6Err != m.v6Err {
 				log.Warn("Could not put the firewall rules in place for IPv6; IPv4 has them", "err", err)
 			}
@@ -823,8 +703,6 @@ func (m *Manager) applyLocked(ctx context.Context) error {
 	return nil
 }
 
-// applyFamilyLocked puts one family's rules (empty for none) in place, and its chains in their hooks
-// or out of them.
 func (m *Manager) applyFamilyLocked(ctx context.Context, cmd, rules string, needIn, needOut bool) error {
 	if rules != "" {
 		if _, err := m.run(ctx, []byte(rules), cmd+"-restore", "-w", "--noflush"); err != nil {
@@ -846,9 +724,6 @@ func (m *Manager) applyFamilyLocked(ctx context.Context, cmd, rules string, need
 	return nil
 }
 
-// jumpsLocked reads where hook jumps to chain and, in INPUT, to the defender's chain; placed is a
-// jump to chain that comes after the defender's, when there is one. err is INPUT that could not be
-// read.
 func (m *Manager) jumpsLocked(ctx context.Context, cmd, chain, hook string) (own, defender []int, placed bool, err error) {
 	if hook != "INPUT" {
 		_, err := m.run(ctx, nil, cmd, "-w", "-C", hook, "-j", chain)
@@ -862,10 +737,6 @@ func (m *Manager) jumpsLocked(ctx context.Context, cmd, chain, hook string) (own
 	return own, defender, len(own) > 0 && (len(defender) == 0 || own[0] > defender[0]), nil
 }
 
-// jumpLocked sends hook through chain. In INPUT the jump goes just after the defender's, or first
-// when it is not there: it inserts its own at the top as it starts defending. A jump found before the
-// defender's is moved after it, the new one put in before the old one is taken out, so the rules are
-// never out of the way.
 func (m *Manager) jumpLocked(ctx context.Context, cmd, chain, hook string) error {
 	own, defender, placed, err := m.jumpsLocked(ctx, cmd, chain, hook)
 	if placed || err != nil {
@@ -878,8 +749,6 @@ func (m *Manager) jumpLocked(ctx context.Context, cmd, chain, hook string) error
 	if _, err := m.run(ctx, nil, cmd, "-w", "-I", hook, strconv.Itoa(at), "-j", chain); err != nil {
 		return err
 	}
-	// Deleting by match takes the first jump each time, and those before the defender's come before
-	// the new one.
 	for _, p := range own {
 		if p < at {
 			m.run(ctx, nil, cmd, "-w", "-D", hook, "-j", chain)
@@ -888,8 +757,6 @@ func (m *Manager) jumpLocked(ctx context.Context, cmd, chain, hook string) error
 	return nil
 }
 
-// Normalize checks a rule and puts it in one form: a lone address as itself, a network by its start,
-// ports as "22", "8000:8100" or "80,443,8000:8100".
 func Normalize(r Rule) (Rule, error) {
 	r.Action = strings.ToLower(strings.TrimSpace(r.Action))
 	r.Direction = strings.ToLower(strings.TrimSpace(r.Direction))
@@ -963,8 +830,6 @@ func Normalize(r Rule) (Rule, error) {
 	return r, nil
 }
 
-// normalizePorts reads "22", "8000-8100" or "80, 443, 8000-8100": at most 15 ports, a range counting
-// as two, which is what iptables takes in one rule.
 func normalizePorts(s string) (string, error) {
 	var parts []string
 	n := 0
@@ -1011,7 +876,6 @@ func cidr(s string) string {
 	return s + "/32"
 }
 
-// covers says whether a rule's ports include p.
 func covers(r Rule, p uint16) bool {
 	if r.Port == "" {
 		return true
@@ -1030,14 +894,8 @@ func covers(r Rule, p uint16) bool {
 	return false
 }
 
-// minKeptPerMinute is the tightest limit allowed on the ports the dashboard and SSH logins use.
 const minKeptPerMinute = 6
 
-// guard refuses rules that would cut off one who must keep reaching the machine. It reads them as
-// iptables does, in order with the first match deciding, so a block is fine behind an allow that lets
-// that one through first ("allow the dashboard on 9101, then block everyone on 9101"), and taking that
-// allow away, pausing it or moving it below the block is refused in turn. A limit loose enough lets
-// them through like an allow; a tighter one is refused.
 func guard(rules []Rule, keep []Reach) error {
 	for _, k := range keep {
 		ip := net.ParseIP(k.Address)
@@ -1056,15 +914,13 @@ func guard(rules []Rule, keep []Reach) error {
 				default:
 					return fmt.Errorf("that would cut off %s (%s, port %d)", k.What, k.Address, p)
 				}
-				break // the first rule that matches decides
+				break
 			}
 		}
 	}
 	return nil
 }
 
-// allowAt is where a new allow r goes: before the first block or limit it is an exception to (one it
-// lies within), so it takes effect; else last.
 func allowAt(rules []Rule, r Rule) int {
 	if i := slices.IndexFunc(rules, func(o Rule) bool { return o.Action != "allow" && within(r, o) }); i >= 0 {
 		return i
@@ -1072,10 +928,6 @@ func allowAt(rules []Rule, r Rule) int {
 	return len(rules)
 }
 
-// blockAt is where a new block or limit r goes: before the first allow that would lift it for some of
-// what it stops. Allows for other traffic do not meet it, wherever they stand, and an allow within it
-// is an exception to it, which belongs before it ("allow the dashboard on 9101", then "block everyone
-// on 9101").
 func blockAt(rules []Rule, r Rule) int {
 	if i := slices.IndexFunc(rules, func(o Rule) bool { return o.Action == "allow" && overlaps(o, r) && !within(o, r) }); i >= 0 {
 		return i
@@ -1083,7 +935,6 @@ func blockAt(rules []Rule, r Rule) int {
 	return len(rules)
 }
 
-// overlaps says whether some traffic matches both rules.
 func overlaps(a, b Rule) bool {
 	if a.Out() != b.Out() || (a.Proto != "" && b.Proto != "" && a.Proto != b.Proto) {
 		return false
@@ -1101,7 +952,6 @@ func overlaps(a, b Rule) bool {
 	return slices.ContainsFunc(ports(a), func(p uint16) bool { return covers(b, p) })
 }
 
-// ports lists every port a rule names (not one with no ports, which is every port).
 func ports(r Rule) []uint16 {
 	var out []uint16
 	for item := range strings.SplitSeq(r.Port, ",") {
@@ -1118,8 +968,6 @@ func ports(r Rule) []uint16 {
 	return out
 }
 
-// catches says whether an incoming rule matches TCP from ip to port p, as one who must keep reaching
-// the machine uses it.
 func catches(r Rule, ip net.IP, p uint16) bool {
 	if r.Proto != "" && r.Proto != "tcp" {
 		return false
@@ -1132,8 +980,6 @@ func catches(r Rule, ip net.IP, p uint16) bool {
 	return covers(r, p)
 }
 
-// within says whether everything allow a matches, b matches too: then a is an exception carved out of
-// b ("allow the dashboard on 9101" out of "block everyone on 9101"), and a block b belongs behind it.
 func within(a, b Rule) bool {
 	if a.Out() != b.Out() || (b.Proto != "" && a.Proto != b.Proto) {
 		return false
@@ -1159,12 +1005,9 @@ func within(a, b Rule) bool {
 	if a.Port == "" {
 		return false
 	}
-	// Every port a names must be one b covers.
 	return !slices.ContainsFunc(ports(a), func(p uint16) bool { return !covers(b, p) })
 }
 
-// sshLogins are the addresses logged in over SSH now, which a block must not catch: those sshd let in,
-// not whoever has merely connected to it.
 func sshLogins(proc string) []Reach {
 	logins := ddos.SSHLogins(proc)
 	if len(logins) == 0 {
@@ -1182,8 +1025,6 @@ func sshLogins(proc string) []Reach {
 	return out
 }
 
-// Describe puts a rule in words: "block 203.0.113.7 on tcp port 22", "block outgoing to anyone on
-// port 25".
 func Describe(r Rule) string {
 	who := "anyone"
 	if r.Source != "" {
@@ -1208,7 +1049,6 @@ func Describe(r Rule) string {
 	return fmt.Sprintf("%s %s on %s", r.Action, who, what)
 }
 
-// rateUnits are the units a limit's rate can be given in, and how many of each fit in a minute.
 var rateUnits = map[string]struct {
 	unit      string
 	perMinute float64
@@ -1218,7 +1058,6 @@ var rateUnits = map[string]struct {
 	"h": {"hour", 1.0 / 60}, "hour": {"hour", 1.0 / 60},
 }
 
-// normalizeRate reads "6/min", "6 per minute" or "20/s" as "6/min" or "20/sec".
 func normalizeRate(s string) (string, error) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.ReplaceAll(s, " per ", "/")
@@ -1234,14 +1073,12 @@ func normalizeRate(s string) (string, error) {
 	return strconv.Itoa(count) + "/" + u.unit, nil
 }
 
-// perMinute is a rate in a minute.
 func perMinute(rate string) float64 {
 	n, unit, _ := strings.Cut(rate, "/")
 	count, _ := strconv.ParseFloat(n, 64)
 	return count * rateUnits[unit].perMinute
 }
 
-// clip keeps the first n lines of s.
 func clip(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	if len(lines) > n {

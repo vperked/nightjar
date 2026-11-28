@@ -7,10 +7,6 @@ import { SettingsGroup } from './SettingsGroup';
 import { configChanged } from './Sections';
 import { useToast } from './Toasts';
 
-// The account's Settings sections: the admin's password and two-factor sign-in, the viewers, and
-// the page a viewer gets at /settings. Kept apart from the sign-in screens, which every visit loads.
-
-// AccountSection changes the admin password from Settings. Other browsers are signed out.
 export function AccountSection() {
   const config = useConfig();
   const notify = useToast();
@@ -66,7 +62,6 @@ export function AccountSection() {
   );
 }
 
-// TwoFactor turns on sign-in codes from an authenticator app, or off again.
 function TwoFactor({ on, left }: { on: boolean; left: number }) {
   const notify = useToast();
   const [setup, setSetup] = useState<{ secret: string; link: string }>();
@@ -75,8 +70,6 @@ function TwoFactor({ on, left }: { on: boolean; left: number }) {
   const [recovery, setRecovery] = useState<string[]>();
   const [error, setError] = useState('');
   const [turningOff, setTurningOff] = useState(false);
-  // One request at a time: a double-click would otherwise send the same change twice. The ref
-  // catches a second click before the disabled button has rendered.
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const run = async (fn: () => Promise<void>) => {
@@ -93,7 +86,6 @@ function TwoFactor({ on, left }: { on: boolean; left: number }) {
       setBusy(false);
     }
   };
-  // Cancel leaves the setup or the turning off without a trace of what was typed.
   const cancel = () => {
     setSetup(undefined);
     setTurningOff(false);
@@ -122,7 +114,6 @@ function TwoFactor({ on, left }: { on: boolean; left: number }) {
       setTurningOff(false);
       setPassword('');
       setCode('');
-      // Codes from before are spent with it; showing them still would only mislead.
       setRecovery(undefined);
       configChanged();
       notify({ tone: 'ok', title: 'Two-factor sign-in is off' });
@@ -202,8 +193,6 @@ function TwoFactor({ on, left }: { on: boolean; left: number }) {
   );
 }
 
-// ViewersSection lets the admin make read-only accounts: they see the dashboard but change nothing,
-// and never see settings, backups or keys.
 export function ViewersSection() {
   const config = useConfig();
   const notify = useToast();
@@ -322,7 +311,6 @@ export function ViewersSection() {
   );
 }
 
-// ViewerAccountPage is what a viewer gets at /settings: its own password, and nothing else.
 export function ViewerAccountPage() {
   return (
     <main>

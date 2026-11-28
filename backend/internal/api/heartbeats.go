@@ -9,13 +9,8 @@ import (
 	"time"
 )
 
-// A job pings its heartbeat check with the check's secret token in the URL, so it needs no
-// sign-in: /ping/<token> when it finished well, /start when it begins, /fail when it failed, or
-// /<exit code>. What it sends in the body (its last lines of output, say) is kept with the ping.
-
 var pingKindRE = regexp.MustCompile(`^(start|fail|\d{1,3})$`)
 
-// maxPingBody is how much of a ping's body is read.
 const maxPingBody = 16 << 10
 
 func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
@@ -41,8 +36,6 @@ func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "OK\n")
 }
 
-// repairs lists the repair attempts, newest first (of one check with ?check=), and the scripts
-// a repair can run.
 func (s *Server) repairs(w http.ResponseWriter, r *http.Request) {
 	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
 	if err != nil || limit <= 0 || limit > 500 {
@@ -55,7 +48,6 @@ func (s *Server) repairs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// repairCheck runs a check's repair once, now, to try it out.
 func (s *Server) repairCheck(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if s.ctx.Services == nil || !s.ctx.Services.Has(name) {

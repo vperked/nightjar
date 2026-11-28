@@ -14,7 +14,6 @@ import (
 	"nightjar/internal/kernel"
 )
 
-// beaten says whether the freeze monitor heard a heartbeat since it was set back to zero.
 func beaten(f *FreezeMonitor) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -27,8 +26,6 @@ func unbeat(f *FreezeMonitor) {
 	f.mu.Unlock()
 }
 
-// An alert waiting on a slow channel beats for the loop only when the loop sent it: one from an
-// uptime check or the API must not hide a loop that has hung.
 func TestOnlyTheLoopsOwnAlertsBeat(t *testing.T) {
 	ctx := &Context{Freeze: NewFreezeMonitor(10, 20)}
 	unbeat(ctx.Freeze)
@@ -51,7 +48,6 @@ func TestOnlyTheLoopsOwnAlertsBeat(t *testing.T) {
 	onLoop := func(fn func()) { loopIn <- fn; <-loopOut }
 	defer close(loopIn)
 
-	// Another goroutine, the loop's own children included, waits on its own alert.
 	onLoop(func() {
 		var child sync.WaitGroup
 		child.Go(ctx.LoopWaiting)
@@ -68,7 +64,6 @@ func TestOnlyTheLoopsOwnAlertsBeat(t *testing.T) {
 	}
 }
 
-// A cleanup that timed out goes on; the next one is skipped until it ends, not run beside it.
 func TestACleanupStillRunningIsNotJoinedByAnother(t *testing.T) {
 	h := newHandler(&Context{}, "Disk")
 	release := make(chan struct{})
@@ -89,7 +84,6 @@ func TestACleanupStillRunningIsNotJoinedByAnother(t *testing.T) {
 	}
 }
 
-// While a crash check that timed out is still running, no kernel check starts beside it.
 func TestKernelChecksWaitForACrashCheckStillRunning(t *testing.T) {
 	ctx := &Context{Cfg: config.Settings{KernelMonitorEnabled: true, KernelCheckInterval: 1, KernelStabilityCheckInterval: 1}}
 	ctx.Kernel = kernel.New(filepath.Join(t.TempDir(), "k.json"), nil)
@@ -102,7 +96,6 @@ func TestKernelChecksWaitForACrashCheckStillRunning(t *testing.T) {
 	}
 }
 
-// Stopping waits for uptime checks and repairs only so long, so it ends inside systemd's stop timeout.
 func TestStoppingDoesNotWaitForeverOnChecks(t *testing.T) {
 	old := stopBudget
 	stopBudget = 50 * time.Millisecond
@@ -119,8 +112,6 @@ func TestStoppingDoesNotWaitForeverOnChecks(t *testing.T) {
 	}
 }
 
-// The routine log step at DISK_CLEANUP_THRESHOLD removes rotated archives and leaves the live
-// logs whole; only at DISK_AGGRESSIVE_CLEANUP_THRESHOLD are they emptied.
 func TestTheRoutineLogStepLeavesLiveLogsWhole(t *testing.T) {
 	dir := t.TempDir()
 	logs := cleanup.NewLogMonitor(filepath.Join(dir, "nightjar.log"), 100, 7)

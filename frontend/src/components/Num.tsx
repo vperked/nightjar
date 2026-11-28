@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 
 const reduced = () => typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-// Num shows a number that glides to each new value instead of jumping, formatted by format.
 export function Num({ value, format, duration = 500 }: { value: number; format: (n: number) => string; duration?: number }) {
   const [shown, setShown] = useState(value);
   const from = useRef(value);

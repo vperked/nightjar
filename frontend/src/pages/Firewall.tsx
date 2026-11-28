@@ -7,8 +7,6 @@ import { Select } from '../components/Select';
 import { Skeleton } from '../components/Skeleton';
 import { NetworkTabs } from '../components/ui';
 
-// FirewallPage manages the whole firewall of this machine, or of a server through its agent
-// (?server=<id>): what happens to traffic no rule decides, the rules, what they dropped.
 export function FirewallPage() {
   const [params, setParams] = useSearchParams();
   const server = params.get('server') || 'local';

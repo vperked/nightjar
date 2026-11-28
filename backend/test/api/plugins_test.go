@@ -38,7 +38,6 @@ func TestPluginsAPI(t *testing.T) {
 	if list := body["plugins"].([]any); code != http.StatusOK || len(list) != 1 || list[0].(map[string]any)["enabled"] != false {
 		t.Fatalf("list: %d %v", code, body)
 	}
-	// Trying it works while it is off; turning it on needs its token, which never comes back.
 	if _, body = m.send(t, http.MethodPost, "/api/plugins/echo/try", `{"mode":"check","argument":"hello"}`); body["check"].(map[string]any)["detail"] != "got hello" {
 		t.Fatalf("try: %v", body)
 	}
@@ -56,7 +55,6 @@ func TestPluginsAPI(t *testing.T) {
 		t.Fatalf("unknown plugin: %d", code)
 	}
 
-	// A check of type plugin runs it.
 	if code, body = m.send(t, http.MethodPost, "/api/checks", `{"name":"echo","type":"plugin","target":"echo:world"}`); code != http.StatusCreated {
 		t.Fatalf("add plugin check: %d %v", code, body)
 	}
@@ -76,8 +74,6 @@ func TestPluginsAPI(t *testing.T) {
 	}
 }
 
-// Finding a plugin that delivers alerts restarts Nightjar to set up its channel; the answer says so,
-// for the dashboard to wait for it.
 func TestRescanSaysWhenItRestarts(t *testing.T) {
 	m := newManaged(t)
 	root := t.TempDir()

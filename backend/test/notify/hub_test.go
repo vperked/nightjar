@@ -13,7 +13,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// fake is a channel that records what it is sent.
 type fake struct {
 	name  string
 	fail  bool
@@ -87,7 +86,6 @@ func TestHubKeepsEveryAlertAndRoutesByArea(t *testing.T) {
 		t.Fatalf("the Plex alert should go to Discord only, got %+v", h[0])
 	}
 
-	// A rule turns media off for Discord; other areas keep their defaults.
 	if err := hub.SetRules(map[string]map[string]notify.Level{"media": {"Discord": notify.Off}}, hub.Quiet()); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +128,7 @@ func TestDiscordUsesEachAreasWebhook(t *testing.T) {
 	main, disk := &fake{name: "Discord"}, &fake{name: "Discord"}
 	hub, _ := newHub(t, notify.Destination{Channel: main, ByArea: map[string]notify.Channel{"storage": disk}})
 	hub.Route("storage").SendEmbed("Disk Usage Alert", "", discord.Warning, nil, "")
-	hub.Route("resources").SendEmbed("Drive failing", "", discord.Critical, nil, "Disk") // a drive alert is storage too
+	hub.Route("resources").SendEmbed("Drive failing", "", discord.Critical, nil, "Disk")
 	hub.Route("resources").SendEmbed("CPU Usage Alert", "", discord.Warning, nil, "")
 	if len(disk.sent()) != 2 || len(main.sent()) != 1 {
 		t.Fatalf("storage alerts go to the disk webhook: disk %v, main %v", disk.sent(), main.sent())
@@ -157,8 +155,6 @@ func TestFailedDeliveryIsRetriedInPlace(t *testing.T) {
 	}
 }
 
-// Only the same alert sent again soon after is a retry: one about something else, or the same
-// title long after, is an alert of its own and keeps its own record.
 func TestALaterAlertWithTheSameTitleIsNotARetry(t *testing.T) {
 	c := &fake{name: "Discord", fail: true}
 	hub, db := newHub(t, notify.Destination{Channel: c})
@@ -179,8 +175,6 @@ func TestALaterAlertWithTheSameTitleIsNotARetry(t *testing.T) {
 	}
 }
 
-// A recovery in between makes the next identical alert a new outage, not a retry of the first
-// one's failed delivery: otherwise the second outage would only update the first's record.
 func TestASecondOutageAfterARecoveryIsItsOwnRecord(t *testing.T) {
 	c := &fake{name: "Discord", fail: true}
 	hub, db := newHub(t, notify.Destination{Channel: c})
@@ -202,8 +196,6 @@ func TestASecondOutageAfterARecoveryIsItsOwnRecord(t *testing.T) {
 	}
 }
 
-// The monitoring loop sends alerts itself; while one waits on a slow channel the hub says so, so the
-// loop's watchdog does not take a slow plugin or webhook for a hung monitor.
 func TestTheHubSaysItIsWaitingOnASlowChannel(t *testing.T) {
 	notify.WaitBeat = 20 * time.Millisecond
 	t.Cleanup(func() { notify.WaitBeat = 5 * time.Second })
@@ -359,13 +351,11 @@ func TestAQuietHoursSummaryThatFailsIsRetried(t *testing.T) {
 		t.Fatalf("the retry delivers it, got %+v", h[0])
 	}
 
-	// A channel that stays down gives up after a few tries.
 	hub.Now = func() time.Time { return at("02:00") }
 	hub.Route("services").SendEmbed("radarr keeps restarting", "", discord.Warning, nil, "Services")
 	c.mu.Lock()
 	c.fail = true
 	c.mu.Unlock()
-	// Ticks every few seconds for 50 minutes: a few tries with growing waits, and still held.
 	start, now := at("07:01"), at("07:01")
 	hub.Now = func() time.Time { return now }
 	before := len(c.sent())
@@ -378,7 +368,6 @@ func TestAQuietHoursSummaryThatFailsIsRetried(t *testing.T) {
 	if h := history(db); h[0].Status != "held" {
 		t.Fatalf("a channel down for minutes keeps the summary held, got %+v", h[0])
 	}
-	// It gives up an hour or so after the first try.
 	for ; now.Sub(start) < 80*time.Minute; now = now.Add(5 * time.Second) {
 		hub.Tick()
 	}
@@ -387,8 +376,6 @@ func TestAQuietHoursSummaryThatFailsIsRetried(t *testing.T) {
 	}
 }
 
-// With Critical set, a critical alert's recovery goes out during quiet hours like the alert did,
-// while other recoveries are still held.
 func TestQuietHoursLetARecoveryFollowItsCriticalAlert(t *testing.T) {
 	c := &fake{name: "Discord"}
 	hub, db := newHub(t, notify.Destination{Channel: c})
@@ -398,10 +385,8 @@ func TestQuietHoursLetARecoveryFollowItsCriticalAlert(t *testing.T) {
 	plex.SendEmbed("plex is down", "", discord.Critical, nil, "Uptime")
 	plex.SendEmbed("plex is back up", "", discord.OK, nil, "Uptime")
 	discord.About(hub.Route("uptime"), "check:api").SendEmbed("api is back up", "", discord.OK, nil, "Uptime")
-	// Subjectless alerts (Plex's own) pair up by area.
 	hub.Route("media").SendEmbed("Plex is down", "", discord.Critical, nil, "")
 	hub.Route("media").SendEmbed("Plex is back up", "", discord.OK, nil, "")
-	// Only once: a second recovery has no critical alert before it.
 	plex.SendEmbed("plex is back up", "", discord.OK, nil, "Uptime")
 	if got := strings.Join(c.sent(), ","); got != "plex is down,plex is back up,Plex is down,Plex is back up" {
 		t.Fatalf("got %v", got)
@@ -410,7 +395,6 @@ func TestQuietHoursLetARecoveryFollowItsCriticalAlert(t *testing.T) {
 		t.Fatalf("the other recoveries stay held, got %d (%+v)", held, history(db))
 	}
 
-	// Without Critical, the critical alert and its recovery are both held.
 	hub.SetRules(nil, notify.Quiet{Enabled: true, Start: "23:00", End: "07:00"})
 	before := len(c.sent())
 	plex.SendEmbed("plex is down", "", discord.Critical, nil, "Uptime")
@@ -420,8 +404,6 @@ func TestQuietHoursLetARecoveryFollowItsCriticalAlert(t *testing.T) {
 	}
 }
 
-// A summary to slow channels is sent to them all at once while telling the watchdog the loop is
-// busy, not stuck.
 func TestASlowSummaryKeepsTheWatchdogFed(t *testing.T) {
 	old := notify.WaitBeat
 	notify.WaitBeat = 10 * time.Millisecond

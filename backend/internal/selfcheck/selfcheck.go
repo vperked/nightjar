@@ -1,6 +1,3 @@
-// Package selfcheck looks for ways another account could take Nightjar over. It runs as root, so a
-// file it runs, serves or reads its settings from, or any folder above one, that someone else owns or
-// may change is a way to become root: they swap the file, and Nightjar runs theirs.
 package selfcheck
 
 import (
@@ -13,8 +10,6 @@ import (
 	"syscall"
 )
 
-// Exposed checks each path, and every folder above it up to /, and says in words what another account
-// could change. Paths that do not exist are skipped; symlinks are checked where they point as well.
 func Exposed(paths []string) []string {
 	me := os.Geteuid()
 	var out []string
@@ -36,8 +31,6 @@ func Exposed(paths []string) []string {
 			out = append(out, fmt.Sprintf("%s belongs to %s", p, owner(st.Uid)))
 			return
 		}
-		// A folder anyone may write to is safe only with the sticky bit (like /tmp), which stops them
-		// replacing what they do not own; a file never is. A symlink's own mode means nothing.
 		if info.Mode()&os.ModeSymlink == 0 && info.Mode().Perm()&0o022 != 0 && !(info.IsDir() && info.Mode()&os.ModeSticky != 0) {
 			out = append(out, fmt.Sprintf("%s can be changed by other accounts", p))
 		}

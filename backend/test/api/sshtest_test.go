@@ -61,7 +61,6 @@ func TestASavedLoginIsTriedAtOnce(t *testing.T) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 
-	// Adding an SSH-only server tries its login straight away.
 	body, _ := json.Marshal(map[string]any{"kind": "ssh", "name": "vps", "ssh": map[string]any{"host": "127.0.0.1", "port": port, "key": k.Path}})
 	code, out := call("POST", "/api/hosts", string(body))
 	test, _ := out["test"].(map[string]any)
@@ -73,7 +72,6 @@ func TestASavedLoginIsTriedAtOnce(t *testing.T) {
 		t.Fatalf("the server comes back with how the login went: %v", out["host"])
 	}
 
-	// So does changing its login; a refused key says why, and the login is still saved.
 	refuse = true
 	login, _ := json.Marshal(map[string]any{"host": "127.0.0.1", "port": port, "key": k.Path, "user": "admin"})
 	code, out = call("PUT", "/api/hosts/"+id+"/ssh", string(login))

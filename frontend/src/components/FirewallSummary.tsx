@@ -7,7 +7,6 @@ import { plural } from '../format';
 import { TOOL } from './Firewall';
 import { Section } from './ui';
 
-// FirewallSummary is a server's firewall in a line, on its page, with the way to manage all of it.
 export function FirewallSummary({ h }: { h: Pick<RemoteHost, 'id' | 'name'> }) {
   const canEdit = useCanEdit();
   const [st, setSt] = useState<FirewallStatus>();

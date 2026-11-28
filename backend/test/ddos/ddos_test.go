@@ -23,9 +23,6 @@ func TestTheKernelsCountersAndTablesAreRead(t *testing.T) {
 	if p, b, ok := ddos.ParseDev([]byte(dev), "eth0"); !ok || p != 50 || b != 5000 {
 		t.Fatalf("dev: %d %d %v", p, b, ok)
 	}
-	// 1.2.3.4 established twice to the web server, 5.6.7.8 half-open, localhost ignored, and this
-	// machine's own connection out to 13.12.11.10 not counted: nothing listens on the port it is
-	// from. Addresses are little-endian words.
 	tcp := `  sl  local_address rem_address   st
    0: 0100007F:1F90 0100007F:D431 01 00000000:00000000
    1: 1100A8C0:01BB 04030201:C350 01 00000000:00000000
@@ -40,7 +37,6 @@ func TestTheKernelsCountersAndTablesAreRead(t *testing.T) {
 	if tbl.Established != 2 || tbl.Web != 2 || tbl.SynRecv != 1 || tbl.BySource["1.2.3.4"].Established != 2 || tbl.BySource["5.6.7.8"].SynRecv != 1 || tbl.BySource["127.0.0.1"] != nil || tbl.BySource["13.12.11.10"] != nil {
 		t.Fatalf("table: %+v %v", tbl, tbl.BySource)
 	}
-	// A connection open to sshd is not a login: none is marked as one.
 	for addr, p := range tbl.BySource {
 		if p.SSH {
 			t.Fatalf("%s marked as logged in over SSH", addr)
@@ -55,11 +51,11 @@ func TestOnlyThoseSSHLetInAreLoggedIn(t *testing.T) {
 		return fmt.Sprintf("   0: %s %s %s 00000000:00000000 00:00000000 00000000     0        0 %d 1 0 20 4 30 10 -1\n", local, remote, state, inode)
 	}
 	tcp := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
-		row("00000000:08AE", "00000000:0000", "0A", 10) + // sshd listening on 2222
-		row("1100A8C0:08AE", "C86433C6:C350", "01", 11) + // logged in from 198.51.100.200
-		row("1100A8C0:08AE", "077100CB:C351", "01", 12) + // 203.0.113.7, still before the password
-		row("00000000:177A", "00000000:0000", "0A", 13) + // the session's own X11 or ssh -R listener on 6010
-		row("1100A8C0:177A", "090071CB:C352", "01", 14) // 203.0.113.9 connected to that forward, not a login
+		row("00000000:08AE", "00000000:0000", "0A", 10) +
+		row("1100A8C0:08AE", "C86433C6:C350", "01", 11) +
+		row("1100A8C0:08AE", "077100CB:C351", "01", 12) +
+		row("00000000:177A", "00000000:0000", "0A", 13) +
+		row("1100A8C0:177A", "090071CB:C352", "01", 14)
 	os.WriteFile(filepath.Join(dir, "net", "tcp"), []byte(tcp), 0o644)
 	proc := func(pid int, title string, inode int) {
 		p := filepath.Join(dir, fmt.Sprint(pid))
@@ -85,7 +81,6 @@ func TestOnlyThoseSSHLetInAreLoggedIn(t *testing.T) {
 	}
 }
 
-// machine fakes the counters a watcher reads, advancing them by rates each step.
 type machine struct {
 	c   ddos.Counters
 	now time.Time
@@ -176,7 +171,6 @@ func TestAnAttackIsRecordedFromStartToEnd(t *testing.T) {
 	flood := ddos.Table{SynRecv: 3000, BySource: map[string]*ddos.Peer{
 		"198.51.100.7": {SynRecv: 900}, "198.51.100.8": {SynRecv: 700}, "104.16.1.1": {Established: 40},
 	}}
-	// One spike is not an attack; two in a row are.
 	m.step(w, ddos.Counters{SynCookies: 5000, RxPackets: 120000, RxBytes: 9e6}, flood, 0, ddos.Busy{})
 	if w.View().Attacking {
 		t.Fatal("one spike called an attack")
@@ -232,7 +226,6 @@ func TestWebRequestsAreCountedFromTheLog(t *testing.T) {
 	if n, _ := tail.Requests(by, web); n != 3 || by["198.51.100.7"].Requests != 2 || by["127.0.0.1"] != nil || web.ByRequest["GET /"] != 3 || web.Statuses[200] != 3 || web.Agents["curl"] != 3 {
 		t.Fatalf("new lines: %d %v %+v", n, by, web)
 	}
-	// Rotated: a new file in its place is read from its start.
 	os.Rename(path, path+".1")
 	os.WriteFile(path, []byte(line("192.0.2.5")), 0o644)
 	by = map[string]*ddos.Peer{}
@@ -246,7 +239,6 @@ func TestInABigFloodEachAddressKeepsItsShareOfTheRequests(t *testing.T) {
 	os.WriteFile(path, nil, 0o644)
 	tail := &ddos.LogTail{Path: path}
 	tail.Requests(map[string]*ddos.Peer{}, nil)
-	// 24 MiB in one interval, three times what one read parses: ten addresses with a tenth each.
 	var b strings.Builder
 	for i := 0; b.Len() < 24<<20; i++ {
 		fmt.Fprintf(&b, "198.51.100.%d - - [05/Nov/2026:00:00:00 +0000] \"GET / HTTP/1.1\" 200 12 \"-\" \"bot\"\n", 10+i%10)

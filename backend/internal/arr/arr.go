@@ -1,5 +1,3 @@
-// Package arr talks to Sonarr and Radarr for the media cleanup: what they manage, which torrents
-// a show or movie was imported from, and deleting it with its files so they do not fetch it again.
 package arr
 
 import (
@@ -13,15 +11,13 @@ import (
 	"time"
 )
 
-// Client is one Sonarr or Radarr. A nil Client manages nothing.
 type Client struct {
-	Kind string // sonarr or radarr
+	Kind string
 	base string
 	key  string
 	http *http.Client
 }
 
-// New is a client for the app at base, or nil without a URL or key.
 func New(kind, base, key string) *Client {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" || key == "" {
@@ -30,7 +26,6 @@ func New(kind, base, key string) *Client {
 	return &Client{Kind: kind, base: base, key: key, http: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// Name is how the app reads in messages.
 func (c *Client) Name() string {
 	if c.Kind == "sonarr" {
 		return "Sonarr"
@@ -38,8 +33,6 @@ func (c *Client) Name() string {
 	return "Radarr"
 }
 
-// MaxAnswer is the most of an answer read. Sonarr and Radarr are local services Nightjar trusts,
-// and a big library's list runs to tens of megabytes. Tests lower it.
 var MaxAnswer int64 = 256 << 20
 
 func (c *Client) do(ctx context.Context, method, path string, out any) error {
@@ -60,8 +53,6 @@ func (c *Client) do(ctx context.Context, method, path string, out any) error {
 	case resp.StatusCode >= 300:
 		return fmt.Errorf("%s answered HTTP %d", c.Name(), resp.StatusCode)
 	}
-	// One byte more than the most it takes tells a big answer from one cut short, which would
-	// otherwise read as broken JSON.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxAnswer+1))
 	if err != nil {
 		return fmt.Errorf("%s: reading its answer: %v", c.Name(), err)
@@ -75,7 +66,6 @@ func (c *Client) do(ctx context.Context, method, path string, out any) error {
 	return nil
 }
 
-// Entry is a movie in Radarr or a series in Sonarr.
 type Entry struct {
 	ID    int    `json:"id"`
 	Title string `json:"title"`
@@ -86,7 +76,6 @@ type Entry struct {
 	Size  int64  `json:"size"`
 }
 
-// List is everything the app manages.
 func (c *Client) List(ctx context.Context) ([]Entry, error) {
 	var raw []struct {
 		ID         int    `json:"id"`
@@ -114,7 +103,6 @@ func (c *Client) List(ctx context.Context) ([]Entry, error) {
 	return out, nil
 }
 
-// Downloads are the torrents (by info hash, lower case) the app imported an entry's files from.
 func (c *Client) Downloads(ctx context.Context, id int) ([]string, error) {
 	var raw []struct {
 		DownloadID string `json:"downloadId"`
@@ -139,7 +127,6 @@ func (c *Client) Downloads(ctx context.Context, id int) ([]string, error) {
 	return out, nil
 }
 
-// Delete removes an entry and its files, and tells the app not to add it again from its lists.
 func (c *Client) Delete(ctx context.Context, id int) error {
 	path := "/movie/" + strconv.Itoa(id) + "?deleteFiles=true&addImportExclusion=true"
 	if c.Kind == "sonarr" {
@@ -148,8 +135,6 @@ func (c *Client) Delete(ctx context.Context, id int) error {
 	return c.do(ctx, http.MethodDelete, path, nil)
 }
 
-// Match finds the entry for a Plex item: by its tmdb, tvdb or imdb id, or else by the folder
-// its files are in.
 func Match(entries []Entry, guids []string, files []string) (Entry, bool) {
 	for _, g := range guids {
 		scheme, id, ok := strings.Cut(g, "://")

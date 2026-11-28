@@ -18,16 +18,13 @@ import (
 	"nightjar/internal/storage"
 )
 
-// fakeSSH stands in for ssh and ssh-keygen: ssh-keygen -f writes a key pair, -l names one, and ssh
-// records its arguments and answers with reply.
 type fakeSSH struct {
-	mu     sync.Mutex
-	calls  [][]string
-	stdins [][]byte
-	reply  string
-	stderr string
-	fail   bool
-	// replies answers particular remote commands.
+	mu      sync.Mutex
+	calls   [][]string
+	stdins  [][]byte
+	reply   string
+	stderr  string
+	fail    bool
 	replies map[string]string
 }
 
@@ -35,7 +32,6 @@ func (f *fakeSSH) exec(_ context.Context, stdin []byte, _ []string, name string,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if name == "ssh-keygen" && slices.Contains(args, "-F") {
-		// Looking up a host key is not one of the calls the tests follow.
 		return "# Host " + args[slices.Index(args, "-F")+1] + " found: line 1\n127.0.0.1 ED25519 SHA256:hostkey\n", "", nil
 	}
 	f.calls = append(f.calls, append([]string{name}, args...))
@@ -72,7 +68,6 @@ func sshMonitor(t *testing.T) (*remote.Monitor, *fakeSSH, string, *storage.Store
 	return m, f, dir, db
 }
 
-// withAgent is a watched server with a (fake) agent on 127.0.0.1.
 func withAgent(t *testing.T, m *remote.Monitor) remote.State {
 	a := newAgent(t)
 	st, err := m.Add(context.Background(), "box", a.srv.URL, token)
@@ -89,7 +84,6 @@ func TestSSHKeysAreFoundAndMadeWithoutReadingThePrivateHalf(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
 	os.WriteFile(filepath.Join(home, ".ssh", "id_ed25519"), []byte("SECRET"), 0o600)
 	os.WriteFile(filepath.Join(home, ".ssh", "id_ed25519.pub"), []byte("ssh-ed25519 AAAAhome me@laptop\n"), 0o644)
-	// A .pub with no private key beside it, and known_hosts, are not keys.
 	os.WriteFile(filepath.Join(home, ".ssh", "lonely.pub"), []byte("ssh-ed25519 AAAAx\n"), 0o644)
 	os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte("nas ssh-ed25519 AAAA\n"), 0o644)
 
@@ -196,12 +190,10 @@ func TestSSHLoginIsCheckedSavedAndUsed(t *testing.T) {
 	}
 	check("a reboot", true, "", "ED25519 SHA256:hostkey")
 
-	// The login survives a restart of the monitor, and can be forgotten.
 	again := remote.New(remote.Options{Store: db, Alerts: &alerts{}, SSHDir: dir, Exec: f.exec})
 	if got, _ := again.Get(h.ID); got.SSH == nil || got.SSH.Key != k.Path || got.SSHCheck == nil || !got.SSHCheck.OK {
 		t.Fatalf("after a restart: %+v %+v", got.SSH, got.SSHCheck)
 	}
-	// A changed login has not been tried; the same login saved again keeps its result.
 	if st, _ := m.SetSSH(ctx, h.ID, &remote.SSH{Key: k.Path}); st.SSHCheck == nil {
 		t.Fatal("saving the same login forgot how it went")
 	}
@@ -230,7 +222,6 @@ func TestOwnKeysAreKeptPrivateAndPassphrasesRefused(t *testing.T) {
 	plain, _ := os.ReadFile(filepath.Join(mine, "plain"))
 	pub, _ := os.ReadFile(filepath.Join(mine, "plain.pub"))
 
-	// Pasted from Windows, with \r\n line ends.
 	k, err := m.ImportSSHKey(ctx, "laptop", strings.ReplaceAll(string(plain), "\n", "\r\n"))
 	if err != nil || !k.Own || k.Name != "laptop" || k.Type != "ED25519" {
 		t.Fatalf("import: %+v %v", k, err)
@@ -299,7 +290,6 @@ func TestServersCanBeJustAnSSHLogin(t *testing.T) {
 		t.Fatalf("rename: %+v %v", got, err)
 	}
 
-	// Offline once its SSH port stops answering three times; nothing about it is recorded for analytics.
 	ln.Close()
 	for range 3 {
 		m.PollAll(ctx)
@@ -311,7 +301,6 @@ func TestServersCanBeJustAnSSHLogin(t *testing.T) {
 		t.Fatalf("no readings for a server with no agent: %+v", rows)
 	}
 
-	// Changing its login moves it; it survives a restart.
 	ln2, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer ln2.Close()
 	port2 := ln2.Addr().(*net.TCPAddr).Port
@@ -356,7 +345,6 @@ func TestTheAgentIsReinstalledOverSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Its readings do not say which processor it has, so the server is asked; the build goes in on stdin.
 	f.reply = "Reinstalling with this machine's agent settings.\nThe agent is running as nightjar-agent.service\n"
 	out, err := m.RunSSH(ctx, h.ID, remote.SSHReinstallAgent)
 	if err != nil || !strings.Contains(out, "Reinstalling") {
@@ -370,7 +358,6 @@ func TestTheAgentIsReinstalledOverSSH(t *testing.T) {
 		t.Fatalf("its page says it was reinstalled: %+v", got.Update)
 	}
 
-	// When its readings name its processor, nobody needs to ask.
 	a.set(func(r *agent.Readings, _ *bool) { r.System.Architecture = "amd64" })
 	m.PollAll(ctx)
 	calls := len(f.calls)
@@ -473,7 +460,6 @@ func TestAReinstallIsNotCutOffWhenItsRequestGoesAway(t *testing.T) {
 	f.replies = map[string]string{"uname -m": "x86_64\n"}
 	f.mu.Unlock()
 
-	// The browser gave up (or the tab closed) as the reinstall began.
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := m2.RunSSH(gone, st.ID, remote.SSHReinstallAgent); err != nil {
@@ -534,7 +520,6 @@ func TestThePasswordOnlyGoesToAHostKeySomeoneConfirmed(t *testing.T) {
 	login := remote.SSH{Host: "vps.example.net", Key: k.Path}
 	const line = "vps.example.net ssh-ed25519 AAAAed\n"
 
-	// A server never seen before: its key is shown, and the password goes nowhere.
 	_, err := m2.AuthorizeKey(ctx, "", login, "hunter2")
 	var hk *remote.HostKeyError
 	if !errors.As(err, &hk) || hk.HostKey != "ED25519 SHA256:ed" || !strings.Contains(err.Error(), "ssh_host_ed25519_key.pub") {
@@ -544,7 +529,6 @@ func TestThePasswordOnlyGoesToAHostKeySomeoneConfirmed(t *testing.T) {
 		t.Fatalf("logged in before the host key was confirmed: %v", logins)
 	}
 
-	// A key nobody confirmed is not kept.
 	if err := m2.TrustHostKey(ctx, "", login, "ED25519 SHA256:someone-elses"); err == nil {
 		t.Fatal("trusted a key the server does not present")
 	}
@@ -552,9 +536,6 @@ func TestThePasswordOnlyGoesToAHostKeySomeoneConfirmed(t *testing.T) {
 		t.Fatal("known_hosts was written for a key nobody confirmed")
 	}
 
-	// A key login that failed still had ssh keep whatever answered (accept-new): here someone on the
-	// way. That proves nothing, so the password still waits, and the real key cannot be confirmed
-	// over it.
 	if err := os.WriteFile(knownHosts, []byte("vps.example.net ssh-ed25519 AAAAevil\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +562,6 @@ func TestThePasswordOnlyGoesToAHostKeySomeoneConfirmed(t *testing.T) {
 		}
 	}
 
-	// Now the password goes, and only to that key.
 	if _, err := m2.AuthorizeKey(ctx, "", login, "hunter2"); err != nil {
 		t.Fatal(err)
 	}
@@ -596,8 +576,6 @@ func TestThePasswordOnlyGoesToAHostKeySomeoneConfirmed(t *testing.T) {
 		t.Fatal("a second, different key replaced the one kept")
 	}
 
-	// The real key, kept by a key login before anyone confirmed it, can be confirmed without being
-	// written twice.
 	os.Remove(confirmed)
 	if _, err := m2.AuthorizeKey(ctx, "", login, "hunter2"); !errors.As(err, &hk) || len(logins) != 1 {
 		t.Fatalf("a key ssh kept by itself: %v, %d logins", err, len(logins))

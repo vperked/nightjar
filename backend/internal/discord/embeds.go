@@ -12,10 +12,6 @@ import (
 	"nightjar/internal/metrics"
 )
 
-// The embeds read alike: the title says what happened with its number ("CPU at 93%"), the
-// description says why it matters in a sentence, and a few short fields give the rest. The limit
-// that was crossed is said once, in the description, never again as a field.
-
 const footer = ""
 
 func f(name, value string, inline bool) Field { return Field{Name: name, Value: value, Inline: inline} }
@@ -24,7 +20,6 @@ func pct(v float64) string { return fmt.Sprintf("%.0f%%", v) }
 
 func bytesU(v uint64) string { return format.Bytes(float64(v)) }
 
-// Span is a short length of time: "42s", "3m 12s", "2h 5m", "3d 4h".
 func Span(seconds float64) string {
 	s := int64(seconds + 0.5)
 	switch {
@@ -47,10 +42,8 @@ func Span(seconds float64) string {
 	return fmt.Sprintf("%dd %dh", s/86400, s%86400/3600)
 }
 
-// List is lines of "name · value", for a field that lists a few things.
 func List(lines []string) string { return strings.Join(lines, "\n") }
 
-// top is the busiest processes as "name · 12%" lines.
 func top(ps []collect.Process, n int, mem bool) []string {
 	var lines []string
 	for _, p := range ps {
@@ -68,7 +61,6 @@ func top(ps []collect.Process, n int, mem bool) []string {
 	return lines
 }
 
-// CPUAlert reports overall usage and the busiest cores.
 func CPUAlert(s Sender, cpuPercent, threshold float64, perCore []float64) bool {
 	var fields []Field
 	desc := fmt.Sprintf("Above the %s limit.", pct(threshold))
@@ -88,7 +80,6 @@ func CPUAlert(s Sender, cpuPercent, threshold float64, perCore []float64) bool {
 	return s.SendEmbed("CPU at "+pct(cpuPercent), desc, Warning, fields, footer)
 }
 
-// MemoryAlert reports RAM and swap usage.
 func MemoryAlert(s Sender, percent, threshold float64, memory, swap collect.Memory) bool {
 	fields := []Field{f("Used", bytesU(memory.Used), true), f("Available", bytesU(memory.Available), true)}
 	if swap.Total > 0 {
@@ -97,7 +88,6 @@ func MemoryAlert(s Sender, percent, threshold float64, memory, swap collect.Memo
 	return s.SendEmbed("Memory at "+pct(percent), fmt.Sprintf("Above the %s limit, with %s of %s free.", pct(threshold), bytesU(memory.Available), bytesU(memory.Total)), Warning, fields, footer)
 }
 
-// GPUAlert reports GPU utilization, memory, temperature and power.
 func GPUAlert(s Sender, gpu collect.GPU, threshold float64) bool {
 	fields := []Field{f("Memory", fmt.Sprintf("%s of %s", format.Megabytes(gpu.MemUsedMB), format.Megabytes(gpu.MemTotalMB)), true)}
 	if gpu.Temperature > 0 {
@@ -113,7 +103,6 @@ func GPUAlert(s Sender, gpu collect.GPU, threshold float64) bool {
 	return s.SendEmbed("GPU at "+pct(gpu.Utilization), desc, Warning, fields, footer)
 }
 
-// TemperatureDetails is what the temperature alert explains the heat with.
 type TemperatureDetails struct {
 	Temperature, Threshold, Duration, CPUPercent float64
 	Reason                                       string
@@ -148,7 +137,6 @@ func TemperatureAlert(s Sender, d TemperatureDetails) bool {
 	return s.SendEmbed(fmt.Sprintf("CPU at %.0f°C", d.Temperature), desc, Warning, fields, footer)
 }
 
-// ProcessAlert reports one process over a CPU or memory threshold.
 func ProcessAlert(s Sender, p collect.Process, resource string, threshold float64) bool {
 	name, value := "CPU", p.CPUPercent
 	if resource == "memory" {
@@ -165,7 +153,6 @@ func ProcessAlert(s Sender, p collect.Process, resource string, threshold float6
 	return s.SendEmbed(fmt.Sprintf("%s is using %s %s", p.Name, pct(value), name), fmt.Sprintf("Above the %s limit for one process.", pct(threshold)), Warning, fields, footer)
 }
 
-// Subdirectory is one entry in the directory size alert.
 type Subdirectory struct {
 	Path string
 	Size int64
@@ -200,7 +187,6 @@ func PartitionAlert(s Sender, p collect.Partition, threshold float64, earlyWarni
 	return s.SendEmbed(title, desc, Warning, fields, "Storage Monitoring")
 }
 
-// CleanedLog is one log file in the batched cleanup alert.
 type CleanedLog struct {
 	Path                      string
 	OriginalSize, CurrentSize string
@@ -229,7 +215,6 @@ func LogCleanupAlert(s Sender, logs []CleanedLog, threshold string) bool {
 	return s.SendEmbed(title, fmt.Sprintf("Each was over %s, so it was emptied.", threshold), Info, []Field{f("Logs", cap1024(List(lines)), false)}, "Storage Monitoring")
 }
 
-// FreezeDetails is the freeze alert's input.
 type FreezeDetails struct {
 	Reasons            []string
 	SinceHeartbeat     float64
@@ -250,7 +235,6 @@ func FreezeAlert(s Sender, d FreezeDetails) bool {
 	return s.SendEmbed("The system froze", desc, Critical, fields, footer)
 }
 
-// SystemInfo is the startup embed.
 func SystemInfo(s Sender, sys collect.System, cpuPercent float64, cores int, memory collect.Memory, disk collect.DiskTotal, procs collect.ProcessOverview) bool {
 	os := strings.TrimSpace(cmp.Or(sys.PlatformVersion, sys.Platform+" "+sys.PlatformRelease))
 	desc := fmt.Sprintf("Watching %s, up %s.", cmp.Or(os, "this machine"), Span(float64(sys.UptimeSeconds)))

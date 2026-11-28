@@ -1,4 +1,3 @@
-// Package metrics counts alerts, errors, webhook outcomes and monitor timings for the periodic report.
 package metrics
 
 import (
@@ -10,7 +9,6 @@ import (
 
 const maxHistory = 1000
 
-// Collector is safe for concurrent use.
 type Collector struct {
 	mu              sync.Mutex
 	start           time.Time
@@ -84,7 +82,6 @@ func (c *Collector) EndExecution(name string) {
 	c.executionTimes[name] = times
 }
 
-// Summary is the periodic metrics report.
 type Summary struct {
 	UptimeSeconds          float64            `json:"uptime_seconds"`
 	UptimeFormatted        string             `json:"uptime_formatted"`

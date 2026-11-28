@@ -15,12 +15,9 @@ import { SetupPage } from '../src/pages/Setup';
 import { SystemServicesPage } from '../src/pages/SystemServices';
 import { UpdatesPage, itemState } from '../src/pages/Updates';
 
-// Regression tests for the admin pages: what they send, and what they show after a change.
-
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const sent = (init?: RequestInit) => JSON.parse(String(init?.body));
 
-// later is a promise resolved by hand, for a reply that comes back while the user goes on.
 function later<T>() {
   let resolve!: (v: T) => void;
   const promise = new Promise<T>((r) => (resolve = r));
@@ -71,7 +68,6 @@ describe('setup', () => {
     const test = fetchMock.mock.calls.find(([u]) => u === '/api/settings/test')!;
     expect(sent(test[1])).toEqual({ target: 'plex', values: { PLEX_URL: 'http://nas:32400' } });
     const save = fetchMock.mock.calls.find(([, i]) => i?.method === 'PUT')!;
-    // An empty PLEX_TOKEN would delete the saved one.
     expect(sent(save[1])).toEqual({ values: { PLEX_URL: 'http://nas:32400', PLEX_MONITOR: 'true' } });
   });
 
@@ -91,7 +87,6 @@ describe('setup', () => {
     wrap();
     fireEvent.click(await screen.findByRole('checkbox', { name: /Radarr/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 check' }));
-    // Sonarr is added and leaves the suggestions; Radarr was left unticked, so there is nothing to add.
     expect(await screen.findByText('1 watched')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add 0 checks' })).toBeDisabled();
   });
@@ -151,7 +146,6 @@ describe('cleanup', () => {
     expect(await screen.findByText('Cats (2019)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
     await waitFor(() => expect(screen.queryByText('Cats (2019)')).not.toBeInTheDocument());
-    // The next check fails and the page reloads: what it loads is shown, not the earlier check's reply.
     fireEvent.click(await screen.findByRole('button', { name: 'Check now' }));
     expect(await screen.findByText('The check failed')).toBeInTheDocument();
     expect(await screen.findByText('Cats (2019)')).toBeInTheDocument();
@@ -188,7 +182,6 @@ describe('update all', () => {
   });
 
   it('follows a batch by the server’s clock, whatever this browser’s says', async () => {
-    // This browser runs an hour ahead of the server.
     localStorage.setItem('nightjar.updateAll', JSON.stringify({ started: Date.now() / 1000 + 3600, ids: ['sonarr', 'radarr'], before: { sonarr: 100, radarr: 0 } }));
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       json(
@@ -223,7 +216,6 @@ describe('update all', () => {
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Update all' })).getByRole('button', { name: 'Update 2 items' }));
     await waitFor(() => expect(applied).toEqual(['sonarr', 'radarr']));
     expect(JSON.parse(localStorage.getItem('nightjar.updateAll')!).before).toEqual({ sonarr: 1234, radarr: 0 });
-    // Last night's failed run is not this batch's.
     expect(within(await screen.findByRole('region', { name: 'Update all' })).getByText(/Updating all · 0 of 2 done/)).toBeInTheDocument();
   });
 });
@@ -349,7 +341,6 @@ describe('servers', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Select' }));
     for (const name of ['nas', 'web1', 'vps']) fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${name}:`) }));
-    // The SSH-only server has no firewall to manage: the button says how many it reaches.
     fireEvent.click(screen.getByRole('button', { name: 'Firewall (2)…' }));
     const panel = within(screen.getByRole('region', { name: 'Add firewall rules to the selected servers' }));
     fireEvent.click(panel.getByRole('button', { name: 'Add to 2 servers' }));
@@ -358,7 +349,6 @@ describe('servers', () => {
     expect(added.some((a) => a.id === 'vps')).toBe(false);
     expect(await screen.findByRole('region', { name: 'Secure web results' })).toBeInTheDocument();
 
-    // Only Nightjar on the agent's port: each server's own address for Nightjar, then a block.
     added.length = 0;
     fireEvent.click(screen.getByRole('button', { name: 'Firewall (2)…' }));
     const again = within(screen.getByRole('region', { name: 'Add firewall rules to the selected servers' }));
@@ -411,7 +401,6 @@ describe('system services', () => {
     const row = async (name: string) => (await screen.findByText(name)).closest('li') as HTMLElement;
     const posts = () => fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST').map(([url]) => url);
 
-    // An ordinary service restarts at once.
     fireEvent.click(within(await row('sonarr')).getByRole('button', { name: 'Restart' }));
     expect(await screen.findByText('sonarr: restarted')).toBeInTheDocument();
     expect(posts()).toEqual(['/api/units/sonarr.service/restart']);
@@ -432,7 +421,6 @@ describe('system services', () => {
     expect(posts()).toEqual(['/api/units/sonarr.service/restart', '/api/units/docker.service/restart']);
   });
 
-  // restartSelf restarts the monitor's own row with the given answer to the POST.
   const restartSelf = async (answer: () => Response) => {
     const reload = vi.fn();
     const real = window.location;
@@ -459,7 +447,6 @@ describe('system services', () => {
   };
 
   it('waits for the monitor to come back when its own restart cuts the answer short', async () => {
-    // The restart kills the systemctl the monitor ran, which still gets its error out.
     const reload = await restartSelf(() => json({ error: 'systemctl restart: signal: terminated' }, 422));
     expect(await screen.findByText('Restarting nightjar')).toBeInTheDocument();
     expect(screen.queryByText('Could not restart nightjar')).not.toBeInTheDocument();

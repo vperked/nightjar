@@ -11,8 +11,6 @@ import (
 	"nightjar/internal/updates"
 )
 
-// The agent keeps its targets in a file: it holds what the manager stores, across restarts, readable
-// by root alone, and is only ever replaced whole.
 func TestTheFileStoreKeepsTargetsLikeTheDatabase(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "updates.json")
@@ -50,7 +48,6 @@ func TestTheFileStoreKeepsTargetsLikeTheDatabase(t *testing.T) {
 		t.Fatalf("no temporary files are left behind: %v", entries)
 	}
 
-	// After a restart: the same targets and state, and no second detection.
 	again, err := updates.OpenFileStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -83,14 +80,12 @@ func TestTheFileStoreKeepsSettingsAndSurvivesABadFile(t *testing.T) {
 		t.Fatalf("settings and values kept: %s %q", again.Settings(), again.Meta("k"))
 	}
 
-	// A write that fails changes nothing, here or on disk.
 	gone := filepath.Join(dir, "gone", "updates.json")
 	broken, _ := updates.OpenFileStore(gone)
 	if err := broken.SaveUpdateTarget("x", []byte(`{}`)); err == nil || len(broken.UpdateTargets()) != 0 {
 		t.Fatalf("a failed write: %v %v", err, broken.UpdateTargets())
 	}
 
-	// A file that cannot be read is moved aside, and the store starts empty rather than not at all.
 	os.WriteFile(path, []byte("{not json"), 0o600)
 	fresh, err := updates.OpenFileStore(path)
 	if err == nil || !strings.Contains(err.Error(), ".bad") || len(fresh.UpdateTargets()) != 0 {
@@ -104,7 +99,6 @@ func TestTheFileStoreKeepsSettingsAndSurvivesABadFile(t *testing.T) {
 	}
 }
 
-// An agent's window is set to the minute.
 func TestMinuteWindows(t *testing.T) {
 	at := func(h, m int) time.Time { return time.Date(2026, 3, 10, h, m, 0, 0, time.Local) }
 	w := updates.MinuteWindow(4*60+30, 6*60)
@@ -124,7 +118,6 @@ func TestMinuteWindows(t *testing.T) {
 	if !updates.MinuteWindow(90, 90).Contains(at(15, 0)) || updates.MinuteWindow(90, 90).String() != "any time" {
 		t.Fatal("equal start and end means any time")
 	}
-	// The dashboard's own, in hours, reads as before.
 	if (updates.Window{Start: 4, End: 6}).String() != "04:00–06:00" {
 		t.Fatal("hour windows unchanged")
 	}

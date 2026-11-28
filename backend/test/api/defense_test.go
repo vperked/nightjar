@@ -67,7 +67,6 @@ func TestDefendingIsSwitchedAndAddressesUnblockedFromTheDashboard(t *testing.T) 
 	if code != http.StatusOK || defense(out)["on"] != false || db.Meta(ddos.DefendKey) != "off" {
 		t.Fatalf("off: %d %v", code, out)
 	}
-	// Changes are written to the activity log.
 	time.Sleep(10 * time.Millisecond)
 	acts := db.Activities(10, 0)
 	words := []string{}

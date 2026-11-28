@@ -17,8 +17,6 @@ import (
 	"nightjar/internal/updates"
 )
 
-// A build that does not start on this machine is turned down while the agent that can take
-// another still runs, and the build replaced by one that does is kept to go back to.
 func TestANewBuildMustStartAndTheOldOneIsKept(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nightjar-agent")
@@ -51,8 +49,6 @@ func TestANewBuildMustStartAndTheOldOneIsKept(t *testing.T) {
 	}
 }
 
-// startsWhenRead is a request body that, as it is first read, has something begin: an update
-// that starts while a build arrives over a slow link.
 type startsWhenRead struct {
 	r     io.Reader
 	begin func()
@@ -66,8 +62,6 @@ func (s *startsWhenRead) Read(p []byte) (int, error) {
 	return s.r.Read(p)
 }
 
-// Reading a build can take minutes; an update that began meanwhile is looked for again before the
-// build takes the agent's place, so the restart does not cut it off.
 func TestAnUpdateThatBeginsWhileABuildArrivesIsNotCutOff(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nightjar-agent")
@@ -110,8 +104,6 @@ func TestAnUpdateThatBeginsWhileABuildArrivesIsNotCutOff(t *testing.T) {
 	}
 }
 
-// systemd fills in ${VAR} in a unit's command line before sh sees it, so a release tag could be
-// pasted into an update command. Newer systemd is told not to; on older, each $ is doubled.
 func TestUnitCommandsKeepTheirDollarSigns(t *testing.T) {
 	cmd := updates.Command{Argv: []string{"sh", "-c", `echo "${TAG}" $VERSION`}, Env: []string{"TAG=v1"}}
 	for version, want := range map[string]string{"255": `echo "${TAG}" $VERSION`, "250": `echo "$${TAG}" $$VERSION`} {
@@ -131,13 +123,10 @@ func TestUnitCommandsKeepTheirDollarSigns(t *testing.T) {
 	}
 }
 
-// At its start the agent waits for update steps it left running when it stopped (they run on in
-// units of their own), then clears away their output files.
 func TestTheAgentWaitsForUpdateStepsItLeftRunning(t *testing.T) {
 	dir := t.TempDir()
 	run, _ := fakeSystemdRun(t, dir, "255")
 	count := filepath.Join(dir, "count")
-	// Lists one unit still running for the first three looks.
 	ctl := script(t, dir, "systemctl", "#!/bin/sh\n"+
 		"n=$(cat "+count+" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "+count+"\n"+
 		"if [ \"$1\" = list-units ] && [ $n -le 3 ]; then echo 'nightjar-update-apt-get-1763550000-1.service loaded active running Nightjar agent update step'; fi\n")
@@ -153,7 +142,6 @@ func TestTheAgentWaitsForUpdateStepsItLeftRunning(t *testing.T) {
 		t.Fatalf("output files from before are cleared away: %v", left)
 	}
 
-	// One that never ends is waited for only as long as the context allows.
 	forever := script(t, dir, "systemctl-forever", "#!/bin/sh\necho 'nightjar-update-sh-1-1.service loaded active running x'\n")
 	r = &agent.UnitRunner{Dir: logs, SystemdRun: run, Systemctl: forever, SettlePoll: 10 * time.Millisecond}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)

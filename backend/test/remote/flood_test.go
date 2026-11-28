@@ -10,8 +10,6 @@ import (
 	"nightjar/internal/smart"
 )
 
-// An agent that has been taken over can report any number of disks and drives. The dashboard takes
-// a bounded number from it, and still saves the alerts it raises, once per poll.
 func TestAFloodOfDisksIsCapped(t *testing.T) {
 	a := newAgent(t)
 	flood := func(prefix string) {
@@ -38,7 +36,6 @@ func TestAFloodOfDisksIsCapped(t *testing.T) {
 		t.Fatalf("%d alerts from one agent", n)
 	}
 
-	// The alerts were saved: a restarted dashboard knows them and does not announce them again.
 	again := &alerts{}
 	m2 := newMonitor(t, db, again)
 	m2.PollAll(ctx)
@@ -46,7 +43,6 @@ func TestAFloodOfDisksIsCapped(t *testing.T) {
 		t.Fatalf("after a restart, %d alerts announced again, such as %q", len(got), got[0])
 	}
 
-	// A fresh flood under other names replaces the old one's alerts rather than adding to them.
 	flood("b")
 	m.PollAll(ctx)
 	if got, _ := m.Get(st.ID); len(got.Problems) > 512 {

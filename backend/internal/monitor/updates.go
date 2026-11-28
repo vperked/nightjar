@@ -2,8 +2,6 @@ package monitor
 
 import "time"
 
-// updateScheduler hands the update manager the clock: it decides itself when checks are due and
-// which updates to install, and does the work on its own goroutine.
 type updateScheduler struct {
 	handler
 }

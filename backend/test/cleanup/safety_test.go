@@ -17,7 +17,6 @@ func TestOnlyLogNamesCountAsRotated(t *testing.T) {
 			t.Errorf("%s should be rotated", n)
 		}
 	}
-	// A library, a kernel module and Samba's live per-client log end the way an archive does.
 	for _, n := range []string{"libc.so.6", "nvme.ko.zst", "log.192.168.1.10"} {
 		if cleanup.IsRotatedLog(n) {
 			t.Errorf("%s should not be rotated", n)
@@ -28,7 +27,6 @@ func TestOnlyLogNamesCountAsRotated(t *testing.T) {
 func TestSecurityArchivesAreNeverDeleted(t *testing.T) {
 	m, dir := newMonitor(t, 1000)
 	os.MkdirAll(filepath.Join(dir, "audit"), 0o755)
-	// auth.log-20240115.gz is logrotate dateext plus compress: two suffixes stacked.
 	kept := []string{"auth.log.1", "auth.log.2.gz", "auth.log-20240115.gz", "btmp.1", "wtmp.1", "secure-20240115", filepath.Join("audit", "audit.log.1")}
 	gone := filepath.Join(dir, "syslog.1")
 	past := time.Now().Add(-30 * 24 * time.Hour)
@@ -63,7 +61,6 @@ func TestADirectorySwappedForASymlinkCannotRedirectCleanup(t *testing.T) {
 	os.WriteFile(big, bytes.Repeat([]byte("y"), 100), 0o644)
 	past := time.Now().Add(-30 * 24 * time.Hour)
 	os.Chtimes(victim, past, past)
-	// What was a directory under the log dir when it was listed is now a link out of it.
 	os.Symlink(outside, filepath.Join(dir, "x"))
 
 	m.Clean(cleanup.LogInfo{Path: filepath.Join(dir, "x", "libc.log.6"), Size: 1, ModTime: past}, true)
@@ -97,7 +94,6 @@ func TestCleanupLeavesOtherFilesystemsAlone(t *testing.T) {
 	}
 	write()
 
-	// A full disk elsewhere: emptying these logs would not free a byte there.
 	if st := c.EmergencyClean("/dev/shm"); st.BytesCleared != 0 || st.LogsCleaned != 0 {
 		t.Fatalf("cleaned for another filesystem: %+v", st)
 	}
@@ -108,7 +104,6 @@ func TestCleanupLeavesOtherFilesystemsAlone(t *testing.T) {
 		t.Fatal("a temp file was removed for another filesystem")
 	}
 
-	// The filesystem they are on is cleaned as before.
 	c.EmergencyClean(logDir)
 	if st, _ := os.Stat(app); st.Size() != 0 {
 		t.Fatal("the log on the full filesystem should be emptied")
@@ -133,8 +128,6 @@ func TestDirSizeAndLargestSubdirs(t *testing.T) {
 	}
 }
 
-// An *arr import hardlinks the seeding download into the library: both names are one file on
-// disk, so the folder is as big as du says, not twice that.
 func TestDirSizeCountsHardlinksOnce(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "downloads"), 0o755)
@@ -150,8 +143,6 @@ func TestDirSizeCountsHardlinksOnce(t *testing.T) {
 	}
 }
 
-// openSUSE's btrfs layout: / and /var are subvolumes of one pool, each with its own device number,
-// so a full / is helped by cleaning /var/log. A tmpfs and a second disk are apart.
 func TestBtrfsSubvolumesCountAsOneFilesystem(t *testing.T) {
 	mountinfo := `22 1 0:31 /@/.snapshots/1/snapshot / rw,relatime shared:1 - btrfs /dev/sda2 rw,subvol=/@/.snapshots/1/snapshot
 40 22 0:42 /@/var /var rw,relatime shared:20 - btrfs /dev/sda2 rw,subvol=/@/var
@@ -168,12 +159,12 @@ func TestBtrfsSubvolumesCountAsOneFilesystem(t *testing.T) {
 		{"/", "/var/cache/zypp", true},
 		{"/home", "/var/tmp", true},
 		{"/var", "/var/log", true},
-		{"/", "/tmp", false},           // tmpfs: left to the device number
-		{"/tmp", "/run", false},        // two tmpfs are never one block device
-		{"/", "/srv/data/logs", false}, // another disk
+		{"/", "/tmp", false},
+		{"/tmp", "/run", false},
+		{"/", "/srv/data/logs", false},
 		{"/srv/data", "/srv/data/x", true},
 		{"/srv/data", "/srv/data/scratch/x", false},
-		{"/", "/variable", true}, // on /, not /var, but /'s pool all the same
+		{"/", "/variable", true},
 	}
 	for _, c := range cases {
 		if got := cleanup.SameBlockDevice(mountinfo, c.a, c.b); got != c.same {

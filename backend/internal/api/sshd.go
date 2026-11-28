@@ -9,11 +9,8 @@ import (
 	"nightjar/internal/sshd"
 )
 
-// sshdBudget is the longest a change of SSH logins takes: sshd checking its config, a reload, and
-// putting it back when sshd still takes passwords.
 const sshdBudget = time.Minute
 
-// readSSHKey reads {"user": "root", "key": "ssh-ed25519 AAAA… comment"}.
 func readSSHKey(w http.ResponseWriter, r *http.Request) (user, key string, ok bool) {
 	var body struct {
 		User string `json:"user"`
@@ -26,7 +23,6 @@ func readSSHKey(w http.ResponseWriter, r *http.Request) (user, key string, ok bo
 	return body.User, body.Key, true
 }
 
-// readKeysOnly reads {"on": true, "user": "root"} or {"on": false}.
 func readKeysOnly(w http.ResponseWriter, r *http.Request) (on bool, user string, ok bool) {
 	var body struct {
 		On   *bool  `json:"on"`
@@ -39,8 +35,6 @@ func readKeysOnly(w http.ResponseWriter, r *http.Request) (on bool, user string,
 	return *body.On, body.User, true
 }
 
-// ---------- this machine's SSH logins ----------
-
 func (s *Server) localSSHD(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.SSHD == nil {
 		writeJSON(w, http.StatusOK, sshd.Access{Ports: []uint16{}, Users: []sshd.User{}, Problem: "This dashboard does not manage SSH logins."})
@@ -49,7 +43,6 @@ func (s *Server) localSSHD(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.ctx.SSHD.State(r.Context()))
 }
 
-// sshdChange runs a change of this machine's SSH logins and answers with them after it.
 func (s *Server) sshdChange(w http.ResponseWriter, r *http.Request, change func() error) {
 	if s.ctx.SSHD == nil {
 		writeJSON(w, http.StatusConflict, errBody("This dashboard does not manage SSH logins"))
@@ -62,7 +55,6 @@ func (s *Server) sshdChange(w http.ResponseWriter, r *http.Request, change func(
 	s.localSSHD(w, r)
 }
 
-// addLocalSSHKey adds a public key to an account here.
 func (s *Server) addLocalSSHKey(w http.ResponseWriter, r *http.Request) {
 	user, key, ok := readSSHKey(w, r)
 	if !ok {
@@ -71,8 +63,6 @@ func (s *Server) addLocalSSHKey(w http.ResponseWriter, r *http.Request) {
 	s.sshdChange(w, r, func() error { return s.ctx.SSHD.AddKey(r.Context(), user, key) })
 }
 
-// setLocalKeysOnly turns password logins off or on. Off goes back by itself within two minutes
-// unless kept, so a key that does not work cannot lock the owner out.
 func (s *Server) setLocalKeysOnly(w http.ResponseWriter, r *http.Request) {
 	on, user, ok := readKeysOnly(w, r)
 	if !ok {
@@ -88,8 +78,6 @@ func (s *Server) keepLocalKeysOnly(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sshdChange(w, r, func() error { return s.ctx.SSHD.Keep(r.Context(), keep) })
 }
-
-// ---------- a server's SSH logins, through its agent ----------
 
 func (s *Server) hostSSHD(w http.ResponseWriter, r *http.Request) {
 	v, err := s.ctx.Remote.SSHD(r.Context(), r.PathValue("id"))

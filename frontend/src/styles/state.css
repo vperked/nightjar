@@ -1,5 +1,3 @@
-/* State */
-
 .state {
   --tone: var(--ink-3);
   display: inline-flex;
@@ -58,7 +56,6 @@
 .pct-poor {
   color: var(--crit);
 }
-/* Check history: a row of dots, oldest left; a failure is a red dot, a slot not run yet a dim one. */
 .ticks {
   display: flex;
   justify-content: space-between;

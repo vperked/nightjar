@@ -63,8 +63,6 @@ func TestWindow(t *testing.T) {
 	}
 }
 
-// fakeHost answers commands like a machine with one program at `version` whose update command
-// installs `next`, and records what ran.
 type fakeHost struct {
 	mu      sync.Mutex
 	version string
@@ -84,7 +82,6 @@ func (h *fakeHost) run(_ context.Context, c updates.Command) (updates.Output, er
 	case strings.HasSuffix(line, "install-app"):
 		h.version = h.next
 		if c.Output != nil {
-			// What the update prints reaches the dashboard as it goes, a progress bar as its last state.
 			c.Output.Write([]byte("Downloading app " + h.next + "\nprogress 10%\rprogress 100%\nInstalled\n"))
 		}
 		return updates.Output{}, nil
@@ -108,7 +105,6 @@ func (h *fakeHost) ranLine(want string) *updates.Command {
 	return nil
 }
 
-// github serves /repos/acme/app/releases/latest with tag.
 func github(t *testing.T, tag string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/acme/app/releases/latest" {
@@ -157,7 +153,6 @@ func openStore(t *testing.T) *storage.Store {
 
 var app = updates.Spec{ID: "app", Name: "App", Kind: updates.KindRelease, Repo: "acme/app", VersionCommand: "/opt/app --version", UpdateCommand: "install-app", Unit: "app"}
 
-// settle waits until the target is idle and cond holds.
 func settle(t *testing.T, m *updates.Manager, id string, cond func(updates.Status) bool) updates.Status {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -199,7 +194,6 @@ func TestReleaseCheckAndManualUpdate(t *testing.T) {
 	if host.ranLine("systemctl restart") != nil {
 		t.Fatal("the unit is only restarted when Restart is set")
 	}
-	// The run keeps what it did: each command, what it printed, and the steps between.
 	logText := strings.Join(run.Log, "\n")
 	for _, want := range []string{"Updating App: 1.2.0 → v1.3.0", "$ sh -c install-app", "Downloading app v1.3.0", "progress 100%", "Installed", "Checking it is running", "Done"} {
 		if !strings.Contains(logText, want) {
@@ -218,7 +212,7 @@ func TestReleaseCheckAndManualUpdate(t *testing.T) {
 }
 
 func TestAutoUpdateRunsOnceInTheWindow(t *testing.T) {
-	host := &fakeHost{version: "1.0.0", next: "1.0.0", active: true} // the update "fails" to change the version
+	host := &fakeHost{version: "1.0.0", next: "1.0.0", active: true}
 	rec := &recorder{}
 	m := newManager(t, openStore(t), host.run, github(t, "v1.1.0").URL, rec)
 	spec := app
@@ -240,7 +234,6 @@ func TestAutoUpdateRunsOnceInTheWindow(t *testing.T) {
 	if !st.Runs[0].Auto {
 		t.Fatalf("run: %+v", st.Runs[0])
 	}
-	// The same version on offer again is not retried every cycle.
 	for range 3 {
 		m.Tick(time.Now(), time.Hour, always)
 	}
@@ -308,7 +301,7 @@ func TestStateSurvivesRestartAndSecretsStayHidden(t *testing.T) {
 	if _, err := m.Save("", arr); err != nil {
 		t.Fatal(err)
 	}
-	arr.APIKey = "" // an empty key keeps the stored one
+	arr.APIKey = ""
 	arr.Name = "Sonarr 4"
 	st, err := m.Save("sonarr", arr)
 	if err != nil || st.APIKey != "" || !st.APIKeySet {
@@ -347,8 +340,6 @@ func TestSpecValidation(t *testing.T) {
 		t.Fatalf("%v %+v", err, s)
 	}
 }
-
-// ---------- Sonarr-style apps ----------
 
 func TestArrUpdatesThroughItsAPI(t *testing.T) {
 	var mu sync.Mutex
@@ -399,8 +390,6 @@ func TestArrUpdatesThroughItsAPI(t *testing.T) {
 	}
 }
 
-// A major version is installed when you ask for it, as the app's own Install button does; an
-// automatic update leaves it to you; an app that will not update says so in a minute, not fifteen.
 func TestArrMajorUpdates(t *testing.T) {
 	var mu sync.Mutex
 	version, latest := "2.3.7.5365", "3.0.0.5737"
@@ -423,7 +412,6 @@ func TestArrMajorUpdates(t *testing.T) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"id": 9})
 		case "GET /api/v1/command/9":
-			// Prowlarr finishes the command, having logged that it will not install a major update.
 			json.NewEncoder(w).Encode(map[string]any{"id": 9, "status": "completed"})
 		default:
 			http.NotFound(w, r)
@@ -438,7 +426,6 @@ func TestArrMajorUpdates(t *testing.T) {
 	m.Save("", updates.Spec{ID: "prowlarr", Name: "Prowlarr", Kind: updates.KindArr, ConfigFile: config, Unit: "prowlarr"})
 	settle(t, m, "prowlarr", func(s updates.Status) bool { return s.Checked > 0 && s.Available })
 
-	// An app that finishes its command without updating is reported soon, with what to read.
 	mu.Lock()
 	refuse = true
 	mu.Unlock()
@@ -448,7 +435,6 @@ func TestArrMajorUpdates(t *testing.T) {
 		t.Fatalf("a refusal: %+v", r)
 	}
 
-	// Pressed by you: it asks for the major update in so many words, and it goes in.
 	mu.Lock()
 	refuse = false
 	mu.Unlock()
@@ -466,8 +452,6 @@ func TestArrMajorUpdates(t *testing.T) {
 		t.Errorf("the log says it is a major update: %v", st.Runs[0].Log)
 	}
 }
-
-// ---------- git checkouts, with real git ----------
 
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -526,7 +510,6 @@ func TestSelfUpdateRestartsTheMonitor(t *testing.T) {
 	m := updates.New(updates.Options{Store: openStore(t), Restart: func() { restarted <- struct{}{} }, Poll: time.Millisecond}, nil, false)
 	m.Save("", updates.Spec{ID: "nightjar", Name: "Nightjar", Kind: updates.KindGit, Dir: checkout, Self: true, Auto: true})
 	settle(t, m, "nightjar", func(s updates.Status) bool { return s.Available })
-	// The first tick finds no check round yet and starts one; a later one installs.
 	deadline := time.After(10 * time.Second)
 	for {
 		m.Tick(time.Now(), time.Hour, updates.Window{})
@@ -552,7 +535,6 @@ func ExampleSlug() {
 func TestTheMonitorsOwnCheckoutIsKeptOnce(t *testing.T) {
 	m := newManager(t, openStore(t), nil, "", nil)
 	checkout := t.TempDir()
-	// Kept under the monitor's old name, then detected again under its new one.
 	if _, err := m.Save("", updates.Spec{ID: "servermonitor", Name: "Server Monitor", Kind: updates.KindGit, Dir: checkout, Self: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -561,8 +543,6 @@ func TestTheMonitorsOwnCheckoutIsKeptOnce(t *testing.T) {
 	}
 }
 
-// A target saved before Nightjar knew how to update it gets the way once it does; one set up by
-// hand keeps its own command.
 func TestSavedTargetsGetTheUpdateCommandsNightjarLearns(t *testing.T) {
 	store := openStore(t)
 	host := &fakeHost{active: true}
@@ -572,7 +552,7 @@ func TestSavedTargetsGetTheUpdateCommandsNightjarLearns(t *testing.T) {
 	}
 	first := updates.New(updates.Options{Store: store, Run: host.run}, func() []updates.Spec { return old }, false)
 	_ = first
-	store.SetMeta("updates.recipes", "1") // as saved by the version before
+	store.SetMeta("updates.recipes", "1")
 
 	learned := []updates.Spec{
 		{ID: "qbittorrent", Name: "qBittorrent", Kind: updates.KindRelease, Repo: "qbittorrent/qBittorrent", VersionCommand: "/usr/bin/qbittorrent-nox --version", UpdateCommand: "swap-in-static-build", Unit: "qbittorrent@perked", Restart: true},
@@ -586,15 +566,12 @@ func TestSavedTargetsGetTheUpdateCommandsNightjarLearns(t *testing.T) {
 	if seerr, _ := m.Get("seerr"); seerr.UpdateCommand != "my-own-update" || seerr.Restart {
 		t.Fatalf("a command set up by hand was replaced: %+v", seerr.Spec)
 	}
-	// And it is kept: a restart sees it without detecting again.
 	again := updates.New(updates.Options{Store: store, Run: host.run}, func() []updates.Spec { return nil }, false)
 	if qb, _ := again.Get("qbittorrent"); qb.UpdateCommand != "swap-in-static-build" {
 		t.Fatalf("not kept: %+v", qb.Spec)
 	}
 }
 
-// A command an older Nightjar wrote from its recipe gets the recipe's fixes; anything else in it
-// changed by hand keeps it as it is.
 func TestCommandsFromAnOlderRecipeAreUpgraded(t *testing.T) {
 	store := openStore(t)
 	host := &fakeHost{active: true}
@@ -619,9 +596,6 @@ func TestCommandsFromAnOlderRecipeAreUpgraded(t *testing.T) {
 	}
 }
 
-// ---------- the worker ----------
-
-// gated holds a command containing hold until it is let go, counting the commands that ran.
 type gated struct {
 	*fakeHost
 	hold    string
@@ -666,7 +640,6 @@ func (g *gated) count(s string) int {
 	return n
 }
 
-// A round that takes longer than a monitoring cycle is not queued again behind itself.
 func TestALongCheckRoundIsNotQueuedTwice(t *testing.T) {
 	g := newGated(&fakeHost{version: "1.0.0", active: true})
 	m := newManager(t, openStore(t), g.run, github(t, "1.0.0").URL, nil)
@@ -695,8 +668,6 @@ func TestALongCheckRoundIsNotQueuedTwice(t *testing.T) {
 	}
 }
 
-// Stopping waits for an update under way to finish, however long the caller would wait, since
-// cutting apt or dpkg off halfway breaks the machine's packages; nothing starts after.
 func TestStoppingWaitsForAnUpdateUnderWay(t *testing.T) {
 	g := newGated(&fakeHost{version: "1.0.0", next: "1.1.0", active: true})
 	m := newManager(t, openStore(t), g.run, github(t, "1.1.0").URL, nil)
@@ -728,22 +699,18 @@ func TestStoppingWaitsForAnUpdateUnderWay(t *testing.T) {
 	}
 }
 
-// A command that runs out of time stops with everything it started: sh, runuser and sudo run the
-// real work as a child, which holds the output open.
 func TestExecTimeoutStopsWhatTheCommandStarted(t *testing.T) {
 	start := time.Now()
 	_, err := updates.Exec(context.Background(), updates.Command{Argv: []string{"sh", "-c", "sleep 30; true"}, Timeout: 200 * time.Millisecond})
 	if err == nil || time.Since(start) > 10*time.Second {
 		t.Fatalf("err %v after %s", err, time.Since(start))
 	}
-	// One that finishes but leaves something running in the background has worked.
 	out, err := updates.Exec(context.Background(), updates.Command{Argv: []string{"sh", "-c", "sleep 8 & echo done"}, Timeout: time.Minute})
 	if err != nil || out.Code != 0 || !strings.Contains(out.Stdout, "done") {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
 
-// A checkout that belongs to a uid with no account is not run as root.
 func TestGitCheckoutOfAnUnknownUidIsRefused(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root to give the checkout away")
@@ -774,7 +741,6 @@ func TestGitCheckoutOfAnUnknownUidIsRefused(t *testing.T) {
 	}
 }
 
-// An app bound to one address is asked there, not on loopback.
 func TestArrBoundToOneAddress(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.2:0")
 	if err != nil {
@@ -805,8 +771,6 @@ func TestArrBoundToOneAddress(t *testing.T) {
 	}
 }
 
-// assetGitHub serves acme/app's latest release, v1.3.0, and acme/builds' latest, with one file
-// whose digest is digest ("" for none).
 func assetGitHub(t *testing.T, digest string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -826,8 +790,6 @@ func assetGitHub(t *testing.T, digest string) *httptest.Server {
 	return srv
 }
 
-// A release update that installs a download gets its address and the SHA-256 GitHub lists for it,
-// and does not run at all when GitHub lists none.
 func TestReleaseDownloadsAreChecked(t *testing.T) {
 	sum := strings.Repeat("ab", 32)
 	spec := app
@@ -857,7 +819,6 @@ func TestReleaseDownloadsAreChecked(t *testing.T) {
 	}
 }
 
-// A dashboard save, which does not send the download a recipe checks, keeps it.
 func TestSavingFromTheDashboardKeepsTheCheckedDownload(t *testing.T) {
 	spec := app
 	spec.Asset, spec.AssetRepo = "x86_64-app", "acme/builds"
@@ -872,7 +833,6 @@ func TestSavingFromTheDashboardKeepsTheCheckedDownload(t *testing.T) {
 	}
 }
 
-// A release update that works in a folder runs as the folder's owner, not as root.
 func TestReleaseUpdateInAFolderRunsAsItsOwner(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root to give the folder away")
@@ -898,8 +858,6 @@ func TestReleaseUpdateInAFolderRunsAsItsOwner(t *testing.T) {
 	}
 }
 
-// The qBittorrent recipe as an older Nightjar saved it, which ran an unchecked download as root,
-// is replaced with the one that checks it, along with the download it checks.
 func TestTheUncheckedQBittorrentRecipeIsReplaced(t *testing.T) {
 	const v1 = `set -e
 case "$(uname -m)" in x86_64) arch=x86_64 ;; aarch64) arch=aarch64 ;; *) echo "no static qBittorrent build for $(uname -m)"; exit 1 ;; esac
@@ -925,8 +883,6 @@ trap - EXIT`
 	}
 }
 
-// A target saved from today's recipe gets what now goes with it, such as the folder its build runs
-// in as that folder's owner, without its command changing.
 func TestSavedRecipesLearnWhoRunsThem(t *testing.T) {
 	store := openStore(t)
 	host := &fakeHost{active: true}

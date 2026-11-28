@@ -8,9 +8,6 @@ import { formatDuration, plural } from '../format';
 import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 
-// The public status page: how things are now, then each service with its last 90 days, one bar a
-// day. It shows only what its design lists, never targets, error details or response times.
-
 const VERDICT = {
   operational: { title: 'All systems operational', sub: 'Everything is up and running.' },
   degraded: { title: 'Partial outage', sub: 'Some services are having trouble. The rest are running normally.' },
@@ -21,7 +18,6 @@ const ICON = { operational: 'M8 12.5l2.7 2.7L16 9.5', degraded: 'M12 7.5v5.5M12 
 
 const STATE: Record<ServiceStatus, string> = { up: 'Operational', down: 'Down', unknown: 'Checking', paused: 'Paused', maintenance: 'Maintenance' };
 
-// when is a time for visitors: "Sun 3 Nov, 02:00", or only the time when it is the same day as `same`.
 function when(ts: number, same?: number): string {
   const d = new Date(ts * 1000);
   const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -29,7 +25,6 @@ function when(ts: number, same?: number): string {
   return `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
 }
 
-// dayTone is a day's bar colour: no downtime, a little, a lot, or no data.
 function dayTone(d: PublicDay): 'none' | 'good' | 'minor' | 'major' {
   if (d.uptime === null) return 'none';
   if (d.uptime >= 99.9) return 'good';
@@ -39,8 +34,6 @@ function dayTone(d: PublicDay): 'none' | 'good' | 'minor' | 'major' {
 
 const dayName = (t: number) => new Date(t * 1000).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 
-// uptimeOf is the share of days' uptime, for the designer's preview (the page itself gets the
-// monitor's figure, weighted by checks).
 export function uptimeOf(days: PublicDay[]): number | null {
   const known = days.filter((d) => d.uptime !== null);
   return known.length ? known.reduce((n, d) => n + d.uptime!, 0) / known.length : null;
@@ -50,14 +43,12 @@ function percent(v: number): string {
   return v >= 99.995 ? '100%' : `${v.toFixed(v >= 99 ? 2 : 1)}%`;
 }
 
-// names lists services for a sentence: "plex", "plex and sonarr", "plex, sonarr and 3 more".
 function names(list: string[]): string {
   if (list.length <= 2) return list.join(' and ');
   if (list.length === 3) return `${list[0]}, ${list[1]} and ${list[2]}`;
   return `${list[0]}, ${list[1]} and ${list.length - 2} more`;
 }
 
-// heroLine says what is wrong, by name, so a visitor need not hunt the list for the red dot.
 function heroLine(data: PublicStatus): string {
   const named = (status: ServiceStatus) => [...new Set(data.services.filter((s) => s.status === status).map((s) => s.name))];
   const down = named('down');
@@ -68,8 +59,6 @@ function heroLine(data: PublicStatus): string {
   return VERDICT[data.overall].sub;
 }
 
-// overallUptime is the mean of the listed services' figures, over 90 days (30 from an older monitor),
-// for the headline; null when the design hides uptime or there is none yet.
 function overallUptime(data: PublicStatus): { value: number; days: number } | null {
   if (data.show_uptime === false) return null;
   const listed = data.services.filter((s) => s.status !== 'paused');
@@ -86,11 +75,9 @@ function ago(seconds: number): string {
   return m === 1 ? 'a minute ago' : `${m} minutes ago`;
 }
 
-// PHONE matches the stylesheet's phone width, where the bars show only the last 30 days.
 const PHONE = '(max-width: 640px)';
 const PHONE_DAYS = 30;
 
-// usePhone follows whether the page is at phone width.
 function usePhone(): boolean {
   const [phone, setPhone] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE).matches);
   useEffect(() => {
@@ -104,11 +91,7 @@ function usePhone(): boolean {
   return phone;
 }
 
-// DayBars is a service's last 90 days, or 30 on a phone. Hovering a day, or moving along with the
-// arrow keys, says how that day went.
 function DayBars({ days: all, name }: { days: PublicDay[]; name: string }) {
-  // A phone draws only the days it shows, so the tooltip sits over the bar it describes and the
-  // arrow keys cannot walk into days that are not there.
   const phone = usePhone();
   const days = phone ? all.slice(-PHONE_DAYS) : all;
   const [at, setAt] = useState<number | null>(null);
@@ -151,8 +134,6 @@ function DayBars({ days: all, name }: { days: PublicDay[]; name: string }) {
   );
 }
 
-// Uptime is a service's figure over the days its bars show: 90 days, or 30 on a phone, which draws
-// only the last 30 bars.
 function Uptime({ long, short }: { long: number; short: number | null | undefined }) {
   if (short === null || short === undefined || percent(short) === percent(long)) return <span className="status-row-uptime num">{percent(long)} uptime</span>;
   return (
@@ -165,7 +146,6 @@ function Uptime({ long, short }: { long: number; short: number | null | undefine
 
 function Row({ s, data }: { s: PublicService; data: PublicStatus }) {
   const days = data.show_history !== false ? (s.days ?? []) : [];
-  // An older monitor sends no days; the page still says how the service has done.
   const uptime = data.show_uptime !== false ? (s.uptime_90d ?? s.uptime_30d) : null;
   return (
     <div className={`status-row ${days.length ? 'has-days' : ''}`}>
@@ -186,9 +166,7 @@ function Group({ name, services, data }: { name: string; services: PublicService
   const watched = services.filter((s) => s.status !== 'paused');
   const up = watched.filter((s) => s.status === 'up').length;
   const down = watched.filter((s) => s.status === 'down').length;
-  // Red when all are down, amber when some are, grey when some only rest (maintenance, checking).
   const tone = down ? (down === watched.length ? 'down' : 'some') : up < watched.length ? 'quiet' : '';
-  // One scale under the whole list, rather than under every row.
   const span = data.show_history !== false ? Math.max(0, ...services.map((s) => (s.days ?? []).length)) : 0;
   return (
     <section className="status-group">
@@ -215,21 +193,17 @@ function Group({ name, services, data }: { name: string; services: PublicService
   );
 }
 
-// Custom is the owner's own HTML, cleaned of anything that could run code.
 function Custom({ html, where }: { html?: string; where: 'top' | 'bottom' }) {
   const clean = useMemo(() => sanitizeHTML(html ?? ''), [html]);
   return clean ? <div className={`status-custom status-custom-${where}`} dangerouslySetInnerHTML={{ __html: clean }} /> : null;
 }
 
-// StatusView draws a status page from its data; the designer previews with it too, with the
-// owner's CSS kept inside scope so it styles only the preview.
 export function StatusView({ data, scope }: { data: PublicStatus; scope?: string }) {
   const now = useNow(5000);
   const css = useMemo(() => (data.css ? (scope ? scopeCSS(data.css, scope) : data.css) : ''), [data.css, scope]);
   const groups = (data.groups ?? [{ name: '', services: data.services }]).filter((g) => g.services.length);
   const verdict = VERDICT[data.overall];
   const history = data.show_history !== false && data.services.some((s) => (s.days ?? []).length > 0);
-  // Ongoing incidents are news, so they sit under the headline; settled ones go at the foot.
   const incidents = data.incidents ?? [];
   const ongoing = incidents.filter((n) => n.ended === null);
   const settled = incidents.filter((n) => n.ended !== null);
@@ -253,8 +227,6 @@ export function StatusView({ data, scope }: { data: PublicStatus; scope?: string
         </div>
       )}
 
-      {/* Only the verdict is a live region: a screen reader hears when it changes, not the
-          "Updated" time beside it, which moves on every few seconds. */}
       <div className={`status-hero ${data.overall}`}>
         <div className="status-hero-main" role="status">
           <span className="status-hero-icon" aria-hidden="true">
@@ -358,7 +330,6 @@ export function StatusView({ data, scope }: { data: PublicStatus; scope?: string
   );
 }
 
-// StatusPage is public: it shows only what its design lists, never targets or error details.
 export function StatusPage() {
   const status = usePoll(api.status, 30000);
   useEffect(() => {
@@ -366,7 +337,6 @@ export function StatusPage() {
     const { title, overall } = status.data;
     document.title = overall === 'operational' ? title : `${VERDICT[overall].title} · ${title}`;
   }, [status.data]);
-  // The loading screen index.html opens with stays up until the first answer, or the first failure.
   const answered = Boolean(status.data || status.error);
   useEffect(() => {
     if (answered) bootDone();

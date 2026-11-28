@@ -18,8 +18,6 @@ import (
 	"nightjar/internal/remote"
 )
 
-// fakeListener makes a fake /proc where one process (pid, exe, unit) listens on tcp port with the
-// socket inode given, and nothing else does.
 func fakeListener(t *testing.T, dir string, port, inode, pid int, exe, unit string) {
 	t.Helper()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)
@@ -77,7 +75,6 @@ func TestAPortIsLockedThroughTheAgentAndATakenOneAnnounced(t *testing.T) {
 	}
 	lock := v.Firewall.Locks[0].ID
 
-	// Something else takes the port: the agent says so with its readings, and that is announced once.
 	fakeListener(t, dir, 5432, 701, 301, "/usr/bin/nc", "")
 	fw.CheckLocks(ctx)
 	s.Sample(ctx)
@@ -90,7 +87,6 @@ func TestAPortIsLockedThroughTheAgentAndATakenOneAnnounced(t *testing.T) {
 		t.Fatalf("its page says so: %v", st.Problems)
 	}
 
-	// The new program is trusted: relocked, the port is its again, and that is said.
 	if v, err = m.RelockPort(ctx, h.ID, lock); err != nil || v.Firewall.Locks[0].Exe != "/usr/bin/nc" || v.Firewall.Locks[0].State != firewall.LockHeld {
 		t.Fatalf("relock: %+v %v", v.Firewall.Locks, err)
 	}
@@ -107,8 +103,6 @@ func TestAPortIsLockedThroughTheAgentAndATakenOneAnnounced(t *testing.T) {
 	}
 }
 
-// lockAlerts are the alerts about locked ports, leaving out what the machine running the test says of
-// itself (its drives).
 func lockAlerts(got []string) []string {
 	return slices.DeleteFunc(got, func(a string) bool { return !strings.Contains(a, "Locked port") })
 }

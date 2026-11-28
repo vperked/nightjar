@@ -113,7 +113,6 @@ describe('PluginsPage', () => {
     await act(async () => fireEvent.click(screen.getByRole('switch', { name: 'Turn Weather on' })));
     const put = fetchMock.mock.calls.find(([, i]) => i?.method === 'PUT')!;
     expect(JSON.parse(put[1]?.body as string)).toEqual({ enabled: true });
-    // The edit is still there to save or discard.
     expect(screen.getByLabelText('City')).toHaveValue('Bergen');
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
@@ -179,7 +178,6 @@ describe('PlexPage', () => {
       checked = 1005;
       await act(() => vi.advanceTimersByTimeAsync(5000));
       expect(urls.at(-1)).toBe('/api/plex?view=summary');
-      // A stream starting (or ending) brings the whole state, for the finished plays.
       streams = [{ id: 's1' } as PlexState['streams'][number]];
       await act(() => vi.advanceTimersByTimeAsync(5000));
       expect(urls.at(-1)).toBe('/api/plex');

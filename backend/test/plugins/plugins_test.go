@@ -17,7 +17,6 @@ type memStore map[string]string
 func (m memStore) Meta(k string) string      { return m[k] }
 func (m memStore) SetMeta(k, v string) error { m[k] = v; return nil }
 
-// plugin writes a plugin's folder: its plugin.json and a shell program.
 func plugin(t *testing.T, root, id, manifest, script string) string {
 	t.Helper()
 	dir := filepath.Join(root, id)
@@ -125,7 +124,6 @@ func TestSettingsAndSecrets(t *testing.T) {
 	if strings.Contains(string(raw), "s3cret") || len(v.SecretsSet) != 1 || v.Values["URL"] != "http://x" || v.Values["MODE"] != "fast" {
 		t.Fatalf("view: %s", raw)
 	}
-	// An empty secret keeps the one saved.
 	m.Configure("svc", plugins.Change{Settings: map[string]string{"TOKEN": ""}})
 	if r := m.RunCheck(context.Background(), "svc", ""); !r.Up || r.Detail != "http://x s3cret fast" {
 		t.Fatalf("settings reach the program: %+v", r)
@@ -135,7 +133,6 @@ func TestSettingsAndSecrets(t *testing.T) {
 		t.Fatal("secret not cleared")
 	}
 
-	// The choices survive a restart.
 	again := plugins.New(root, store)
 	again.Scan()
 	if !again.Enabled("svc") {
@@ -242,7 +239,6 @@ func TestNotify(t *testing.T) {
 	}
 }
 
-// The examples Nightjar ships load and run as they are.
 func TestExamples(t *testing.T) {
 	m := plugins.New("../../../examples/plugins", nil)
 	if err := m.Scan(); err != nil {

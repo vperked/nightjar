@@ -1,6 +1,3 @@
-/* Overview */
-
-/* The overview's verdict and the chips beside it. */
 .health-summary {
   display: flex;
   flex-wrap: wrap;
@@ -45,7 +42,6 @@
   opacity: 0;
   animation: live-ring 2.4s ease-out infinite;
 }
-/* Each chip is a ruled tag in mono capitals, its number in ink, tinted by how it is doing. */
 .health-chip {
   --tone: var(--ink-2);
   display: inline-flex;

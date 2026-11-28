@@ -16,7 +16,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// A viewer sees what the admin sees, except secrets, and can change nothing; the admin manages viewers.
 func TestViewerIsReadOnly(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "v.db"))
 	t.Cleanup(db.Close)
@@ -76,7 +75,6 @@ func TestViewerIsReadOnly(t *testing.T) {
 		t.Fatalf("admin config: %v", cfg)
 	}
 
-	// Reads work; secrets and changes do not.
 	for _, path := range []string{"/api/services", "/api/checks", "/api/analytics", "/api/activity", "/api/notifications"} {
 		if code, _ := call(viewer, "GET", path, ""); code != http.StatusOK {
 			t.Errorf("viewer GET %s: %d, want 200", path, code)
@@ -102,8 +100,6 @@ func TestViewerIsReadOnly(t *testing.T) {
 		t.Errorf("admin settings: %d", code)
 	}
 
-	// A viewer changes its own password: the right current one is needed, its other browsers are
-	// signed out, this one stays, and the admin's password is untouched.
 	other := &browser{}
 	if code, _ := call(other, "POST", "/api/auth/login", `{"username":"sam","password":"sam's long password"}`); code != http.StatusOK {
 		t.Fatalf("viewer second browser: %d", code)
@@ -127,7 +123,6 @@ func TestViewerIsReadOnly(t *testing.T) {
 		t.Errorf("viewer sign-in with the changed password: %d", code)
 	}
 
-	// The admin changing their own password leaves the viewer signed in.
 	if code, out := call(admin, "POST", "/api/auth/password", `{"current":"correct horse battery","new":"an even better password"}`); code != http.StatusOK {
 		t.Fatalf("admin password change: %d %v", code, out)
 	}
@@ -135,7 +130,6 @@ func TestViewerIsReadOnly(t *testing.T) {
 		t.Errorf("viewer after the admin's password change: %d", code)
 	}
 
-	// A new password for the viewer, then removing it, signs it out.
 	if code, _ := call(admin, "PUT", "/api/auth/viewers/sam", `{"password":"sam's newer password"}`); code != http.StatusOK {
 		t.Fatalf("set viewer password: %d", code)
 	}
@@ -156,7 +150,6 @@ func TestViewerIsReadOnly(t *testing.T) {
 		t.Errorf("removed viewer signing in: %d, want 401", code)
 	}
 
-	// Who did what is the account's name.
 	found := false
 	for _, a := range db.Activities(50, 0) {
 		if a.Who == "jay" && strings.Contains(a.Action, "viewer") {

@@ -36,7 +36,6 @@ func TestTheTailnetIsReadAsTheDashboardShowsIt(t *testing.T) {
 	if laptop.Direct != "192.168.1.20:41641" || laptop.RX != 100 || laptop.User != "owner@example.com" {
 		t.Fatalf("laptop: %+v", laptop)
 	}
-	// A tagged machine belongs to the tailnet; the exit routes it offers are not subnets.
 	if vps.User != "" || !vps.ExitNodeOption || vps.Relay != "fra" || !slices.Equal(vps.Routes, []string{"10.0.0.0/24"}) {
 		t.Fatalf("vps: %+v", vps)
 	}
@@ -87,7 +86,6 @@ func TestConnectingAndLoggingInAndOut(t *testing.T) {
 	if err := m.Up(ctx); err == nil || !strings.Contains(err.Error(), "log in") {
 		t.Fatalf("up while logged out: %v", err)
 	}
-	// Without a key, tailscaled gives a link to open and logs in by itself once someone does.
 	if err := m.Login(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +95,6 @@ func TestConnectingAndLoggingInAndOut(t *testing.T) {
 	if err := m.Login(ctx, "hunter2"); err == nil || !strings.Contains(err.Error(), "tskey-") {
 		t.Fatalf("not a key: %v", err)
 	}
-	// A key goes through a file, never the command line.
 	if err := m.Login(ctx, " tskey-auth-kAbC123-xyz "); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +142,6 @@ func TestSettingsChangeOnlyWhatIsGiven(t *testing.T) {
 	if !st.Settings.AcceptRoutes || !st.Settings.SSH || st.Settings.Hostname != "media-box" || !st.Settings.AcceptDNS || st.Pending != nil {
 		t.Fatalf("settings: %+v", st)
 	}
-	// Subnets are checked and written as Tailscale does; offering to be an exit node keeps them.
 	if err := m.Set(ctx, tailscale.Settings{AdvertiseRoutes: &[]string{"192.168.1.0/24", " 10.0.0.0/8 ", "", "10.0.0.0/8"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +182,6 @@ func TestAnExitNodeGoesBackUnlessKept(t *testing.T) {
 	if err := m.Set(ctx, tailscale.Settings{ExitNode: ptr("nExit"), ExitNodeAllowLAN: ptr(true)}); err != nil {
 		t.Fatal(err)
 	}
-	// The machine is given by its IPv4 address.
 	if got := f.Calls[len(f.Calls)-1]; got != "set --exit-node=100.64.0.3 --exit-node-allow-lan-access=true" {
 		t.Fatalf("ran %q", got)
 	}
@@ -194,7 +189,6 @@ func TestAnExitNodeGoesBackUnlessKept(t *testing.T) {
 	if st.Settings.ExitNode != "nExit" || !st.Peers[1].ExitNode || st.Pending == nil || st.Pending.Until != now.Add(2*time.Minute).Unix() || st.Pending.What != "the exit node" {
 		t.Fatalf("exit node: %+v %+v", st.Settings, st.Pending)
 	}
-	// Shields up while that waits: going back undoes both, to how things were before either.
 	if err := m.Set(ctx, tailscale.Settings{ShieldsUp: ptr(true)}); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +207,6 @@ func TestAnExitNodeGoesBackUnlessKept(t *testing.T) {
 		t.Fatalf("not put back: %+v %+v", st.Settings, st.Pending)
 	}
 
-	// Kept, it stays; taking it away again is safe and waits for nothing.
 	if err := m.Set(ctx, tailscale.Settings{ExitNode: ptr("100.64.0.3")}); err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +227,6 @@ func TestAnExitNodeGoesBackUnlessKept(t *testing.T) {
 	if st := m.State(ctx); st.Settings.ExitNode != "" || st.Pending != nil {
 		t.Fatalf("no exit node: %+v", st)
 	}
-	// Undone at once on request.
 	m.Set(ctx, tailscale.Settings{ShieldsUp: ptr(true)})
 	if err := m.Keep(ctx, false); err != nil {
 		t.Fatal(err)

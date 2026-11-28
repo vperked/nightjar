@@ -24,7 +24,6 @@ func hashOf(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The test binary itself is a Linux program for this machine, so it stands in for a new build.
 func newBuild(t *testing.T) []byte {
 	exe, err := os.Executable()
 	if err != nil {
@@ -55,7 +54,6 @@ func TestAgentsTakeANewBuildOnlyWhenItChecksOut(t *testing.T) {
 		return rec
 	}
 
-	// Readings say which build it runs and that it can take another.
 	req := httptest.NewRequest(http.MethodGet, agent.Path, nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	rec := httptest.NewRecorder()
@@ -96,7 +94,6 @@ func TestAgentsTakeANewBuildOnlyWhenItChecksOut(t *testing.T) {
 		t.Fatal("it did not restart on the new build")
 	}
 
-	// An agent that cannot write its own file (installed before this) says so.
 	ro := &agent.Self{Path: "/proc/version", Hash: "x"}
 	if rec := post(build, hashOf(build), tok, agent.Handler(s, tok, ro, true)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "reinstall") {
 		t.Fatalf("cannot update itself: %d %s", rec.Code, rec.Body)
@@ -133,7 +130,6 @@ func TestInstallOpensTheFirewallAndAddsSmartmontools(t *testing.T) {
 		t.Fatalf("said: %s", out)
 	}
 
-	// With smartctl there, and no firewall on, nothing is run but the looks.
 	ran = nil
 	have = map[string]bool{"smartctl": true}
 	if fw := agent.OpenPort(":9101", out); fw != "" {
@@ -149,7 +145,7 @@ func TestInstallOpensTheFirewallAndAddsSmartmontools(t *testing.T) {
 }
 
 func TestInstallOpensPlainIPTablesAndKeepsTheRule(t *testing.T) {
-	rules := map[string]int{} // tool → how many of the agent's rules it holds
+	rules := map[string]int{}
 	var ran []string
 	restore := agent.SetCommands(func(name string, args ...string) (string, error) {
 		ran = append(ran, name+" "+strings.Join(args, " "))
@@ -190,7 +186,6 @@ func TestInstallOpensPlainIPTablesAndKeepsTheRule(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, joined)
 		}
 	}
-	// Installing again adds nothing; uninstalling takes the rules out and saves that.
 	agent.OpenPort(":9101", out)
 	if rules["iptables"] != 1 {
 		t.Fatalf("a second install added another rule: %v", rules)
@@ -201,7 +196,6 @@ func TestInstallOpensPlainIPTablesAndKeepsTheRule(t *testing.T) {
 		t.Fatalf("after uninstall: %v\n%s", rules, strings.Join(ran, "\n"))
 	}
 
-	// Rules that let everything in need no hole.
 	restore2 := agent.SetCommands(func(name string, args ...string) (string, error) {
 		if name == "iptables" && args[0] == "-S" {
 			return "-P INPUT ACCEPT", nil
@@ -226,7 +220,6 @@ func TestUpdatesArriveOneAtATimeAsAWholeBuild(t *testing.T) {
 	os.WriteFile(path, []byte("old build"), 0o755)
 	self := &agent.Self{Path: path, Hash: hashOf([]byte("old build"))}
 	build := newBuild(t)
-	// Two dashboards pushing at once, while readings ask which build it runs.
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for range 2 {
@@ -250,7 +243,6 @@ func TestUpdatesArriveOneAtATimeAsAWholeBuild(t *testing.T) {
 	if st, _ := os.Stat(path); st.Mode().Perm() != 0o755 {
 		t.Fatalf("the program's mode: %v", st.Mode())
 	}
-	// Beside it, only the build it replaced, to go back to by hand.
 	if left, _ := os.ReadDir(dir); len(left) != 2 {
 		t.Fatalf("files left beside the program: %v", left)
 	}
@@ -260,7 +252,6 @@ func TestUpdatesArriveOneAtATimeAsAWholeBuild(t *testing.T) {
 }
 
 func TestAReinstallKeepsTheSettingsAndChoicesOfTheFirstInstall(t *testing.T) {
-	// Installed with -firewall=false -smart=false; the admin then added settings of their own.
 	first := agent.Settings{Listen: ":9101", Token: tok, Firewall: agent.FirewallOff, NoSmart: true}.Env() +
 		"AGENT_TRUSTED=203.0.113.0/24\n# the office\nAGENT_DEFEND=off\n"
 	saved, ok := agent.ParseSettings(first)
@@ -270,7 +261,6 @@ func TestAReinstallKeepsTheSettingsAndChoicesOfTheFirstInstall(t *testing.T) {
 	if opt := saved.Reinstall(agent.Options{Firewall: true, Smart: true}); opt.Firewall || opt.Smart {
 		t.Fatalf("a reinstall undid what the install was told: %+v", opt)
 	}
-	// Written again, the file says the same, with the admin's lines kept once each.
 	again := saved.Env()
 	if again != first {
 		t.Fatalf("written again:\n%s\nwas:\n%s", again, first)
@@ -279,7 +269,6 @@ func TestAReinstallKeepsTheSettingsAndChoicesOfTheFirstInstall(t *testing.T) {
 		t.Fatalf("other settings: %q", got.Other)
 	}
 
-	// An install that opened its port in ufw, from before these were kept, reinstalls as it was.
 	old, _ := agent.ParseSettings(agent.Env(":9101", tok, true, agent.FirewallUFW))
 	if opt := old.Reinstall(agent.Options{Firewall: true, Smart: true}); !opt.Firewall || !opt.Smart || !old.Plain || old.Firewall != agent.FirewallUFW || len(old.Other) != 0 {
 		t.Fatalf("an older install: %+v %+v", old, opt)
@@ -288,16 +277,12 @@ func TestAReinstallKeepsTheSettingsAndChoicesOfTheFirstInstall(t *testing.T) {
 		t.Fatal("an install that says where it opened the port may open it again")
 	}
 
-	// One from before every install wrote AGENT_FIREWALL, told -firewall=false: the file does not say,
-	// so a reinstall leaves the port as it is rather than opening it to everyone.
 	legacy, _ := agent.ParseSettings(agent.Env(":9101", tok, false, ""))
 	if opt := legacy.Reinstall(agent.Options{Firewall: true, Smart: true}); !opt.LeavePort {
 		t.Fatalf("a reinstall of an agent with no firewall line would open its port: %+v", opt)
 	}
 }
 
-// What is saved for the next boot leaves out Nightjar's chains and the jumps to them: kept, they
-// would come back at boot with no agent to lift them (a default drop, live attack blocks).
 func TestSavedRulesLeaveOutNightjarsChains(t *testing.T) {
 	saved := "# Generated by iptables-save\n*filter\n:INPUT DROP [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\n" +
 		":NIGHTJAR - [0:0]\n:NIGHTJAR-RULES - [0:0]\n:NIGHTJAR-UDP - [0:0]\n:NIGHTJAR-OUT - [0:0]\n:f2b-sshd - [0:0]\n" +
@@ -311,17 +296,15 @@ func TestSavedRulesLeaveOutNightjarsChains(t *testing.T) {
 	if got := agent.WithoutNightjar(saved); got != want {
 		t.Fatalf("kept:\n%s", got)
 	}
-	// With counters (iptables-save -c) too.
 	if got := agent.WithoutNightjar("[5:300] -A INPUT -j NIGHTJAR\n[1:60] -A INPUT -p tcp --dport 22 -j ACCEPT\n"); got != "[1:60] -A INPUT -p tcp --dport 22 -j ACCEPT\n" {
 		t.Fatalf("with counters: %q", got)
 	}
 
-	// netfilter-persistent's files are cleaned after it saves them, the agent's own rule kept.
 	etc := t.TempDir()
 	os.MkdirAll(filepath.Join(etc, "iptables"), 0o755)
 	restore := agent.SetCommands(func(name string, args ...string) (string, error) {
 		if args[0] == "-D" {
-			return "", errors.New("Bad rule") // none of the agent's rules left to take out
+			return "", errors.New("Bad rule")
 		}
 		if name == "netfilter-persistent" {
 			os.WriteFile(filepath.Join(etc, "iptables", "rules.v4"), []byte(saved), 0o640)
@@ -346,7 +329,6 @@ func TestSavedRulesLeaveOutNightjarsChains(t *testing.T) {
 		t.Fatalf("mode: %v", st.Mode())
 	}
 
-	// On a RHEL-like system, the rules file is written without them.
 	etc = t.TempDir()
 	os.MkdirAll(filepath.Join(etc, "sysconfig"), 0o755)
 	restore2 := agent.SetCommands(func(name string, args ...string) (string, error) {
@@ -362,8 +344,6 @@ func TestSavedRulesLeaveOutNightjarsChains(t *testing.T) {
 	}
 }
 
-// Debian's iptables-persistent conflicts with ufw and firewalld: installing it to save a rule must not
-// take them away, even when they are switched off.
 func TestIPTablesPersistentIsNotInstalledOverUFW(t *testing.T) {
 	var ran []string
 	have := map[string]bool{"apt-get": true, "ufw": true}
@@ -384,7 +364,6 @@ func TestIPTablesPersistentIsNotInstalledOverUFW(t *testing.T) {
 	if strings.Contains(strings.Join(ran, "\n"), "iptables-persistent") {
 		t.Fatalf("installed iptables-persistent next to ufw:\n%s", strings.Join(ran, "\n"))
 	}
-	// Without them it is installed, refusing to remove anything for it.
 	have = map[string]bool{"apt-get": true}
 	ran = nil
 	agent.ClosePort(agent.FirewallIPTables, ":9101", &strings.Builder{})

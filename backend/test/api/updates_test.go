@@ -16,7 +16,6 @@ import (
 	"nightjar/internal/updates"
 )
 
-// updatesServer is an API whose update manager runs no real commands.
 func updatesServer(t *testing.T, token string) http.Handler {
 	store := storage.Open(":memory:")
 	t.Cleanup(store.Close)
@@ -55,7 +54,6 @@ func TestUpdatesCommandsNeedAToken(t *testing.T) {
 	if code, body := call(t, open, http.MethodPost, "/api/updates", `{"name":"Plex","kind":"apt","package":"plexmediaserver"}`); code != http.StatusCreated {
 		t.Fatalf("targets without commands can be added: %d %v", code, body)
 	}
-	// Detected targets bring their own commands; toggling auto-update keeps them.
 	if code, body := call(t, open, http.MethodPost, "/api/updates/detect", `{}`); code != http.StatusOK || len(body["added"].([]any)) != 2 {
 		t.Fatalf("detect: %d %v", code, body)
 	}
@@ -88,7 +86,6 @@ func TestUpdatesEndpoints(t *testing.T) {
 	if code, _ := call(t, h, http.MethodPost, "/api/updates/nope/update", `{}`); code != http.StatusNotFound {
 		t.Fatalf("unknown target: %d", code)
 	}
-	// A release target without an update command is only checked.
 	if code, body := call(t, h, http.MethodPost, "/api/updates/tool/update", `{}`); code != http.StatusBadRequest {
 		t.Fatalf("check-only target: %d %v", code, body)
 	}

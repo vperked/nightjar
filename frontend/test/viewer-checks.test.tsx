@@ -15,7 +15,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// as wraps a page in a signed-in account: the admin, or a read-only viewer.
 const as = (role: 'admin' | 'viewer', page: ReactNode) => (
   <ConfigContext.Provider value={{ auth_required: true, authorized: true, status_page_enabled: false, status_page_title: '', account: { configured: true, username: 'sam', role } }}>
     <ToastProvider>{page}</ToastProvider>
@@ -36,7 +35,6 @@ const web = {
   repair: { action: 'restart', unit: 'nginx.service', max: 2, wait: 120 },
 } as unknown as Service;
 
-// serve answers the pages' reads; anything else is a 404.
 function serve(routes: Record<string, unknown>) {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const path = String(input).split('?')[0];
@@ -66,11 +64,9 @@ describe('viewer: check controls left out', () => {
     const controls = ['Edit', 'Pause', 'Delete', 'Mute web', 'Try it now'];
     const { unmount } = render(as('viewer', page));
     expect(await screen.findByText(/restart nginx\.service/)).toBeInTheDocument();
-    // The mute shows once the bell's summary is in, so wait for it before looking.
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith('/api/notifications/summary'))).toBe(true));
     await act(async () => {});
     for (const name of controls) expect(screen.queryByRole('button', { name })).toBeNull();
-    // Looking around stays: the time range and the way back.
     expect(screen.getByRole('link', { name: 'Services' })).toBeInTheDocument();
     expect(screen.getByText('24h')).toBeInTheDocument();
     unmount();
@@ -96,14 +92,12 @@ describe('viewer: check controls left out', () => {
     expect(screen.queryByRole('button', { name: 'Edit web' })).toBeNull();
     expect(screen.queryByRole('form')).toBeNull();
     expect(document.querySelector('form')).toBeNull();
-    // Filtering stays.
     expect(screen.getByLabelText('Filter services')).toBeInTheDocument();
     unmount();
 
     render(as('admin', page));
     expect(await screen.findByRole('link', { name: 'web' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit web' })).toBeInTheDocument();
-    // #add opens the form for the admin.
     expect(document.querySelector('form')).not.toBeNull();
   });
 });

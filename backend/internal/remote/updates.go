@@ -1,10 +1,5 @@
 package remote
 
-// Each agent keeps its own server's software up to date (see agent.Updates). The dashboard manages
-// that through the agent, and polls it every few minutes (more often while something is under way,
-// and right after a change made here) to show how many updates wait on each server and to announce,
-// through its own alerts, the updates that wait and the updates that ran.
-
 import (
 	"cmp"
 	"context"
@@ -24,49 +19,34 @@ import (
 	"nightjar/internal/updates"
 )
 
-// UpdateMark is what was announced about one of a server's update targets, kept with the server so a
-// restart does not announce it again.
 type UpdateMark struct {
-	// Run is when the newest run announced finished.
-	Run float64 `json:"run,omitempty"`
-	// Version is the update announced as waiting (the agent's "notified").
-	Version string `json:"version,omitempty"`
+	Run     float64 `json:"run,omitempty"`
+	Version string  `json:"version,omitempty"`
 }
 
-// HostUpdatesSummary is one server's updates as the dashboard last polled them.
 type HostUpdatesSummary struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
-	Available int    `json:"available"` // targets with an update waiting, paused ones aside
-	Applying  string `json:"applying"`  // the target updating now, "" when none
-	Checked   int64  `json:"checked"`   // when the agent last checked them all, 0 before
-	Error     string `json:"error"`     // why the last poll failed
+	Available int    `json:"available"`
+	Applying  string `json:"applying"`
+	Checked   int64  `json:"checked"`
+	Error     string `json:"error"`
 }
 
-// How often each agent's updates are polled: every few minutes, and while one is under way often
-// enough to announce its end soon after.
 const (
 	updatesEvery = 5 * time.Minute
 	updatesBusy  = 30 * time.Second
 	updatesWait  = 30 * time.Second
 )
 
-// DetectWait is how long the dashboard waits for an agent to look for what to keep updated: as long
-// as the agent lets detection take, and a little more for the answer to come back. With less, a
-// slow detection read as an agent that does not answer while it went on.
 const DetectWait = agent.DetectWait + 15*time.Second
 
-// errNoAgentUpdates is a server without an agent, asked about its updates; it is ErrNoAgent.
 var errNoAgentUpdates = noAgentError("this server has no agent; install it to keep its software updated from here")
 
-// UpdatesTooOld is what an agent from before it kept its server updated is told to do.
 const UpdatesTooOld = "this server's agent is too old for updates; it updates itself shortly, or reinstall it"
 
-// updatesTooOldShort is the same for the list of servers.
 const updatesTooOldShort = "update the agent"
 
-// HostUpdates asks a server's agent for its updates. What it answers also refreshes the list and
-// what is announced.
 func (m *Monitor) HostUpdates(ctx context.Context, id string) (agent.UpdatesView, error) {
 	var v agent.UpdatesView
 	_, err := m.updatesCall(ctx, id, http.MethodGet, agent.UpdatesPath, nil, &v)
@@ -74,7 +54,6 @@ func (m *Monitor) HostUpdates(ctx context.Context, id string) (agent.UpdatesView
 	return v, err
 }
 
-// AddHostUpdate adds a target on a server.
 func (m *Monitor) AddHostUpdate(ctx context.Context, id string, spec updates.Spec) (updates.Status, error) {
 	var body struct {
 		Target updates.Status `json:"target"`
@@ -83,7 +62,6 @@ func (m *Monitor) AddHostUpdate(ctx context.Context, id string, spec updates.Spe
 	return body.Target, err
 }
 
-// SaveHostUpdate replaces a target on a server.
 func (m *Monitor) SaveHostUpdate(ctx context.Context, id, target string, spec updates.Spec) (updates.Status, error) {
 	var body struct {
 		Target updates.Status `json:"target"`
@@ -92,13 +70,11 @@ func (m *Monitor) SaveHostUpdate(ctx context.Context, id, target string, spec up
 	return body.Target, err
 }
 
-// DeleteHostUpdate removes a target from a server.
 func (m *Monitor) DeleteHostUpdate(ctx context.Context, id, target string) error {
 	_, err := m.updatesChange(ctx, id, http.MethodDelete, agent.UpdatesPath+"/"+url.PathEscape(target), nil, nil)
 	return err
 }
 
-// CheckHostUpdates has a server check one target, or all of them for target "".
 func (m *Monitor) CheckHostUpdates(ctx context.Context, id, target string) error {
 	path := agent.UpdatesPath + "/check"
 	if target != "" {
@@ -108,13 +84,11 @@ func (m *Monitor) CheckHostUpdates(ctx context.Context, id, target string) error
 	return err
 }
 
-// ApplyHostUpdate has a server install a target's update.
 func (m *Monitor) ApplyHostUpdate(ctx context.Context, id, target string) error {
 	_, err := m.updatesChange(ctx, id, http.MethodPost, agent.UpdatesPath+"/"+url.PathEscape(target)+"/update", struct{}{}, nil)
 	return err
 }
 
-// DetectHostUpdates has a server look again for what to keep updated, and returns what it added.
 func (m *Monitor) DetectHostUpdates(ctx context.Context, id string) ([]updates.Status, error) {
 	var body struct {
 		Added []updates.Status `json:"added"`
@@ -126,7 +100,6 @@ func (m *Monitor) DetectHostUpdates(ctx context.Context, id string) ([]updates.S
 	return body.Added, err
 }
 
-// SetHostUpdateSettings changes a server's update schedule and returns its updates.
 func (m *Monitor) SetHostUpdateSettings(ctx context.Context, id string, c agent.UpdateSettingsChange) (agent.UpdatesView, error) {
 	var v agent.UpdatesView
 	_, err := m.updatesCall(ctx, id, http.MethodPut, agent.UpdatesPath+"/settings", c, &v)
@@ -136,13 +109,10 @@ func (m *Monitor) SetHostUpdateSettings(ctx context.Context, id string, c agent.
 	return v, err
 }
 
-// updatesChange makes a change and polls the server's updates again, in the background, so the
-// list and the alerts follow it.
 func (m *Monitor) updatesChange(ctx context.Context, id, method, path string, body, out any) (int, error) {
 	return m.updatesChangeWithin(ctx, id, method, path, body, out, updatesWait)
 }
 
-// updatesChangeWithin is updatesChange with a wait of its own for the agent's answer.
 func (m *Monitor) updatesChangeWithin(ctx context.Context, id, method, path string, body, out any, wait time.Duration) (int, error) {
 	status, err := m.updatesCallWithin(ctx, id, method, path, body, out, wait)
 	if err == nil {
@@ -156,8 +126,6 @@ func (m *Monitor) updatesChangeWithin(ctx context.Context, id, method, path stri
 	return status, err
 }
 
-// updatesCall asks an agent about its updates and reads its answer into out (when there is one). An
-// agent's refusal comes back as an AgentError with its status and words.
 func (m *Monitor) updatesCall(ctx context.Context, id, method, path string, body, out any) (int, error) {
 	return m.updatesCallWithin(ctx, id, method, path, body, out, updatesWait)
 }
@@ -188,9 +156,6 @@ func (m *Monitor) updatesCallWithin(ctx context.Context, id, method, path string
 	return status, nil
 }
 
-// ---------- polling ----------
-
-// UpdatesSummary lists each agent server's updates as last polled.
 func (m *Monitor) UpdatesSummary() []HostUpdatesSummary {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -216,8 +181,6 @@ func (m *Monitor) UpdatesSummary() []HostUpdatesSummary {
 	return out
 }
 
-// updatesLoop polls the agents' updates until ctx ends: each every few minutes, one with something
-// under way more often.
 func (m *Monitor) updatesLoop(ctx context.Context) {
 	t := time.NewTicker(updatesBusy)
 	defer t.Stop()
@@ -231,7 +194,6 @@ func (m *Monitor) updatesLoop(ctx context.Context) {
 	}
 }
 
-// PollUpdates polls every agent's updates now and waits for them.
 func (m *Monitor) PollUpdates(ctx context.Context) {
 	m.pollUpdatesWhere(ctx, func(*entry, time.Time) bool { return true })
 }
@@ -264,7 +226,6 @@ func (m *Monitor) pollUpdatesWhere(ctx context.Context, due func(*entry, time.Ti
 	wg.Wait()
 }
 
-// pollUpdates asks one agent for its updates, unless it is being asked already.
 func (m *Monitor) pollUpdates(ctx context.Context, e *entry) {
 	m.mu.Lock()
 	if e.updatesPolling || !slices.Contains(m.hosts, e) {
@@ -280,12 +241,11 @@ func (m *Monitor) pollUpdates(ctx context.Context, e *entry) {
 	e.updatesPolling = false
 	m.mu.Unlock()
 	if ctx.Err() != nil {
-		return // shutting down is not the agent's fault
+		return
 	}
 	m.noteUpdates(id, &v, err)
 }
 
-// noteUpdates takes in what an agent said about its updates (or why it could not be asked).
 func (m *Monitor) noteUpdates(id string, v *agent.UpdatesView, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -307,10 +267,6 @@ func (m *Monitor) noteUpdates(id string, v *agent.UpdatesView, err error) {
 	}
 }
 
-// announceUpdatesLocked announces what is new in a poll: updates that wait for the dashboard (when
-// both this dashboard and the server announce them, as UPDATES_NOTIFY and the agent's notify say)
-// and runs that finished, each once. The first poll of a server takes note of the runs it already
-// had without announcing them.
 func (m *Monitor) announceUpdatesLocked(e *entry, v *agent.UpdatesView) {
 	first := e.host.Updates == nil
 	marks := map[string]UpdateMark{}
@@ -323,7 +279,7 @@ func (m *Monitor) announceUpdatesLocked(e *entry, v *agent.UpdatesView) {
 	for _, t := range v.Targets {
 		before := e.host.Updates[t.ID]
 		mark := before
-		for _, r := range slices.Backward(t.Runs) { // oldest first
+		for _, r := range slices.Backward(t.Runs) {
 			if r.At > before.Run {
 				if !first {
 					runs = append(runs, finished{t, r})
@@ -333,7 +289,6 @@ func (m *Monitor) announceUpdatesLocked(e *entry, v *agent.UpdatesView) {
 		}
 		if t.Available && t.Notified != "" && t.Notified != before.Version {
 			mark.Version = t.Notified
-			// Ones that install themselves are announced when they have.
 			if !t.Auto && !t.Paused {
 				waiting = append(waiting, t)
 			}
@@ -364,7 +319,6 @@ func (m *Monitor) announceUpdatesLocked(e *entry, v *agent.UpdatesView) {
 	}
 }
 
-// announceRunLocked announces an update that ran on a server, as the dashboard announces its own.
 func (m *Monitor) announceRunLocked(e *entry, t updates.Status, r updates.Run) {
 	how := "From the dashboard"
 	if r.Auto {

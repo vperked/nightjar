@@ -1,5 +1,3 @@
-// Package services runs uptime checks (HTTP(S), TCP, ping, TLS expiry, DNS, PostgreSQL, MySQL, Redis)
-// and tracks each service's status.
 package services
 
 import (
@@ -27,19 +25,14 @@ import (
 
 var CheckTypes = []string{"http", "tcp", "ping", "tls", "dns", "postgres", "mysql", "redis", "plugin", "heartbeat", "docker"}
 
-// PluginCheck runs a plugin's check, whose target is the plugin's id and, after a colon, its
-// argument. Nightjar sets it when it loads plugins.
 var PluginCheck func(s Spec, id, argument string) Result
 
-// DockerCheck judges a container check, whose target is the container's name. Nightjar sets it
-// when it connects to Docker.
 var DockerCheck func(s Spec) Result
 
 var containerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 var pluginRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}(:.*)?$`)
 
-// PluginTarget splits a plugin check's target into the plugin and its argument.
 func PluginTarget(target string) (id, argument string) {
 	id, argument, _ = strings.Cut(target, ":")
 	return id, strings.TrimSpace(argument)
@@ -49,10 +42,8 @@ const minInterval = 5.0
 
 var hostRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.\-:]*[A-Za-z0-9])?$`)
 
-// validHost is a host name or an IP address (IPv6 included, without brackets).
 func validHost(h string) bool { return net.ParseIP(h) != nil || hostRE.MatchString(h) }
 
-// Spec is one configured service check.
 type Spec struct {
 	Name           string  `json:"name"`
 	Type           string  `json:"type"`
@@ -65,33 +56,21 @@ type Spec struct {
 	VerifyTLS      bool    `json:"verify_tls"`
 	TLSWarnDays    int     `json:"tls_warn_days"`
 	Paused         bool    `json:"paused"`
-	// RetryInterval is how soon a failed check runs again while it is not yet down.
-	RetryInterval float64 `json:"retry_interval"`
-	// PingCount echoes are sent PingInterval seconds apart on each ping check.
-	PingCount    int     `json:"ping_count"`
-	PingInterval float64 `json:"ping_interval"`
-	// A heartbeat's schedule (cron, @daily, or "every 1h"), how late a ping may be, and how long
-	// a started run may take (0 for no limit). Its target is the token in its ping URL.
-	Schedule   string  `json:"schedule,omitempty"`
-	Grace      float64 `json:"grace,omitempty"`
-	MaxRuntime float64 `json:"max_runtime,omitempty"`
-	// A dns check asks for RecordType records (A by default), from DNSServer (host[:port]) when it
-	// is set and the system's resolver otherwise. Keyword, when set, must be in one of the answers.
-	RecordType string `json:"record_type,omitempty"`
-	DNSServer  string `json:"dns_server,omitempty"`
-	// Password is a redis check's, sent with AUTH before PING. It is stored with the check but
-	// never sent to the browser (see Public).
-	Password string `json:"password,omitempty"`
-	// Repair is what Nightjar does to bring the check back when it goes down.
-	Repair *Repair `json:"repair,omitempty"`
-	// Server is the id of the watched server the checked thing runs on; empty for none.
-	Server string `json:"server,omitempty"`
+	RetryInterval  float64 `json:"retry_interval"`
+	PingCount      int     `json:"ping_count"`
+	PingInterval   float64 `json:"ping_interval"`
+	Schedule       string  `json:"schedule,omitempty"`
+	Grace          float64 `json:"grace,omitempty"`
+	MaxRuntime     float64 `json:"max_runtime,omitempty"`
+	RecordType     string  `json:"record_type,omitempty"`
+	DNSServer      string  `json:"dns_server,omitempty"`
+	Password       string  `json:"password,omitempty"`
+	Repair         *Repair `json:"repair,omitempty"`
+	Server         string  `json:"server,omitempty"`
 }
 
-// Repair restarts a systemd service or a Docker container, or runs a script from the repairs
-// folder, when its check goes down: at most Max times an outage, Wait seconds apart.
 type Repair struct {
-	Action    string  `json:"action"` // restart, container or script
+	Action    string  `json:"action"`
 	Unit      string  `json:"unit,omitempty"`
 	Container string  `json:"container,omitempty"`
 	Script    string  `json:"script,omitempty"`
@@ -134,7 +113,6 @@ func (r *Repair) validate(name string) error {
 	return nil
 }
 
-// Result is the outcome of one check attempt.
 type Result struct {
 	Up        bool     `json:"up"`
 	LatencyMS *float64 `json:"latency_ms"`
@@ -178,14 +156,10 @@ func splitHostPort(target string, defaultPort int) (string, string, error) {
 	return strings.Trim(target, "[]"), strconv.Itoa(defaultPort), nil
 }
 
-// maxBody is how much of a response is read, and searched for the keyword.
 const maxBody = 4 << 20
 
 const userAgent = "Nightjar uptime check"
 
-// CheckHTTP is up when the status is expected (default < 400) and the keyword, if any, is present.
-// Every attempt opens a new connection and asks caches to revalidate, so DNS, connect, TLS and the
-// origin itself are tested each time rather than a pooled connection or a cached page.
 func CheckHTTP(s Spec) Result {
 	transport := &http.Transport{
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: !s.VerifyTLS},
@@ -194,7 +168,6 @@ func CheckHTTP(s Spec) Result {
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: s.timeout(), Transport: transport}
-	// A check that expects a redirect must see it, not the page it leads to.
 	if slices.ContainsFunc(s.ExpectedStatus, func(c int) bool { return c >= 300 && c < 400 }) {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
@@ -210,8 +183,6 @@ func CheckHTTP(s Spec) Result {
 		return down(describeHTTPErr(err, s.Timeout))
 	}
 	defer resp.Body.Close()
-	// A body that stalls or breaks off is a failing server, even after a good status. It is only
-	// kept when there is a keyword to look for in it.
 	var body []byte
 	if s.Keyword != "" {
 		body, err = io.ReadAll(io.LimitReader(resp.Body, maxBody))
@@ -247,7 +218,6 @@ func CheckHTTP(s Spec) Result {
 	return r
 }
 
-// describeHTTPErr says why a request failed, without the URL the dashboard already shows.
 func describeHTTPErr(err error, timeout float64) string {
 	var certErr *tls.CertificateVerificationError
 	var ne net.Error
@@ -267,7 +237,6 @@ func describeHTTPErr(err error, timeout float64) string {
 	return "request failed: " + err.Error()
 }
 
-// CheckTCP opens a connection to host:port.
 func CheckTCP(s Spec) Result {
 	host, port, err := splitHostPort(s.Target, 0)
 	if err != nil {
@@ -282,8 +251,6 @@ func CheckTCP(s Spec) Result {
 	return up(start, "connected")
 }
 
-// A ping check sends PingCount echoes and is up when any is answered, so one dropped packet is
-// not an outage. Below 0.2s apart ping needs root.
 const (
 	defaultPingCount    = 3
 	maxPingCount        = 10
@@ -292,7 +259,6 @@ const (
 	maxPingInterval     = 5.0
 )
 
-// pings is the spec's echo count and spacing, with defaults for a spec built in code.
 func (s Spec) pings() (int, float64) {
 	count, gap := s.PingCount, s.PingInterval
 	if count <= 0 {
@@ -304,23 +270,18 @@ func (s Spec) pings() (int, float64) {
 	return min(count, maxPingCount), min(maxPingInterval, max(minPingInterval, gap))
 }
 
-// PingDuration is the longest a ping check can take: sending every echo, then the timeout for the last.
 func (s Spec) PingDuration() float64 {
 	count, gap := s.pings()
 	return float64(count-1)*gap + s.Timeout
 }
 
 var (
-	// iputils: "3 packets transmitted, 2 received"; BusyBox: "3 packets transmitted, 2 packets received".
-	pingCountRE = regexp.MustCompile(`(\d+) packets transmitted, (\d+) (?:packets )?received`)
-	// The summary's average: "rtt min/avg/max/mdev = 0.1/0.2/0.3/0.0 ms".
-	pingAvgRE  = regexp.MustCompile(`= [\d.]+/([\d.]+)/`)
-	pingTimeRE = regexp.MustCompile(`time[=<]([\d.]+)`)
-	// ping names itself as it was run: "ping: " or "/usr/bin/ping: ".
+	pingCountRE  = regexp.MustCompile(`(\d+) packets transmitted, (\d+) (?:packets )?received`)
+	pingAvgRE    = regexp.MustCompile(`= [\d.]+/([\d.]+)/`)
+	pingTimeRE   = regexp.MustCompile(`time[=<]([\d.]+)`)
 	pingPrefixRE = regexp.MustCompile(`^\S*ping: `)
 )
 
-// CheckPing sends a few ICMP echoes with the system ping. Latency is their average round trip.
 func CheckPing(s Spec) Result {
 	ping, err := exec.LookPath("ping")
 	if err != nil {
@@ -333,7 +294,6 @@ func CheckPing(s Spec) Result {
 	total := s.PingDuration()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration((total+2)*float64(time.Second)))
 	defer cancel()
-	// -w bounds the whole attempt; -n skips reverse lookups, which add their own delay.
 	deadline := strconv.Itoa(max(1, int(math.Ceil(total))))
 	cmd := exec.CommandContext(ctx, ping, "-n", "-c", strconv.Itoa(count), "-i", strconv.FormatFloat(gap, 'f', -1, 64), "-w", deadline, s.Target)
 	var stderr bytes.Buffer
@@ -344,7 +304,6 @@ func CheckPing(s Spec) Result {
 	}
 	m := pingCountRE.FindSubmatch(out)
 	if m == nil {
-		// No summary: trust the exit status, and say what ping said when it failed.
 		if err != nil {
 			return down(pingFailure(stderr.String(), total))
 		}
@@ -361,7 +320,6 @@ func CheckPing(s Spec) Result {
 	return Result{Up: true, LatencyMS: pingRTT(out), Detail: detail}
 }
 
-// pingFailure is ping's own complaint (an unknown host, no permission), or "no reply".
 func pingFailure(stderr string, timeout float64) string {
 	for _, line := range strings.Split(stderr, "\n") {
 		if line = strings.TrimSpace(pingPrefixRE.ReplaceAllString(line, "")); line != "" {
@@ -371,7 +329,6 @@ func pingFailure(stderr string, timeout float64) string {
 	return fmt.Sprintf("no reply within %gs", timeout)
 }
 
-// pingRTT is the average round trip in ms from the summary, else from the replies, else nil.
 func pingRTT(out []byte) *float64 {
 	if m := pingAvgRE.FindSubmatch(out); m != nil {
 		if v, err := strconv.ParseFloat(string(m[1]), 64); err == nil {
@@ -398,8 +355,6 @@ func atoi(b []byte) int {
 	return n
 }
 
-// CheckTLS is down when the certificate is invalid or any certificate in its chain expires within
-// TLSWarnDays: an intermediate that runs out breaks the site as surely as the server's own.
 func CheckTLS(s Spec) Result {
 	host, port, err := splitHostPort(tlsAddress(s.Target), 443)
 	if err != nil {
@@ -435,8 +390,6 @@ func CheckTLS(s Spec) Result {
 	return up(start, fmt.Sprintf("certificate valid for %d day(s)", days))
 }
 
-// firstExpiry is the certificate that expires first in the verified chain that lasts longest
-// (a client can switch to another chain when one runs out), or among those the server sent.
 func firstExpiry(state tls.ConnectionState) *x509.Certificate {
 	earliest := func(chain []*x509.Certificate) *x509.Certificate {
 		return slices.MinFunc(chain, func(a, b *x509.Certificate) int { return a.NotAfter.Compare(b.NotAfter) })
@@ -460,7 +413,6 @@ func certName(c *x509.Certificate) string {
 	return c.Subject.String()
 }
 
-// tlsAddress accepts a URL as well as host[:port], since that is what people often paste.
 func tlsAddress(target string) string {
 	if strings.Contains(target, "://") {
 		if u, err := url.Parse(target); err == nil && u.Host != "" {
@@ -470,7 +422,6 @@ func tlsAddress(target string) string {
 	return target
 }
 
-// Run performs one attempt; a panic in a check counts as a failure.
 func Run(s Spec) (r Result) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -506,7 +457,6 @@ func Run(s Spec) (r Result) {
 		}
 		return DockerCheck(s)
 	case "heartbeat":
-		// A heartbeat is judged by the pings it gets (Monitor.Heartbeat), not by reaching out.
 		return down("a heartbeat has nothing to try: save it, then ping its URL from the job")
 	}
 	return down("unknown check type")
@@ -609,7 +559,6 @@ func (r rawSpec) spec() (Spec, error) {
 	default:
 		return Spec{}, fmt.Errorf("%s: type must be one of %s", name, strings.Join(CheckTypes, ", "))
 	}
-	// Only a redis check signs in.
 	if kind != "redis" {
 		r.Password = ""
 	}
@@ -629,7 +578,6 @@ func (r rawSpec) spec() (Spec, error) {
 	if kind == "heartbeat" {
 		return Spec{
 			Name: name, Type: kind, Target: target, Paused: r.Paused, Repair: r.Repair, Server: server,
-			// Its pings are looked at every half minute, and the first miss is the outage.
 			Interval: heartbeatInterval, Timeout: 10, Retries: 0, RetryInterval: heartbeatInterval, VerifyTLS: true,
 			Schedule:   strings.TrimSpace(r.Schedule),
 			Grace:      min(7*86400, max(60, orDefault(r.Grace, 600))),
@@ -660,7 +608,6 @@ func (r rawSpec) spec() (Spec, error) {
 	}, nil
 }
 
-// ParseSpec decodes and validates one check definition, filling in defaults.
 func ParseSpec(data []byte) (Spec, error) {
 	var raw rawSpec
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -669,7 +616,6 @@ func ParseSpec(data []byte) (Spec, error) {
 	return raw.spec()
 }
 
-// Parse decodes a list (or {"services": [...]}) of service definitions, skipping invalid and duplicate entries.
 func Parse(data []byte, warn func(string)) ([]Spec, error) {
 	var wrapped struct {
 		Services []json.RawMessage `json:"services"`
@@ -699,7 +645,6 @@ func Parse(data []byte, warn func(string)) ([]Spec, error) {
 	return specs, nil
 }
 
-// Load reads service definitions from a JSON file.
 func Load(path string, warn func(string)) []Spec {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -713,37 +658,27 @@ func Load(path string, warn func(string)) []Spec {
 	return specs
 }
 
-// PublicSpec is a check as the browser sees it: its password left out, and whether it has one.
 type PublicSpec struct {
 	Spec
 	PasswordSet bool `json:"password_set,omitempty"`
 }
 
-// Public is the spec without its password, for the admin's dashboard.
 func (s Spec) Public() PublicSpec {
 	set := s.Password != ""
 	s.Password = ""
 	return PublicSpec{Spec: s, PasswordSet: set}
 }
 
-// ForViewer is the spec as a read-only account sees it: Public, and its target only as ShownTarget
-// has it. A viewer with a heartbeat's token could ping it, hiding a failed job or raising false alerts.
 func (s Spec) ForViewer() PublicSpec {
 	s.Target = ShownTarget(s)
 	return s.Public()
 }
 
-// WithoutSecrets is the spec for a backup made without secrets: no password, and its target as
-// ShownTarget has it. KeepSecrets puts them back on restore.
 func (s Spec) WithoutSecrets() Spec {
 	s.Password, s.Target = "", ShownTarget(s)
 	return s
 }
 
-// KeepSecrets gives a check restored from a backup without secrets the ones the same check (old,
-// when ok) has here: its password when none came, and its full target when the backup's is this
-// one's shown form (a heartbeat's empty token, an address without its password). A heartbeat new
-// here is left without a token, so it gets a new one.
 func (s *Spec) KeepSecrets(old Spec, ok bool) {
 	if !ok || old.Type != s.Type {
 		return
@@ -756,14 +691,8 @@ func (s *Spec) KeepSecrets(old Spec, ok bool) {
 	}
 }
 
-// sensitiveParam matches query parameters that usually carry a credential.
 var sensitiveParam = regexp.MustCompile(`(?i)key|token|secret|pass|pwd|auth|sig|session|credential`)
 
-// ShownTarget is what may be shown of a check's target to those who must not be able to act as the
-// check: viewers, alerts (which reach chat channels and the notification history), and backups made
-// without secrets. A heartbeat's target is the token that alone authenticates its pings, so it is
-// left out, and an address loses its user and password and the values of credential-like query
-// parameters.
 func ShownTarget(s Spec) string {
 	if s.Type == "heartbeat" {
 		return ""
@@ -785,7 +714,6 @@ func ShownTarget(s Spec) string {
 	return u.String()
 }
 
-// withoutPassword drops a "user:password@" from a target that is not a well-formed URL.
 func withoutPassword(target string) string {
 	at := strings.LastIndex(target, "@")
 	if at < 0 {

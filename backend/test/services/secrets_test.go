@@ -7,8 +7,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// What may be shown of a target leaves out what would let someone act as the check: a heartbeat's
-// token, and the password or token in an address.
 func TestShownTargetLeavesOutSecrets(t *testing.T) {
 	for _, c := range []struct{ spec, want string }{
 		{`{"name":"a","type":"heartbeat","target":"tok-tok-tok-tok-tok","schedule":"@daily"}`, ""},
@@ -24,7 +22,6 @@ func TestShownTargetLeavesOutSecrets(t *testing.T) {
 	}
 }
 
-// A viewer's copy of a check has no secrets; the admin's keeps its target, and neither has the password.
 func TestViewerSpecHasNoSecrets(t *testing.T) {
 	hb := parseSpec(t, `{"name":"backup","type":"heartbeat","target":"tok-tok-tok-tok-tok","schedule":"@daily"}`)
 	if v := hb.ForViewer(); v.Target != "" {
@@ -39,8 +36,6 @@ func TestViewerSpecHasNoSecrets(t *testing.T) {
 	}
 }
 
-// A backup without secrets leaves them out, and restoring it over the same check puts them back.
-// A check whose target changed in the meantime is restored as the backup has it.
 func TestBackupSecretsComeBackOnlyToTheSameCheck(t *testing.T) {
 	here := parseSpec(t, `{"name":"api","type":"http","target":"https://jay:hunter2@example.com/"}`)
 	saved := here.WithoutSecrets()
@@ -74,7 +69,6 @@ func TestBackupSecretsComeBackOnlyToTheSameCheck(t *testing.T) {
 	}
 }
 
-// The services list is read by viewers too: it never carries a check's secrets.
 func TestSummariesCarryNoSecrets(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -88,8 +82,6 @@ func TestSummariesCarryNoSecrets(t *testing.T) {
 	}
 }
 
-// A result for a check paused or deleted while it ran is dropped, and RecordAs says so: its alert
-// and repair would act on a check the owner has just taken over.
 func TestDroppedResultSaysSo(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()

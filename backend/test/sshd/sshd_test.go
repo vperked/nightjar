@@ -15,7 +15,6 @@ import (
 	"nightjar/internal/sshd"
 )
 
-// Public keys made for these tests with ssh-keygen, and what ssh-keygen -lf says of each.
 const (
 	ed25519Key   = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFloufjWe/SlT1cjuMRtrfu1swKcgY5YDp53eKuIR9oL test@nightjar"
 	ed25519Print = "SHA256:4q0pngrU2QKgaMxlLNyyuz1/Uum+PsGm1GRhFUkoDys"
@@ -38,7 +37,6 @@ func TestPublicKeysAreReadLikeSSHKeygen(t *testing.T) {
 			t.Errorf("%s: line %q", k.Type, k.Line())
 		}
 	}
-	// No comment is fine.
 	if k, err := sshd.ParseKey(strings.Join(strings.Fields(ed25519Key)[:2], " ")); err != nil || k.Comment != "" {
 		t.Fatalf("no comment: %+v %v", k, err)
 	}
@@ -53,8 +51,7 @@ func TestWhatIsNotAPublicKeyIsTurnedDown(t *testing.T) {
 		"ssh-ed25519 !!!notb64":          "not valid base64",
 		"ssh-ed25519 AAAA":               "cut short",
 		fields[0] + " " + fields[1][:40]: "cut short",
-		// The data of an ed25519 key under the rsa type.
-		"ssh-rsa " + fields[1]: "is a ssh-ed25519 key",
+		"ssh-rsa " + fields[1]:           "is a ssh-ed25519 key",
 		"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----": "private key",
 		"-----BEGIN RSA PRIVATE KEY-----":                                      "private key",
 		"---- BEGIN SSH2 PUBLIC KEY ----\nAAAA\n---- END SSH2 PUBLIC KEY ----": "PuTTY",
@@ -74,28 +71,24 @@ func clip(s string) string {
 	return s
 }
 
-// machine is a pretend machine: sshd's config folder, a passwd file and home folders, and a fake
-// sshd and systemctl.
 type machine struct {
 	t       *testing.T
 	root    string
 	etc     string
 	m       *sshd.Manager
-	uid     int // alice's
+	uid     int
 	gid     int
 	mu      sync.Mutex
 	now     time.Time
 	calls   []string
-	badConf bool   // sshd -t turns the config down
-	stillPW bool   // sshd -T still says passwords, whatever the config
-	noUnit  string // the systemctl unit that does not exist
+	badConf bool
+	stillPW bool
+	noUnit  string
 }
 
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	x := &machine{t: t, root: t.TempDir(), now: time.Unix(1_800_000_000, 0), uid: os.Getuid(), gid: os.Getgid()}
-	// A test run as root gives alice an account of her own; otherwise she is whoever runs it, who can
-	// be given files.
 	if x.uid == 0 {
 		x.uid, x.gid = 1000, 1000
 	}
@@ -196,7 +189,6 @@ func TestTheAccountsThatCanLogInAndTheirKeys(t *testing.T) {
 	if len(a.Ports) != 1 || a.Ports[0] != 2222 {
 		t.Errorf("ports: %v", a.Ports)
 	}
-	// root and alice; not daemon or nobody (system accounts), bob (no login shell) or carol (no home).
 	if len(a.Users) != 2 || a.Users[0].Name != "root" || a.Users[1].Name != "alice" {
 		t.Fatalf("users: %+v", a.Users)
 	}
@@ -228,14 +220,12 @@ func TestAKeyIsAddedSafely(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("authorized_keys: %v %v", st, err)
 	}
-	// Both are alice's, as sshd wants them.
 	for _, p := range []string{dir, file} {
 		st, _ := os.Stat(p)
 		if sys := st.Sys().(*syscall.Stat_t); int(sys.Uid) != x.uid || int(sys.Gid) != x.gid {
 			t.Errorf("%s belongs to %d:%d", p, sys.Uid, sys.Gid)
 		}
 	}
-	// The same key again changes nothing; another is added after it, and what was there is kept.
 	must(t, x.m.AddKey(ctx, "alice", strings.Replace(ed25519Key, "test@nightjar", "another name", 1)))
 	must(t, os.WriteFile(file, append(must2(os.ReadFile(file)), "# a note, no newline"...), 0o600))
 	must(t, x.m.AddKey(ctx, "alice", rsaKey))
@@ -247,7 +237,6 @@ func TestAKeyIsAddedSafely(t *testing.T) {
 	if a.Users[1].Keys != 2 || a.Users[1].Fingerprints[0] != ed25519Print || a.Users[1].Fingerprints[1] != rsaPrint {
 		t.Fatalf("alice: %+v", a.Users[1])
 	}
-	// Nothing is left behind from writing.
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Fatalf("left in .ssh: %v", entries)
 	}
@@ -274,13 +263,11 @@ func TestAKeyIsNotWrittenThroughALink(t *testing.T) {
 	if b, _ := os.ReadFile(target); string(b) != "root:secret\n" {
 		t.Fatalf("written through the link: %q", b)
 	}
-	// Nor through ~/.ssh as a link to somewhere else.
 	must(t, os.RemoveAll(dir))
 	must(t, os.Symlink(x.root, dir))
 	if err := x.m.AddKey(ctx, "alice", ed25519Key); err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Fatalf("a linked .ssh: %v", err)
 	}
-	// Nor a hard link to another file: its contents would be copied into the account's.
 	must(t, os.Remove(dir))
 	must(t, os.Mkdir(dir, 0o700))
 	must(t, os.Link(target, filepath.Join(dir, "authorized_keys")))
@@ -320,7 +307,6 @@ func TestKeysOnlyIsKeptOrGoesBack(t *testing.T) {
 		t.Fatalf("keys only, waiting: %+v", a)
 	}
 
-	// Not kept in time, it goes back by itself.
 	x.wait(time.Minute)
 	x.m.Lapse(ctx)
 	if _, err := os.Stat(x.dropIn()); err != nil {
@@ -335,7 +321,6 @@ func TestKeysOnlyIsKeptOrGoesBack(t *testing.T) {
 		t.Fatal("nothing to keep")
 	}
 
-	// Kept, it stays, with no deadline left in the file.
 	must(t, x.m.SetKeysOnly(ctx, true, "root"))
 	must(t, x.m.Keep(ctx, true))
 	x.wait(time.Hour)
@@ -344,7 +329,6 @@ func TestKeysOnlyIsKeptOrGoesBack(t *testing.T) {
 	if !a.KeysOnly || a.Pending != nil || a.PasswordLogin {
 		t.Fatalf("kept: %+v", a)
 	}
-	// Again changes nothing; off goes at once.
 	must(t, x.m.SetKeysOnly(ctx, true, "root"))
 	if a := x.m.State(ctx); a.Pending != nil {
 		t.Fatalf("on again: %+v", a)
@@ -354,7 +338,6 @@ func TestKeysOnlyIsKeptOrGoesBack(t *testing.T) {
 		t.Fatalf("off: %+v", a)
 	}
 
-	// Undone while waiting, it goes back at once.
 	must(t, x.m.SetKeysOnly(ctx, true, "root"))
 	must(t, x.m.Keep(ctx, false))
 	if a := x.m.State(ctx); a.KeysOnly || a.Pending != nil {
@@ -389,7 +372,6 @@ func TestKeysOnlyOverriddenIsTakenOut(t *testing.T) {
 	x := newMachine(t)
 	x.giveRootAKey()
 	ctx := context.Background()
-	// The main config turns passwords on before it reads sshd_config.d: that value wins.
 	x.config("PasswordAuthentication yes\nInclude " + filepath.Join(x.etc, "sshd_config.d") + "/*.conf\n")
 	x.stillPW = true
 	err := x.m.SetKeysOnly(ctx, true, "root")
@@ -412,12 +394,10 @@ func TestKeysOnlyNeedsTheConfigToReadItsFolder(t *testing.T) {
 	if err := x.m.SetKeysOnly(ctx, true, "root"); err == nil || !strings.Contains(err.Error(), "Include") {
 		t.Fatalf("refused: %v", err)
 	}
-	// Read inside a Match block, it would apply to some logins only.
 	x.config("Match User git\n  Include sshd_config.d/*.conf\n")
 	if a := x.m.State(ctx); !strings.Contains(a.Problem, "inside a Match block") {
 		t.Fatalf("in a match: %+v", a)
 	}
-	// A relative Include, as Debian's, is read from sshd's folder.
 	x.config("Include sshd_config.d/*.conf\n")
 	if a := x.m.State(ctx); a.Problem != "" {
 		t.Fatalf("relative include: %+v", a)
@@ -429,7 +409,6 @@ func TestARestartWhileWaitingPutsPasswordsBack(t *testing.T) {
 	x.giveRootAKey()
 	ctx := context.Background()
 	must(t, x.m.SetKeysOnly(ctx, true, "root"))
-	// A new run (Nightjar restarted) finds keys only waiting: nobody can keep it now.
 	x.wait(10 * time.Second)
 	again := &sshd.Manager{Dir: x.m.Dir, Passwd: x.m.Passwd, Exec: x.exec, Now: x.clock, CheckEvery: time.Millisecond}
 	run, stop := context.WithCancel(ctx)
@@ -448,7 +427,6 @@ func TestARestartWhileWaitingPutsPasswordsBack(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	// Kept keys only is left alone by a restart, and by stopping.
 	must(t, again.SetKeysOnly(ctx, true, "root"))
 	must(t, again.Keep(ctx, true))
 	stop()

@@ -2,7 +2,6 @@ package storage
 
 import "database/sql"
 
-// PlexPlay is one finished Plex stream.
 type PlexPlay struct {
 	Started    float64 `json:"started"`
 	Ended      float64 `json:"ended"`
@@ -18,7 +17,6 @@ type PlexPlay struct {
 	Reason     string  `json:"reason,omitempty"`
 }
 
-// AddPlexPlay keeps a finished stream.
 func (s *Store) AddPlexPlay(p PlexPlay) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO plex_plays (started, ended, user, kind, title, subtitle, player, decision, local, progress, duration_ms, reason)
@@ -29,7 +27,6 @@ func (s *Store) AddPlexPlay(p PlexPlay) {
 	}
 }
 
-// PlexPlays returns the streams that started since a time, oldest first.
 func (s *Store) PlexPlays(since float64) []PlexPlay {
 	db, unlock := s.lock()
 	defer unlock()
@@ -53,7 +50,6 @@ func (s *Store) PlexPlays(since float64) []PlexPlay {
 	return out
 }
 
-// PrunePlexPlays drops streams older than the cutoff.
 func (s *Store) PrunePlexPlays(olderThan float64) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("DELETE FROM plex_plays WHERE started < ?", olderThan)

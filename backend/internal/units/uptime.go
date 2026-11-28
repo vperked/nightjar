@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// monotonicNow is seconds since boot, the clock systemd's *Monotonic timestamps count on.
 var monotonicNow = func() float64 {
 	data, err := os.ReadFile("/proc/uptime")
 	if err != nil {

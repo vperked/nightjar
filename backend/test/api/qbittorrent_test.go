@@ -16,7 +16,6 @@ import (
 const hashA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const hashB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-// fakeQBittorrent is a qBittorrent 4.x (no start/stop endpoints) that records each POST.
 type fakeQBittorrent struct {
 	mu    sync.Mutex
 	posts []string
@@ -36,7 +35,7 @@ func (f *fakeQBittorrent) handler(w http.ResponseWriter, r *http.Request) {
 	case "/api/v2/torrents/categories":
 		w.Write([]byte(`{"tv":{"name":"tv"},"movies":{"name":"movies"}}`))
 	case "/api/v2/torrents/start", "/api/v2/torrents/stop":
-		http.NotFound(w, r) // 4.x calls these resume and pause
+		http.NotFound(w, r)
 	default:
 		r.ParseForm()
 		f.posts = append(f.posts, strings.TrimPrefix(r.URL.Path, "/api/v2/torrents/")+"?"+r.Form.Encode())
@@ -69,7 +68,6 @@ func TestQBittorrentActions(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("stop: %d %v", code, body)
 	}
-	// Falls back to 4.x's pause, sends both hashes, and returns the refreshed list.
 	if got := fake.recorded(); len(got) != 1 || got[0] != "pause?hashes="+hashA+"%7C"+hashB {
 		t.Fatalf("posts %v", got)
 	}

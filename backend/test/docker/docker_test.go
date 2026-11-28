@@ -12,7 +12,6 @@ import (
 	"nightjar/internal/docker"
 )
 
-// engine serves the bits of Docker's API the client uses, from a socket in a temporary folder.
 func engine(t *testing.T, containers map[string]map[string]any) (*docker.Client, *[]string) {
 	t.Helper()
 	socket := filepath.Join(t.TempDir(), "docker.sock")
@@ -84,7 +83,6 @@ func TestContainers(t *testing.T) {
 	if _, detail := c.Check(ctx, "radarr"); !strings.Contains(detail, "too much memory") {
 		t.Errorf("an OOM kill says so: %q", detail)
 	}
-	// Up, but restarting over and over.
 	for i, n := range []int{1, 2, 3, 5} {
 		containers["sonarr"]["RestartCount"] = n
 		up, detail := c.Check(ctx, "sonarr")

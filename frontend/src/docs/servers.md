@@ -102,11 +102,49 @@ Restarting, reinstalling and rebooting need root, or a user that may run them wi
 
 The private key stays a file on this machine: Nightjar saves only its path and never reads it or shows it. The first login trusts the server's host key and remembers it in `known_hosts` in Nightjar's SSH folder; a key you confirmed before sending a password is also kept in `known_hosts.confirmed` there. A key that only a key login saved does not count as confirmed, so a password is never sent to it. If the server is reinstalled and its key changes, logins are refused until you remove its lines from `known_hosts` and `known_hosts.confirmed`. A [backup](/docs/settings) keeps each server's login but not the key files, so copy the SSH folder too if you move Nightjar to another machine.
 
+## Keeping the agent online
+
+The agent looks after itself, and the dashboard looks after it too.
+
+- **The agent checks itself.** Every 20 seconds it asks its own port for its health, as the dashboard would, and checks that its newest reading is no more than a minute old. A process that is running but stuck (a lock that never comes free, or a reading that hangs on a dead network mount) looks fine to systemd, which only restarts an agent that exits. After three missed checks in a row, the agent writes down why, exits, and systemd starts it again. Its next readings carry the reason, and the server's page shows it under **Agent health** for a day. You also get an **Agent restarted itself** alert.
+- **The dashboard spots stuck readings.** An agent that keeps answering with the same reading for three polls (30 seconds) counts as offline, even though it answers.
+- **The dashboard brings it back over SSH.** When a server with an [SSH login](/docs/servers#ssh-just-in-case) goes offline, Nightjar logs in and finds out why:
+  - SSH doesn't answer either: the server itself is down or cut off. A restart wouldn't help, so the page says **SSH does not answer either**.
+  - The agent's service is stopped, failed or hung: Nightjar restarts it.
+  - Its service is gone but its settings are still there: Nightjar reinstalls it with this dashboard's build.
+  - If the agent is still offline at the next try, Nightjar reinstalls it. After that it restarts and reinstalls in turn.
+
+  Tries get further apart: 2 minutes, then 10, 30, an hour, and every 3 hours after that, until the agent answers. Each try keeps the agent's last few log lines on the page. If a restart and a reinstall have both failed, you get one **Agent not coming back** alert. The **back online** alert says whether Nightjar restarted or reinstalled the agent to get there. To turn this off, switch off **Bring agents back** under **[Settings → Updates](/settings)** (`AGENT_AUTO_RECOVER`). It needs the same root or password-free `sudo` as **Restart agent**.
+
+Without an SSH login, the page suggests setting one up when the server goes offline.
+
+## Remote desktop
+
+**Remote desktop** on a server's page shows its screen and lets you use it from the dashboard. It works with any VNC server on that machine: x11vnc or wayvnc for the desktop you see on its monitor, TigerVNC for a desktop of its own, or a virtual machine's console (libvirt and QEMU put these on 5900 and up).
+
+The session goes through the agent. The dashboard asks the agent over its pinned HTTPS, and the agent connects to the VNC server on the machine's own `127.0.0.1`. That means the VNC server can listen on loopback only, with no port open to the network, and the session never crosses the network unencrypted. For example:
+
+```bash
+x11vnc -localhost -rfbauth ~/.vnc/passwd -forever -display :0
+```
+
+The agent looks for VNC servers on ports 5900 to 5999 every minute and offers the ones it finds. Enter another port if yours is elsewhere. The page remembers the port for that server in this browser.
+
+The viewer is Nightjar's own. It logs in with no password or with a VNC password. It doesn't do VeNCrypt or TLS logins (TigerVNC's default), so for TigerVNC add `-SecurityTypes VncAuth`. Inside the viewer:
+
+- Click the screen to type into it. Keys go to the server as you type them, with your keyboard layout.
+- **Ctrl+Alt+Del** sends that, since your own computer would catch it otherwise.
+- **Clipboard** shows what's on the server's clipboard, can put text on it, or can **type it** key by key for places where pasting doesn't work, such as a login prompt. VNC only carries Latin-1, so other characters arrive as `?`.
+- **Fit** scales the screen to the page, and **1:1** shows it at full size. **Full screen** fills your screen with it.
+
+Only the admin can open the remote desktop, and each session goes in the [activity log](/docs/security#the-activity-log). It needs the agent on HTTPS. Behind a reverse proxy, the proxy must pass WebSockets on: in nginx, `proxy_http_version 1.1;`, `proxy_set_header Upgrade $http_upgrade;` and `proxy_set_header Connection "upgrade";`.
+
 ## Alerts
 
 All of these go through your [notification rules](/docs/notifications) under **Other servers**, which go to Discord by default:
 
-- **Offline** after three missed checks (30 seconds), and **back online** when it answers again.
+- **Offline** after three missed checks (30 seconds), or when its readings stop changing for as long, and **back online** when it answers again.
+- **Agent restarted itself** when its own check failed, and **Agent not coming back** when Nightjar couldn't bring it back over SSH (see [Keeping the agent online](/docs/servers#keeping-the-agent-online)).
 - CPU temperature over `TEMP_THRESHOLD` for two readings in a row, memory over `MEMORY_THRESHOLD` for three, a disk over `DISK_THRESHOLD`, and a drive whose health turns to warning or failing.
 
 Each alert is sent once and clears with a recovery message once the reading is back a little under the limit, so it doesn't flap. A restart of the monitor doesn't send them again.

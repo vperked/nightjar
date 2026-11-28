@@ -12,7 +12,6 @@ import (
 
 const metricsRetryDelay = 300
 
-// Loop owns the handlers and runs them once per check interval.
 type Loop struct {
 	ctx               *Context
 	lastMetricsReport float64
@@ -39,7 +38,6 @@ type Loop struct {
 	drives     *driveWatcher
 }
 
-// NewLoop wires every handler.
 func NewLoop(ctx *Context) *Loop {
 	return &Loop{
 		ctx:        ctx,
@@ -66,20 +64,8 @@ func NewLoop(ctx *Context) *Loop {
 	}
 }
 
-// stopBudget is the most Wait gives the uptime checks, repairs and service and drive reads still
-// under way. Stopping must fit in systemd's TimeoutStopSec (90s), with the web server, the other
-// background work and the database still to close after it; past that, systemd kills Nightjar
-// before it has saved anything or said it stopped.
 var stopBudget = 30 * time.Second
 
-// Wait blocks until background work started by earlier cycles has finished, or a while has passed;
-// call it before closing what that work writes to. That is the uptime checks and their repairs
-// (a service or container restart is cut short as the loop stops; a script, in its own scope, is
-// left to finish), the systemd and drive reads, and update jobs: none starts after this, and they
-// are waited for side by side. The checks and reads get stopBudget at most, a check
-// round for updates a minute, and an update under way is waited for until it ends (up to
-// SYSTEM_UPDATE_TIMEOUT and some), since apt or dpkg cut off halfway breaks the machine's packages.
-// It reports whether everything had finished.
 func (l *Loop) Wait() bool {
 	var updates sync.WaitGroup
 	if l.ctx.Updates != nil {
@@ -103,9 +89,7 @@ func (l *Loop) Wait() bool {
 	return finished
 }
 
-// Run executes cycles until ctx is cancelled. A failing cycle is logged and reported, never fatal.
 func (l *Loop) Run(stop context.Context) {
-	// The loop keeps one OS thread to itself, so LoopWaiting can tell its alerts from others'.
 	release := l.ctx.claimThread()
 	defer release()
 	l.services.stop = stop
@@ -114,7 +98,6 @@ func (l *Loop) Run(stop context.Context) {
 		select {
 		case <-stop.Done():
 			return
-		// Read every time, so a check interval changed in the dashboard applies at once.
 		case <-time.After(time.Duration(l.ctx.Cfg.CheckInterval * float64(time.Second))):
 		}
 	}
@@ -132,7 +115,6 @@ func (l *Loop) safeCycle() {
 	l.RunCycle()
 }
 
-// RunCycle collects one snapshot, runs disk cleanup, then evaluates it.
 func (l *Loop) RunCycle() {
 	ctx := l.ctx
 	if ctx.applyPending() {
@@ -155,7 +137,6 @@ func (l *Loop) RunCycle() {
 	l.Evaluate(s)
 }
 
-// Evaluate runs every alert handler on a collected snapshot and publishes it. The order is the alert order.
 func (l *Loop) Evaluate(s *Snapshot) {
 	ctx := l.ctx
 	l.reportMetrics(s.Now)
@@ -188,7 +169,6 @@ func (l *Loop) Evaluate(s *Snapshot) {
 	ctx.setLatest(s)
 }
 
-// localReading is this machine's snapshot in analytics' terms; Disk is the fullest partition.
 func localReading(s *Snapshot) analytics.Reading {
 	r := analytics.Reading{Up: true, CPU: &s.CPUPercent, Mem: &s.Memory.Percent, Temp: s.CPUTemp}
 	for _, p := range s.Partitions {
@@ -214,7 +194,6 @@ func (l *Loop) reportMetrics(now float64) {
 		log.Info("Metrics report sent", "to", ctx.AlertDestinations())
 		l.lastMetricsReport = now
 	} else {
-		// Retry in 5 minutes rather than every cycle while Discord is unreachable.
 		log.Warn("Failed to send metrics report to Discord")
 		l.lastMetricsReport = now - ctx.Cfg.MetricsReportInterval + metricsRetryDelay
 	}

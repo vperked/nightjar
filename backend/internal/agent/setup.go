@@ -1,8 +1,5 @@
 package agent
 
-// What install sets up beyond the agent itself: its port in the host's firewall, and smartmontools for
-// drive readings. Both are best effort; install says what it did and what is left to do by hand.
-
 import (
 	"fmt"
 	"io"
@@ -14,16 +11,12 @@ import (
 	"strings"
 )
 
-// Firewalls install knows how to open a port in.
 const (
 	FirewallUFW       = "ufw"
 	FirewallFirewalld = "firewalld"
-	// FirewallIPTables is plain iptables rules (also nftables through iptables-nft), with no ufw or
-	// firewalld managing them.
-	FirewallIPTables = "iptables"
+	FirewallIPTables  = "iptables"
 )
 
-// run is how setup runs a command: exec, replaced in tests.
 var run = func(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
@@ -31,18 +24,14 @@ var run = func(name string, args ...string) (string, error) {
 
 var lookPath = exec.LookPath
 
-// etc is where the saved firewall rules are: /etc, replaced in tests.
 var etc = "/etc"
 
-// SetCommands replaces how setup runs and finds commands, and the folder it reads and writes saved
-// firewall rules in instead of /etc, for tests; restore puts them back.
 func SetCommands(runner func(name string, args ...string) (string, error), finder func(string) (string, error), etcDir string) (restore func()) {
 	oldRun, oldLook, oldEtc := run, lookPath, etc
 	run, lookPath, etc = runner, finder, etcDir
 	return func() { run, lookPath, etc = oldRun, oldLook, oldEtc }
 }
 
-// activeFirewall is the firewall in charge on this machine, if install knows it: "" for none.
 func activeFirewall() string {
 	if _, err := lookPath("ufw"); err == nil {
 		if out, err := run("ufw", "status"); err == nil && strings.Contains(out, "Status: active") {
@@ -54,7 +43,6 @@ func activeFirewall() string {
 			return FirewallFirewalld
 		}
 	}
-	// Plain rules only need a hole when they drop or reject what they do not let in.
 	if _, err := lookPath("iptables"); err == nil {
 		if out, err := run("iptables", "-S", "INPUT"); err == nil && filters(out) {
 			return FirewallIPTables
@@ -63,7 +51,6 @@ func activeFirewall() string {
 	return ""
 }
 
-// filters says whether an iptables chain listing turns traffic away.
 func filters(rules string) bool {
 	for _, line := range strings.Split(rules, "\n") {
 		f := strings.Fields(line)
@@ -77,7 +64,6 @@ func filters(rules string) bool {
 	return false
 }
 
-// acceptRule is the agent's rule in an iptables chain, tagged so it can be found again.
 func acceptRule(port string, tagged bool) []string {
 	rule := []string{"INPUT", "-p", "tcp", "--dport", port}
 	if tagged {
@@ -86,7 +72,6 @@ func acceptRule(port string, tagged bool) []string {
 	return append(rule, "-j", "ACCEPT")
 }
 
-// openIPTables puts the agent's rule at the top of INPUT for IPv4, and IPv6 where there is one.
 func openIPTables(port string) error {
 	var first error
 	for i, tool := range []string{"iptables", "ip6tables"} {
@@ -94,11 +79,10 @@ func openIPTables(port string) error {
 			continue
 		}
 		if _, err := run(tool, append([]string{"-C"}, acceptRule(port, true)...)...); err == nil {
-			continue // already there
+			continue
 		}
 		_, err := run(tool, append([]string{"-I"}, acceptRule(port, true)...)...)
 		if err != nil {
-			// Some kernels lack the comment match.
 			_, err = run(tool, append([]string{"-I"}, acceptRule(port, false)...)...)
 		}
 		if err != nil && i == 0 {
@@ -123,15 +107,10 @@ func closeIPTables(port string) {
 	}
 }
 
-// saveIPTables keeps the rules over a reboot the way this system does: netfilter-persistent (added
-// on Debian and Ubuntu when missing), or the rules file a RHEL-like system reads at boot. What it keeps
-// leaves out Nightjar's own chains and the jumps to them: the agent puts those back as it starts, and
-// kept they would come back at boot without it, live attack blocks and a default drop included.
 func saveIPTables(out io.Writer) {
 	if _, err := lookPath("netfilter-persistent"); err != nil {
 		if _, err := lookPath("apt-get"); err == nil && !otherFirewallTool() {
 			os.Setenv("DEBIAN_FRONTEND", "noninteractive")
-			// --no-remove: should it conflict with something installed, nothing is taken away for it.
 			run("apt-get", "install", "-y", "-q", "--no-remove", "iptables-persistent")
 		}
 	}
@@ -151,8 +130,6 @@ func saveIPTables(out io.Writer) {
 	fmt.Fprintln(out, "The firewall rule lasts until the next reboot; to keep it, install iptables-persistent and run: netfilter-persistent save")
 }
 
-// otherFirewallTool says whether ufw or firewalld is installed, even switched off: Debian's
-// iptables-persistent conflicts with them, and installing it would take them away.
 func otherFirewallTool() bool {
 	for _, tool := range []string{"ufw", "firewall-cmd"} {
 		if _, err := lookPath(tool); err == nil {
@@ -162,7 +139,6 @@ func otherFirewallTool() bool {
 	return false
 }
 
-// stripNightjar takes Nightjar's chains out of a saved rules file, keeping its mode.
 func stripNightjar(path string) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -180,14 +156,10 @@ func stripNightjar(path string) {
 	}
 }
 
-// WithoutNightjar is iptables-save output without Nightjar's chains (NIGHTJAR, NIGHTJAR-UDP,
-// NIGHTJAR-RULES, NIGHTJAR-OUT), their rules and the rules that jump to them. Nothing else changes:
-// Nightjar never changes a chain's policy, so the machine's own rules are left as they were.
 func WithoutNightjar(rules string) string {
 	var b strings.Builder
 	for line := range strings.Lines(rules) {
 		f := strings.Fields(line)
-		// iptables-save -c puts the counters first: "[12:3456] -A INPUT …".
 		if len(f) > 0 && strings.HasPrefix(f[0], "[") {
 			f = f[1:]
 		}
@@ -205,8 +177,6 @@ func WithoutNightjar(rules string) string {
 	return b.String()
 }
 
-// OpenPort lets the agent's port through the active firewall, saying what it did. It returns which
-// firewall it changed, so uninstall can close the port again.
 func OpenPort(listen string, out io.Writer) string {
 	_, port, _ := net.SplitHostPort(listen)
 	switch fw := activeFirewall(); fw {
@@ -237,7 +207,6 @@ func OpenPort(listen string, out io.Writer) string {
 	return ""
 }
 
-// ClosePort undoes OpenPort.
 func ClosePort(fw, listen string, out io.Writer) {
 	_, port, _ := net.SplitHostPort(listen)
 	switch fw {
@@ -257,8 +226,6 @@ func ClosePort(fw, listen string, out io.Writer) {
 	}
 }
 
-// installers are how each package manager installs a package without asking; the package's name
-// goes last.
 var installers = [][]string{
 	{"apt-get", "install", "-y", "-q"},
 	{"dnf", "install", "-y"},
@@ -268,18 +235,14 @@ var installers = [][]string{
 	{"apk", "add"},
 }
 
-// InstallSmart adds smartmontools, which drive readings need, when smartctl is missing.
 func InstallSmart(out io.Writer) {
 	installPackage(out, "smartmontools", "smartctl", "drive readings", "For drive temperatures and health, also install smartmontools.")
 }
 
-// InstallIPTables adds iptables, which defending against attacks needs, when it is missing.
 func InstallIPTables(out io.Writer) {
 	installPackage(out, "iptables", "iptables-restore", "defending against attacks", "To defend against attacks, also install iptables.")
 }
 
-// installPackage installs pkg with the first package manager there, unless its command is already
-// installed; without a package manager it says what to install.
 func installPackage(out io.Writer, pkg, command, why, otherwise string) {
 	if _, err := lookPath(command); err == nil {
 		return
@@ -293,7 +256,6 @@ func installPackage(out io.Writer, pkg, command, why, otherwise string) {
 		os.Setenv("DEBIAN_FRONTEND", "noninteractive")
 		msg, err := run(cmd[0], args...)
 		if err != nil && cmd[0] == "apt-get" {
-			// A fresh machine may not have its package lists yet.
 			run("apt-get", "update", "-q")
 			msg, err = run(cmd[0], args...)
 		}

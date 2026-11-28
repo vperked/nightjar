@@ -1,5 +1,3 @@
-/* Charts */
-
 .chart {
   position: relative;
   width: 100%;
@@ -9,7 +7,6 @@
   display: block;
   overflow: visible;
 }
-/* Grid lines are dotted, like the matrix the charts are drawn on. */
 .chart .grid-line {
   stroke: var(--rule-strong);
   stroke-dasharray: 1 5;
@@ -110,7 +107,6 @@
   border-radius: 2px;
   flex-shrink: 0;
 }
-/* The second series is a dashed line in the chart, so its key is too. */
 .swatch.dashed {
   width: 14px;
   height: 2px;

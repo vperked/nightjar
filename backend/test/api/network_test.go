@@ -22,7 +22,7 @@ func TestNetworkRoute(t *testing.T) {
 	n.Identify = func(pid int, comm string) (string, string) { return comm, "qbittorrent@media" }
 	n.Describe = func(string) (bool, bool, int) { return true, false, 1000 }
 	n.DefaultIf = func() string { return "eth0" }
-	n.Tick = time.Hour // the test samples by hand
+	n.Tick = time.Hour
 	m.ctx.Network = n
 	board := &qbittorrent.Board{}
 	board.Publish(1, "http://localhost:8080", "v5", "", nil, &qbittorrent.Transfer{DLSpeed: 5_000_000, UPSpeed: 700_000})

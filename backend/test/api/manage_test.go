@@ -105,7 +105,6 @@ func TestLiveSettingsApplyWithoutRestart(t *testing.T) {
 	if c := m.ctx.Config(); c.CPUThreshold != 91 || c.SeedingRatioLimit != 3 {
 		t.Fatalf("the new values are in force for the next cycle: %v %v", c.CPUThreshold, c.SeedingRatioLimit)
 	}
-	// Saving a setting's current value changes nothing, so it needs no restart either.
 	if code, _ := m.send(t, http.MethodPut, "/api/settings", `{"values":{"PLEX_URL":"http://localhost:32400"}}`); code != http.StatusOK || m.restarts.Load() != 0 {
 		t.Fatalf("unchanged value: %d, restarts %d", code, m.restarts.Load())
 	}
@@ -189,7 +188,7 @@ func TestTestCheckRunsWithoutSaving(t *testing.T) {
 	}
 	open := ln.Addr().String()
 	ln.Close()
-	closed := open // nothing listens there now
+	closed := open
 	ln, _ = net.Listen("tcp", "127.0.0.1:0")
 	defer ln.Close()
 	open = ln.Addr().String()

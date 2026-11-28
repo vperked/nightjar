@@ -13,7 +13,6 @@ import (
 	"nightjar/internal/updates"
 )
 
-// qbtServer is a token-less API whose detection finds a release that installs a checked download.
 func qbtServer(t *testing.T) http.Handler {
 	store := storage.Open(":memory:")
 	t.Cleanup(store.Close)
@@ -32,14 +31,11 @@ func qbtServer(t *testing.T) http.Handler {
 	return srv.Handler()
 }
 
-// Without sign-in, not only the commands are locked: where a release's download comes from, which
-// service is restarted as root and where an app's stored API key is sent decide as much.
 func TestUpdatesWithoutSignInKeepWhatRunsAsRoot(t *testing.T) {
 	h := qbtServer(t)
 	if code, body := call(t, h, http.MethodPost, "/api/updates/detect", `{}`); code != http.StatusOK || len(body["added"].([]any)) != 1 {
 		t.Fatalf("detect: %d %v", code, body)
 	}
-	// As the dashboard saves it: without the download, which stays.
 	const same = `"id":"qbt","name":"qBittorrent","kind":"release","repo":"qbittorrent/qBittorrent","version_command":"qbittorrent-nox -v","update_command":"install-qbt","unit":"qbittorrent"`
 	if code, body := call(t, h, http.MethodPut, "/api/updates/qbt", `{`+same+`,"auto":true}`); code != http.StatusOK {
 		t.Fatalf("turning auto-update on: %d %v", code, body)
@@ -50,19 +46,16 @@ func TestUpdatesWithoutSignInKeepWhatRunsAsRoot(t *testing.T) {
 		"the repository":            `"repo":"evil/qBittorrent"`,
 	} {
 		spec := `{` + same + `,` + change + `}`
-		// A later key wins in JSON, so the change replaces what same says.
 		code, body := call(t, h, http.MethodPut, "/api/updates/qbt", spec)
 		if code != http.StatusForbidden || !strings.Contains(body["error"].(string), "WEB_AUTH_TOKEN") {
 			t.Errorf("changing %s without sign-in: %d %v", name, code, body)
 		}
 	}
-	// An app's address, where its stored API key would go.
 	if code, body := call(t, h, http.MethodPost, "/api/updates", `{"name":"Sonarr","kind":"arr","url":"http://evil.example"}`); code != http.StatusForbidden {
 		t.Errorf("an app's address without sign-in: %d %v", code, body)
 	}
 }
 
-// A target named "Settings" gets an id of its own, not the settings route's.
 func TestATargetNamedSettingsIsSaved(t *testing.T) {
 	h := updatesServer(t, "tok")
 	code, body := call(t, h, http.MethodPost, "/api/updates", `{"name":"Settings","kind":"system"}`)

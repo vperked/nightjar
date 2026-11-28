@@ -1,10 +1,5 @@
 package plex
 
-// Plex can be up and answering while playback fails: a file it cannot reach, a crash it restarts
-// from, a damaged database. Its API says none of that, but its own log and crash-report folder
-// do. LogWatcher reads both, from where they stood when it started, so old trouble is not
-// reported again.
-
 import (
 	"bufio"
 	"bytes"
@@ -20,32 +15,27 @@ import (
 )
 
 const (
-	serverLog = "Plex Media Server.log"
-	crashDir  = "Crash Reports"
-	// maxFailureSamples caps the paths and lines one poll reports.
+	serverLog         = "Plex Media Server.log"
+	crashDir          = "Crash Reports"
 	maxFailureSamples = 5
-	// maxRead caps what one poll reads, so a log that grew by gigabytes is not read in one go.
-	maxRead = 8 << 20
+	maxRead           = 8 << 20
 )
 
 var (
 	missingFileRE = regexp.MustCompile(` ERROR - .*Couldn't find the file to stream: (.+)$`)
-	// SQLite's own words for a damaged file, as Plex logs them.
-	databaseRE = regexp.MustCompile(`(?i) ERROR - .*(database disk image is malformed|SQLITE_CORRUPT|file is not a database)`)
+	databaseRE    = regexp.MustCompile(`(?i) ERROR - .*(database disk image is malformed|SQLITE_CORRUPT|file is not a database)`)
 )
 
-// Crash is a crash dump Plex wrote.
 type Crash struct {
-	Process string // "PLEX MEDIA SERVER", "PLEX MEDIA SCANNER", ...
+	Process string
 	Version string
 	Path    string
 }
 
-// Failures is what went wrong since the last poll. Samples are capped; the counts are not.
 type Failures struct {
-	MissingFiles []string // distinct paths Plex could not open to stream
-	MissingCount int      // failed attempts, which a player's retries multiply
-	Database     []string // the log lines that report a damaged database
+	MissingFiles []string
+	MissingCount int
+	Database     []string
 	Crashes      []Crash
 }
 
@@ -53,24 +43,20 @@ func (f Failures) Empty() bool {
 	return f.MissingCount == 0 && len(f.Database) == 0 && len(f.Crashes) == 0
 }
 
-// LogWatcher reads Plex's log and crash reports under a Plex data folder.
 type LogWatcher struct {
 	dir string
 
 	mu      sync.Mutex
 	file    *os.File
-	pending []byte // a line Plex has not finished writing
+	pending []byte
 	started bool
 	dumps   map[string]bool
 }
 
-// NewLogWatcher watches the Plex data folder dir: Logs and Crash Reports are under it.
 func NewLogWatcher(dir string) *LogWatcher {
 	return &LogWatcher{dir: dir}
 }
 
-// Poll returns the failures logged since the last poll. The first poll only marks where things
-// stand.
 func (w *LogWatcher) Poll() Failures {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -81,7 +67,6 @@ func (w *LogWatcher) Poll() Failures {
 	return f
 }
 
-// Close lets go of the log.
 func (w *LogWatcher) Close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -91,9 +76,6 @@ func (w *LogWatcher) Close() {
 	}
 }
 
-// readLog reads what was added to the log. Plex rotates it by renaming it to .1.log and starting
-// a new one; the open file is the renamed one by then, so it is read to its end before the new
-// one is opened.
 func (w *LogWatcher) readLog(f *Failures) {
 	path := filepath.Join(w.dir, "Logs", serverLog)
 	if w.file == nil {
@@ -108,7 +90,7 @@ func (w *LogWatcher) readLog(f *Failures) {
 		}
 	}
 	if !w.drain(f) {
-		return // more to read next time, before looking for a rotation
+		return
 	}
 	cur, err1 := w.file.Stat()
 	now, err2 := os.Stat(path)
@@ -120,7 +102,6 @@ func (w *LogWatcher) readLog(f *Failures) {
 		}
 		return
 	}
-	// Truncated in place: start again from its top.
 	if pos, err := w.file.Seek(0, io.SeekCurrent); err == nil && now.Size() < pos {
 		w.file.Seek(0, io.SeekStart)
 		w.pending = nil
@@ -128,13 +109,10 @@ func (w *LogWatcher) readLog(f *Failures) {
 	}
 }
 
-// drain reads up to maxRead bytes and says whether it reached the end of the file.
 func (w *LogWatcher) drain(f *Failures) bool {
 	lr := &io.LimitedReader{R: w.file, N: maxRead}
 	r := bufio.NewReaderSize(lr, 64<<10)
 	for {
-		// The slice is the reader's own buffer, valid until the next read: only the rare line
-		// that matters is copied.
 		chunk, err := r.ReadSlice('\n')
 		if len(chunk) > 0 {
 			if chunk[len(chunk)-1] != '\n' {
@@ -156,7 +134,6 @@ func (w *LogWatcher) drain(f *Failures) bool {
 	}
 }
 
-// errorMark is in every line classify looks at.
 var errorMark = []byte(" ERROR - ")
 
 func classify(line string, f *Failures) {
@@ -184,7 +161,6 @@ func classify(line string, f *Failures) {
 	}
 }
 
-// scanCrashes finds crash dumps written since the first poll: Crash Reports/<version>/<process>/<id>.dmp.
 func (w *LogWatcher) scanCrashes(f *Failures) {
 	root := filepath.Join(w.dir, crashDir)
 	seen := map[string]bool{}
@@ -207,8 +183,6 @@ func (w *LogWatcher) scanCrashes(f *Failures) {
 	w.dumps = seen
 }
 
-// FolderState says whether the folder holding path can be read now: "" when it can, otherwise
-// why not ("missing", "unreadable"), which points at a drive or mount rather than one file.
 func FolderState(path string) string {
 	_, err := os.Stat(filepath.Dir(path))
 	switch {

@@ -7,9 +7,6 @@ import (
 	"nightjar/internal/firewall"
 )
 
-// locksLocked alerts once when an agent reports a locked port taken by another program, and again
-// when the port is its service's again (or the lock is gone). A lock taken anew by yet another program
-// is said again.
 func (m *Monitor) locksLocked(e *entry, taken []firewall.LockState) {
 	seen := map[string]bool{}
 	for _, s := range taken {
@@ -18,7 +15,6 @@ func (m *Monitor) locksLocked(e *entry, taken []firewall.LockState) {
 		words := "Locked port taken: " + s.Words()
 		prev, known := e.problems[key]
 		e.problems[key] = words
-		// Words of "" are an alert from before the dashboard restarted, said already.
 		if known && (prev == words || prev == "") {
 			continue
 		}

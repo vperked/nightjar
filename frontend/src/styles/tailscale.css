@@ -1,5 +1,3 @@
-/* Tailscale: a strip of readings, then the tailnet's machines beside the exit node and settings. */
-
 .ts-body {
   display: grid;
   gap: 18px;
@@ -8,8 +6,6 @@
 .ts-readouts {
   margin-top: 4px;
 }
-
-/* ---------- the strip ---------- */
 
 .ts-conn {
   --tone: var(--crit-mark);
@@ -99,7 +95,6 @@
 .ts-copy-value:focus-visible .ts-copy-hint {
   opacity: 1;
 }
-/* One dot per machine: lit when online, bright when talking to this one. */
 .ts-dots {
   display: flex;
   flex-wrap: wrap;
@@ -133,7 +128,6 @@
   font-size: 13px;
 }
 
-/* The countdown while a change waits to be kept, as a ring running down. */
 .ts-pending {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -153,8 +147,6 @@
   background: radial-gradient(closest-side, color-mix(in srgb, var(--warn-mark) 8%, var(--surface)) 78%, transparent 80%), conic-gradient(var(--warn-mark) var(--left), var(--rule) 0);
   transition: background var(--dur);
 }
-
-/* ---------- cards ---------- */
 
 .ts-card {
   min-width: 0;
@@ -198,8 +190,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
-/* ---------- machines ---------- */
 
 .ts-filters {
   display: flex;
@@ -365,8 +355,6 @@
   }
 }
 
-/* ---------- exit node ---------- */
-
 .ts-exits {
   display: grid;
   gap: 6px;
@@ -440,8 +428,6 @@
   margin-top: 8px;
 }
 
-/* ---------- settings ---------- */
-
 .ts-group + .ts-group {
   margin-top: 14px;
   padding-top: 12px;
@@ -512,8 +498,6 @@
   flex: 1;
   min-width: 0;
 }
-
-/* ---------- logged out, not installed, waiting ---------- */
 
 .ts-hero-card,
 .ts-login-intro {
@@ -659,8 +643,6 @@
     animation: none;
   }
 }
-/* On a phone the looks shrink readings to fit their tile, sized for a short number; these are a word
-   and an address, so they get their own fit (as specific as the looks' rule, to win over it). */
 @media (max-width: 640px) {
   .ts-page .ts-readouts .readout-value.ts-word,
   :root[data-style][data-density] .ts-page .readout > .readout-value.ts-word {

@@ -49,7 +49,6 @@ func TestParseSS(t *testing.T) {
 	}
 }
 
-// fakeMachine moves counters forward by the given rates each call.
 type fakeMachine struct {
 	dev  netload.Counters
 	plex uint64
@@ -117,7 +116,7 @@ func TestRatesPeaksAndTalkers(t *testing.T) {
 }
 
 func TestFirstSocketReadingHasNoRates(t *testing.T) {
-	f := &fakeMachine{plex: 1 << 40} // a long-lived connection with a huge total
+	f := &fakeMachine{plex: 1 << 40}
 	m := meter(f)
 	m.Sample(time.Unix(100, 0), true)
 	if p := m.View(0).Processes[0]; p.TX != 0 {
@@ -128,7 +127,7 @@ func TestFirstSocketReadingHasNoRates(t *testing.T) {
 func TestAWokenMeterAnswersWithItsInterfacesAtOnce(t *testing.T) {
 	f := &fakeMachine{}
 	m := meter(f)
-	m.Tick = time.Hour // only the reading Watch takes itself
+	m.Tick = time.Hour
 	m.Watch()
 	v := m.View(0)
 	if len(v.Interfaces) == 0 || v.Interfaces[0].Name != "eth0" {
@@ -139,8 +138,6 @@ func TestAWokenMeterAnswersWithItsInterfacesAtOnce(t *testing.T) {
 	}
 }
 
-// An interface with nothing newer than since, and a meter with no talkers yet, answer with empty
-// lists, never null: the dashboard goes through each.
 func TestTheViewNeverHasNullLists(t *testing.T) {
 	f := &fakeMachine{}
 	m := meter(f)

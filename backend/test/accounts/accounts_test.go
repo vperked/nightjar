@@ -48,7 +48,6 @@ func TestAdminAccountLifecycle(t *testing.T) {
 	}
 	other, _ := a.NewSession("phone")
 
-	// Sessions and the account survive a restart; the code is not shown again.
 	db.Close()
 	db = storage.Open(path)
 	defer db.Close()
@@ -100,11 +99,9 @@ func TestTwoFactorTakesThePasswordAndKeepsThroughAPasswordChange(t *testing.T) {
 	if _, err := a.EnableTwoFactor("correct horse battery", accounts.TOTP(secret, now), ""); err != nil || !a.TwoFactor() {
 		t.Fatalf("enable: %v", err)
 	}
-	// Another authenticator only after turning it off, which takes the password and a code.
 	if _, _, err := a.BeginTwoFactor(); !errors.Is(err, accounts.ErrTwoFactorOn) {
 		t.Fatalf("a new authenticator while one is on: %v", err)
 	}
-	// A password change keeps the account's two-factor sign-in, and its codes.
 	if err := a.ChangePassword("correct horse battery", "a brand new password", ""); err != nil {
 		t.Fatal(err)
 	}

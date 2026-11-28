@@ -11,8 +11,6 @@ import (
 	"nightjar/internal/agent"
 )
 
-// An agent that has been taken over cannot send the dashboard's requests, token and all, somewhere
-// else with a redirect: they stop at the agent, over plain HTTP and HTTPS alike.
 func TestAgentRedirectsAreNotFollowed(t *testing.T) {
 	var reached atomic.Int32
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

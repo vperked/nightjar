@@ -16,8 +16,6 @@ const (
 	DefaultHistoryDB = "nightjar.db"
 )
 
-// Settings is every tunable the monitor reads, loaded and clamped once at startup.
-// Environment variable names are stable across versions so an existing .env keeps working.
 type Settings struct {
 	WebUIEnabled     bool
 	WebPort          int
@@ -39,8 +37,8 @@ type Settings struct {
 	WeeklyReportAt          string
 	StatusPageEnabled       bool
 	StatusPageTitle         string
-	StatusPageDomain        string // a host name of its own, showing only the status page
-	StatusPagePath          string // where it is on the dashboard's own address
+	StatusPageDomain        string
+	StatusPagePath          string
 	HiddenSections          []string
 
 	WebhookURL            string
@@ -173,15 +171,15 @@ type Settings struct {
 	PlexTranscodeAlert int
 	PlexDataDir        string
 
-	ServicesFile         string
-	PluginsDir           string
-	RepairsDir           string
-	SSHDir               string
-	AgentAutoUpdate      bool
-	DockerSocket         string
-	HistoryDB            string
-	HistoryRetentionDays int
-	// LongTermRetentionDays is how long the hourly analytics rollups are kept.
+	ServicesFile          string
+	PluginsDir            string
+	RepairsDir            string
+	SSHDir                string
+	AgentAutoUpdate       bool
+	AgentAutoRecover      bool
+	DockerSocket          string
+	HistoryDB             string
+	HistoryRetentionDays  int
 	LongTermRetentionDays int
 
 	LogLevel       string
@@ -192,7 +190,6 @@ type Settings struct {
 	ErrorLogFile   string
 }
 
-// Fields declares every setting, in the order the dashboard shows them, bound to s.
 func (s *Settings) Fields() []Field {
 	fields := s.declare()
 	for i := range fields {
@@ -202,8 +199,6 @@ func (s *Settings) Fields() []Field {
 	return fields
 }
 
-// liveKeys are read by the monitoring loop on every cycle, never baked into a client, webhook or
-// timer at startup, so changing them needs no restart.
 var liveKeys = keySet(
 	"CHECK_INTERVAL", "HISTORY_RETENTION_DAYS", "HISTORY_LONG_TERM_DAYS", "METRICS_REPORT_INTERVAL",
 	"CPU_THRESHOLD", "MEMORY_THRESHOLD", "GPU_THRESHOLD", "TEMP_THRESHOLD", "TEMP_ALERT_DURATION", "NETWORK_BANDWIDTH_THRESHOLD",
@@ -221,7 +216,6 @@ var liveKeys = keySet(
 	"SMART_MONITOR_ENABLED", "SMART_CHECK_INTERVAL", "SMART_HDD_TEMP_LIMIT", "SMART_SSD_TEMP_LIMIT",
 )
 
-// essentialKeys are what most people set; the dashboard shows the rest under "advanced".
 var essentialKeys = keySet(
 	"CHECK_INTERVAL", "ALERT_COOLDOWN", "HISTORY_RETENTION_DAYS",
 	"WEBHOOK", "DASHBOARD_URL",
@@ -362,6 +356,7 @@ func (s *Settings) declare() []Field {
 			integer(&s.SystemUpdateTimeout, "SYSTEM_UPDATE_TIMEOUT", 3600, 60, 86400).describe("Longest update", "s", ""),
 			boolean(&s.UpdatesNotify, "UPDATES_NOTIFY", true).describe("Announce updates", "", "Alert when updates wait for you; automatic ones alert when installed."),
 			boolean(&s.AgentAutoUpdate, "AGENT_AUTO_UPDATE", true).describe("Update agents", "", "Keep the agents on other servers on this dashboard's version, over their HTTPS."),
+			boolean(&s.AgentAutoRecover, "AGENT_AUTO_RECOVER", true).describe("Bring agents back", "", "When a server with an SSH login goes offline, log in and restart its agent, or reinstall it."),
 			secret(&s.GitHubToken, "GITHUB_TOKEN").describe("GitHub token", "", "Optional. Raises GitHub's limit of 60 release checks an hour."),
 		),
 		group("qBittorrent",
@@ -439,10 +434,8 @@ func (s *Settings) declare() []Field {
 	)
 }
 
-// Lookup finds a setting's raw value; os.LookupEnv is one.
 type Lookup func(key string) (string, bool)
 
-// Layered tries each lookup in turn, so earlier ones win; empty values count as unset.
 func Layered(lookups ...Lookup) Lookup {
 	return func(key string) (string, bool) {
 		for _, l := range lookups {
@@ -454,16 +447,12 @@ func Layered(lookups ...Lookup) Lookup {
 	}
 }
 
-// MapLookup looks keys up in m.
 func MapLookup(m map[string]string) Lookup {
 	return func(key string) (string, bool) { v, ok := m[key]; return v, ok }
 }
 
-// MinAuthTokenLength is the shortest WEB_AUTH_TOKEN accepted; a shorter one is ignored as unset.
 const MinAuthTokenLength = 16
 
-// LoadFrom reads and cross-validates every setting. Invalid values fall back to the default with a
-// warning, and adjustments are logged.
 func LoadFrom(lookup Lookup) Settings {
 	var s Settings
 	for _, f := range s.Fields() {
@@ -471,7 +460,7 @@ func LoadFrom(lookup Lookup) Settings {
 		if err := f.Set(raw); err != nil {
 			shown := raw
 			if f.Kind == KindSecret {
-				shown = "(hidden)" // a rejected token is still the owner's token
+				shown = "(hidden)"
 			}
 			log.Warn("Invalid setting, using default", "key", f.Key, "value", shown, "err", err.Error(), "default", f.Default)
 			f.Set("")
@@ -481,8 +470,6 @@ func LoadFrom(lookup Lookup) Settings {
 	return s
 }
 
-// Validate checks dashboard edits and returns the problems by key. Every key must be a setting that
-// the dashboard may change, with a valid value ("" restores the default).
 func Validate(values map[string]string) map[string]string {
 	var scratch Settings
 	fields := map[string]Field{}

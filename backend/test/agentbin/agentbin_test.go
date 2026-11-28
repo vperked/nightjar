@@ -8,7 +8,6 @@ import (
 	"nightjar/internal/agentbin"
 )
 
-// The builds are embedded by `make agent`; a plain `go test` may have none, and must say so.
 func TestEmbeddedAgentsUnpackToLinuxBinaries(t *testing.T) {
 	if _, _, err := agentbin.Open("x86"); err != agentbin.ErrNotBuilt {
 		t.Fatalf("an unknown architecture: %v", err)

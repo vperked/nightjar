@@ -1,4 +1,3 @@
-// Package kernel watches for kernel crashes, hardware errors, instability and unexpected reboots.
 package kernel
 
 import (
@@ -71,8 +70,6 @@ func matching(lower string, keywords []string) []string {
 	return out
 }
 
-// HasKeyword says whether a lowercase line has a keyword where a word starts: "bug:" in "kernel
-// bug: ..." but not in "ollama_debug:info", and "panic" but not "nopanic".
 func HasKeyword(lower, kw string) bool {
 	for from := 0; ; {
 		i := strings.Index(lower[from:], kw)
@@ -91,9 +88,6 @@ func isWordByte(b byte) bool {
 	return b == '_' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
 }
 
-// KernelLogCrash finds a crash keyword in a line of a syslog file. Only the kernel's own lines
-// count: the same files hold every program's log, and an app's words are not a kernel crash.
-// (A program can still tag itself "kernel" in syslog and messages, so only kern.log is read.)
 func KernelLogCrash(line string) (string, bool) {
 	if !strings.Contains(line, " kernel: ") {
 		return "", false
@@ -110,7 +104,6 @@ func KernelLogCrash(line string) (string, bool) {
 	return "", false
 }
 
-// Event is one crash, warning or hardware error.
 type Event struct {
 	Type          string `json:"type"`
 	Severity      string `json:"severity,omitempty"`
@@ -123,30 +116,20 @@ type Event struct {
 	CountIncrease int64  `json:"count_increase,omitempty"`
 }
 
-// Reboot is a detected boot-time change.
 type Reboot struct {
 	PreviousBootTime float64
 	CurrentBootTime  float64
-	// Clean is a reboot the previous boot's journal shows it shut down for: a planned one. Known
-	// is false when that journal could not be read.
-	Clean, Known bool
+	Clean, Known     bool
 }
 
-// managerMarkers are what the system manager (systemd as PID 1) logs, and only then, as it takes
-// the machine down on purpose. The same words from anywhere else prove nothing: a user's own
-// systemd reaches its "shutdown" target whenever their last session ends, and many daemons say
-// "shutting down." whenever they restart.
 var managerMarkers = []string{
 	"reached target system reboot", "reached target system power off", "reached target system shutdown",
 	"reached target system halt", "reached target reboot", "reached target power-off", "reached target poweroff",
 	"reached target shutdown", "reached target halt", "reached target kexec", "shutting down.",
 }
 
-// logindMarkers are what systemd-logind logs when it is asked to reboot or power off the machine.
 var logindMarkers = []string{"system is rebooting", "system is powering down", "system is powering off", "system is halting"}
 
-// shutdownEntry is one journal entry, in journalctl's JSON, with the fields that say who logged it.
-// The ones starting with an underscore are set by the journal itself, so a program cannot forge them.
 type shutdownEntry struct {
 	Message  any `json:"MESSAGE"`
 	PID      any `json:"_PID"`
@@ -155,14 +138,11 @@ type shutdownEntry struct {
 	UserUnit any `json:"_SYSTEMD_USER_UNIT"`
 }
 
-// journalField is a journal field's text; a field journalctl wrote as anything but a string counts as unset.
 func journalField(v any) string {
 	s, _ := v.(string)
 	return s
 }
 
-// marksShutdown says whether one entry is the system itself shutting down on purpose: the system
-// manager, or logind, as root and outside any user's own systemd, saying so in its own words.
 func (e shutdownEntry) marksShutdown() bool {
 	if journalField(e.UID) != "0" || journalField(e.UserUnit) != "" {
 		return false
@@ -185,8 +165,6 @@ func (e shutdownEntry) marksShutdown() bool {
 	return false
 }
 
-// CleanShutdown says whether the end of a boot's journal, as journalctl's JSON (one entry a line),
-// shows the system shutting down on purpose. Lines that are not entries are passed over.
 func CleanShutdown(journal []byte) bool {
 	for line := range bytes.SplitSeq(journal, []byte("\n")) {
 		var e shutdownEntry
@@ -197,12 +175,8 @@ func CleanShutdown(journal []byte) bool {
 	return false
 }
 
-// shutdownEntries is how many of the previous boot's last entries from the system manager and logind
-// are read: a large machine stops hundreds of units after logind's word and before the manager's.
 const shutdownEntries = 500
 
-// previousShutdown reads the end of the previous boot's journal for a clean shutdown. Only the
-// system manager's entries and logind's are asked for, and few of them, so the read stays short.
 func previousShutdown() (clean, known bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -214,18 +188,14 @@ func previousShutdown() (clean, known bool) {
 	return CleanShutdown(out), true
 }
 
-// CrashReport is one crash-check pass.
 type CrashReport struct {
 	Crashes        []Event
 	EarlyWarnings  []Event
 	HardwareErrors []Event
 	Reboot         *Reboot
-	// Flood is the kernel writing far more than it should; while it lasts the journal checks are
-	// skipped, since they would only time out.
-	Flood *Flood
+	Flood          *Flood
 }
 
-// Stability is one stability-check pass.
 type Stability struct {
 	RiskLevel       string
 	RiskScore       int
@@ -238,20 +208,14 @@ type tracking struct {
 	LastIOErrors   map[string]int64   `json:"last_io_errors"`
 	LastAlertTime  map[string]float64 `json:"last_alert_time"`
 	LastEdacCounts map[string]int64   `json:"last_edac_counts"`
-	// LastOOMKills is the kernel's OOM-kill count at the last stability check, so only new kills
-	// score; nil until the first check, which takes it as the baseline.
-	LastOOMKills *int64  `json:"last_oom_kills,omitempty"`
-	SavedAt      float64 `json:"saved_at"`
+	LastOOMKills   *int64             `json:"last_oom_kills,omitempty"`
+	SavedAt        float64            `json:"saved_at"`
 }
 
 const maxDetected = 10000
 
-// maxJournalEntries caps what one journal read takes in.
 const maxJournalEntries = 2000
 
-// Monitor keeps per-boot state in a JSON file so device error counts and reboots survive restarts.
-// Its checks are safe to call from several goroutines: a crash check that its caller stopped
-// waiting for goes on, and must not touch the state while the next check reads it.
 type Monitor struct {
 	mu             sync.Mutex
 	linux          bool
@@ -261,11 +225,8 @@ type Monitor struct {
 	detected       map[string]bool
 	state          tracking
 	pendingReboot  *Reboot
-	// lastJournal is when the journal was last read in full, so the next read starts there.
-	lastJournal time.Time
-	// reported is each crash message already alerted on and when, so one crash seen in the journal,
-	// dmesg and kern.log is told once.
-	reported map[string]time.Time
+	lastJournal    time.Time
+	reported       map[string]time.Time
 }
 
 func bootTime() float64 {
@@ -275,7 +236,6 @@ func bootTime() float64 {
 	return 0
 }
 
-// New loads saved tracking data; a boot-time change since the last run queues a reboot alert.
 func New(persistence string, ignoredDevices []string) *Monitor {
 	if persistence == "" {
 		home, _ := os.UserHomeDir()
@@ -303,8 +263,6 @@ func New(persistence string, ignoredDevices []string) *Monitor {
 	return m
 }
 
-// resetTracking starts a new boot's counters: every kernel counter restarts at zero, so every OOM
-// kill it counts from here is new.
 func (m *Monitor) resetTracking() {
 	m.state.LastIOErrors = map[string]int64{}
 	m.state.LastAlertTime = map[string]float64{}
@@ -339,8 +297,6 @@ func (m *Monitor) load() {
 		m.state.LastEdacCounts = saved.LastEdacCounts
 	}
 	m.state.LastOOMKills = saved.LastOOMKills
-	// Older versions kept one EDAC counter per file name ("edac_ce_count") for every controller;
-	// those are meaningless now that each controller has its own.
 	for key := range m.state.LastEdacCounts {
 		if !strings.Contains(key, "/") {
 			delete(m.state.LastEdacCounts, key)
@@ -417,14 +373,10 @@ type journalEntry struct {
 	Priority  string `json:"PRIORITY"`
 }
 
-// journalEntries reads the kernel's journal lines since sinceMinutes ago, newest first. complete is
-// false when journalctl could not run, failed or timed out, so the span has to be read again.
 func journalEntries(sinceMinutes int, priority, pattern string) (entries []journalEntry, complete bool) {
 	since := time.Now().Add(-time.Duration(sinceMinutes) * time.Minute).Format("2006-01-02 15:04:05")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	// Only what the kernel itself logged, across boots, so a crash before a reboot still shows.
-	// Newest first, so when there is more than maxJournalEntries it is the oldest that is left out.
 	cmd := exec.CommandContext(ctx, "journalctl", "_TRANSPORT=kernel", "--since", since, "--priority", priority, "--grep", pattern, "--reverse", "--no-pager", "--output", "json")
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: 4 << 10}
@@ -433,12 +385,11 @@ func journalEntries(sinceMinutes int, priority, pattern string) (entries []journ
 		return nil, false
 	}
 	if err := cmd.Start(); err != nil {
-		if !errors.Is(err, exec.ErrNotFound) { // no journal at all is no news: dmesg and the logs are read
+		if !errors.Is(err, exec.ErrNotFound) {
 			journalProblem(err.Error())
 		}
 		return nil, false
 	}
-	// Read as it comes and stop at maxJournalEntries, so a busy journal cannot fill memory.
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() && len(entries) < maxJournalEntries {
@@ -449,10 +400,9 @@ func journalEntries(sinceMinutes int, priority, pattern string) (entries []journ
 	}
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	stopped := len(entries) >= maxJournalEntries || sc.Err() != nil
-	cancel() // stops journalctl if it has more to say
+	cancel()
 	waitErr := cmd.Wait()
 	if timedOut && len(entries) == 0 {
-		// A flooded journal makes this slow; say so rather than report "nothing found".
 		log.Warn("journalctl timed out after 15s; these kernel checks were skipped (is something flooding the journal?)", "priority", priority)
 	}
 	if timedOut {
@@ -463,11 +413,6 @@ func journalEntries(sinceMinutes int, priority, pattern string) (entries []journ
 	return entries, complete
 }
 
-// journalOutcome judges how a journalctl read ended. With --grep, journalctl exits 1 when nothing
-// matches, saying nothing: a read that is complete. Exiting with something on stderr is a failure
-// (a journalctl built without --grep, a pattern it cannot read, a journal it cannot open), as is being
-// stopped any other way than by this side having read enough. complete is false then, so the span is
-// read again, and problem says why.
 func journalOutcome(waitErr error, stderr string, stoppedEarly, readFailed bool) (complete bool, problem string) {
 	stderr = strings.TrimSpace(stderr)
 	var exit *exec.ExitError
@@ -477,7 +422,7 @@ func journalOutcome(waitErr error, stderr string, stoppedEarly, readFailed bool)
 	case waitErr == nil:
 		return true, ""
 	case stoppedEarly:
-		return true, "" // stopped here, having read all that is kept
+		return true, ""
 	case errors.As(waitErr, &exit) && exit.ExitCode() == 1 && stderr == "":
 		return true, ""
 	case stderr != "":
@@ -487,8 +432,6 @@ func journalOutcome(waitErr error, stderr string, stoppedEarly, readFailed bool)
 	return false, waitErr.Error()
 }
 
-// journalFailure is the last journalctl failure said in the log, so each is said once rather than at
-// every check, and a new one, or the same after it worked again, is said again.
 var journalFailure struct {
 	sync.Mutex
 	last string
@@ -503,7 +446,6 @@ func journalProblem(problem string) {
 	journalFailure.last = problem
 }
 
-// limitedWriter keeps the first n bytes written to it and drops the rest.
 type limitedWriter struct {
 	w io.Writer
 	n int
@@ -518,9 +460,6 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// message is the entry's text. journalctl writes a message that is not valid UTF-8, or holds control
-// bytes, as an array of byte values; those are put back together, invalid bytes replaced, so crash
-// keywords in them are still found.
 func (e journalEntry) message() string {
 	switch m := e.Message.(type) {
 	case string:
@@ -541,7 +480,6 @@ func (e journalEntry) message() string {
 	return fmt.Sprint(e.Message)
 }
 
-// isSelf spots the monitor's own lines, under its old names too, so it never reports itself.
 func isSelf(lower string) bool {
 	for _, name := range []string{"nightjar", "servermonitor", "server-monitor", "server monitor"} {
 		if strings.Contains(lower, name) {
@@ -581,12 +519,8 @@ func (m *Monitor) hardwareErrors() []Event {
 	return out
 }
 
-// edacRoot is where the kernel lists its memory controllers.
 const edacRoot = "/sys/devices/system/edac/mc"
 
-// EdacCounts reads each memory controller's total correctable and uncorrectable error counts under
-// root, keyed "mc0/ce_count". Only the controller totals: the per-csrow and per-DIMM files under
-// them count the same errors again. A missing root (no EDAC driver) has none.
 func EdacCounts(root string) map[string]int64 {
 	out := map[string]int64{}
 	controllers, _ := os.ReadDir(root)
@@ -607,8 +541,6 @@ func EdacCounts(root string) map[string]int64 {
 	return out
 }
 
-// edacErrors reports growth in the memory controllers' correctable and uncorrectable error counts:
-// any uncorrectable error, or 1000+ (or 10%+) new correctable ones, at most once a day per counter.
 func (m *Monitor) edacErrors() []Event {
 	var out []Event
 	now := float64(time.Now().Unix())
@@ -638,7 +570,6 @@ func (m *Monitor) edacErrors() []Event {
 	return out
 }
 
-// recentOOMKill is the latest unseen OOM-killer line in the last 500 lines of kern.log.
 func (m *Monitor) recentOOMKill() *Event {
 	lines, err := tailLines("/var/log/kern.log", 256*1024)
 	if err != nil {
@@ -681,7 +612,6 @@ func (s *Stability) add(score int, indicator, recommendation string) {
 	}
 }
 
-// CheckStability scores memory pressure, OOM kills and disk I/O errors into a risk level.
 func (m *Monitor) CheckStability() Stability {
 	s := Stability{RiskLevel: "low"}
 	if !m.linux {
@@ -702,8 +632,6 @@ func (m *Monitor) CheckStability() Stability {
 			s.add(15, "Warning: Less than 200MB memory available", "")
 		}
 	}
-	// Only kills since the last check: the counter runs from boot, and one OOM kill weeks ago
-	// says nothing about now.
 	if n, ok := oomKills(); ok {
 		if last := m.state.LastOOMKills; last != nil && n > *last {
 			s.add(25, fmt.Sprintf("Critical: OOM killer has killed %d process(es)", n-*last), "OOM killer active - system memory critically low")
@@ -730,7 +658,6 @@ func (m *Monitor) CheckStability() Stability {
 	return s
 }
 
-// oomKills is the kernel's count of OOM kills since boot.
 func oomKills() (int64, bool) {
 	data, err := os.ReadFile("/proc/vmstat")
 	if err != nil {
@@ -745,8 +672,6 @@ func oomKills() (int64, bool) {
 	return 0, false
 }
 
-// diskIOErrors is each SCSI/SATA disk's lifetime I/O error count (/sys/block/*/device/ioerr_cnt, in hex).
-// NVMe drives expose no such counter; their failures reach the kernel log checks instead.
 func diskIOErrors() map[string]int64 {
 	out := map[string]int64{}
 	paths, _ := filepath.Glob("/sys/block/*/device/ioerr_cnt")
@@ -762,8 +687,6 @@ func diskIOErrors() map[string]int64 {
 	return out
 }
 
-// shouldAlertDevice alerts on first sight, a counter reset, a 50% jump, or (after a day)
-// growth of max(100, 10%).
 func (m *Monitor) shouldAlertDevice(device string, count int64, now float64) bool {
 	last, known := m.state.LastIOErrors[device]
 	m.state.LastIOErrors[device] = count
@@ -783,8 +706,6 @@ func (m *Monitor) shouldAlertDevice(device string, count int64, now float64) boo
 	return alert
 }
 
-// journalCrashes is one event per crash line: a line with two keywords ("BUG: Unable to handle
-// ...") is still one crash.
 func (m *Monitor) journalCrashes(sinceMinutes int) ([]Event, bool) {
 	var out []Event
 	entries, complete := journalEntries(sinceMinutes, "err", grepPattern(journalCrashKeywords))
@@ -813,7 +734,6 @@ func containsAny(s string, subs []string) bool {
 func (m *Monitor) dmesgCrashes(sinceMinutes int) []Event {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// Panics, oopses and BUGs are logged at emerg, alert and crit, above err.
 	out, err := exec.CommandContext(ctx, "dmesg", "-T", "--level=emerg,alert,crit,err,warn").Output()
 	if err != nil {
 		return nil
@@ -845,9 +765,6 @@ func (m *Monitor) dmesgCrashes(sinceMinutes int) []Event {
 	return events
 }
 
-// SyslogTime reads the timestamp a syslog line starts with: RFC 3339 ("2026-11-05T01:40:00.1+00:00")
-// or the traditional "Nov  5 01:40:00", which has no year and is taken as the latest one not ahead
-// of now.
 func SyslogTime(line string, now time.Time) (time.Time, bool) {
 	if f, _, ok := strings.Cut(line, " "); ok {
 		if t, err := time.Parse(time.RFC3339Nano, f); err == nil {
@@ -868,8 +785,6 @@ func SyslogTime(line string, now time.Time) (time.Time, bool) {
 	return t, true
 }
 
-// kernelLogCrashes reads kern.log's crash lines from the last sinceMinutes. Only kern.log: syslog and
-// messages take any program's lines, and `logger -t kernel` can put a fake crash there.
 func (m *Monitor) kernelLogCrashes(sinceMinutes int) []Event {
 	now := time.Now()
 	cutoff := now.Add(-time.Duration(sinceMinutes) * time.Minute)
@@ -888,7 +803,6 @@ func (m *Monitor) kernelLogCrashes(sinceMinutes int) []Event {
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
-		// The file's tail can hold crashes from days ago; those were told when they happened.
 		if t, ok := SyslogTime(line, now); ok && t.Before(cutoff) {
 			break
 		}
@@ -899,8 +813,6 @@ func (m *Monitor) kernelLogCrashes(sinceMinutes int) []Event {
 	return out
 }
 
-// crashText is a crash line without its source's framing (a syslog prefix, dmesg's or printk's
-// [timestamp]), so the same line from the journal, dmesg and kern.log compares equal.
 func crashText(msg string) string {
 	if _, rest, ok := strings.Cut(msg, " kernel: "); ok {
 		msg = rest
@@ -914,8 +826,6 @@ func crashText(msg string) string {
 	return strings.ToLower(strings.TrimSpace(msg))
 }
 
-// newCrashes drops crashes already told from another source (or twice in one pass). A message is
-// remembered for twice the look-back, past which no source reads it again.
 func (m *Monitor) newCrashes(crashes []Event, sinceMinutes int, now time.Time) []Event {
 	keep := 2 * time.Duration(sinceMinutes) * time.Minute
 	for text, at := range m.reported {
@@ -935,7 +845,6 @@ func (m *Monitor) newCrashes(crashes []Event, sinceMinutes int, now time.Time) [
 	return out
 }
 
-// CheckReboot reports a boot-time change since the last call or the last run, once.
 func (m *Monitor) CheckReboot() *Reboot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -967,7 +876,6 @@ func (m *Monitor) checkReboot() *Reboot {
 	return nil
 }
 
-// CheckCrashes gathers reboots, early warnings, hardware errors and crashes from journalctl, dmesg and kernel logs.
 func (m *Monitor) CheckCrashes(sinceMinutes int) CrashReport {
 	var r CrashReport
 	if !m.linux {
@@ -977,8 +885,6 @@ func (m *Monitor) CheckCrashes(sinceMinutes int) CrashReport {
 	defer m.mu.Unlock()
 	r.Reboot = m.checkReboot()
 	r.Flood = flooding()
-	// Each check reads the journal only since the last one (the window is the most it reads); what
-	// overlaps is already seen.
 	window := sinceMinutes
 	if !m.lastJournal.IsZero() {
 		window = min(sinceMinutes, int(time.Since(m.lastJournal).Minutes())+2)
@@ -989,8 +895,6 @@ func (m *Monitor) CheckCrashes(sinceMinutes int) CrashReport {
 		crashes, crashesRead := m.journalCrashes(window)
 		r.EarlyWarnings = warnings
 		r.Crashes = append(r.Crashes, crashes...)
-		// A read that timed out is tried again from the same place next time; what it did get is
-		// already marked seen.
 		if warningsRead && crashesRead {
 			m.lastJournal = started
 		}

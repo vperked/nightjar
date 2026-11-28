@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// capNames are the Linux capabilities by bit, as /proc/self/status counts them.
 var capNames = []string{
 	"cap_chown", "cap_dac_override", "cap_dac_read_search", "cap_fowner", "cap_fsetid", "cap_kill", "cap_setgid", "cap_setuid",
 	"cap_setpcap", "cap_linux_immutable", "cap_net_bind_service", "cap_net_broadcast", "cap_net_admin", "cap_net_raw", "cap_ipc_lock",
@@ -19,11 +18,8 @@ var capNames = []string{
 	"cap_block_suspend", "cap_audit_read", "cap_perfmon", "cap_bpf", "cap_checkpoint_restore",
 }
 
-// CapSetuid is the capability to switch to another user, which apt, git as a checkout's owner and
-// app installs need.
 const CapSetuid = 7
 
-// Caps reads this process's effective capabilities from a /proc status file.
 func Caps(status string) (uint64, bool) {
 	for line := range strings.Lines(status) {
 		if rest, ok := strings.CutPrefix(line, "CapEff:"); ok {
@@ -34,7 +30,6 @@ func Caps(status string) (uint64, bool) {
 	return 0, false
 }
 
-// OwnCaps are this process's effective capabilities now.
 func OwnCaps() (uint64, bool) {
 	b, err := os.ReadFile("/proc/self/status")
 	if err != nil {
@@ -43,13 +38,11 @@ func OwnCaps() (uint64, bool) {
 	return Caps(string(b))
 }
 
-// HasCap says whether this process holds a capability now; true when it cannot tell.
 func HasCap(bit int) bool {
 	c, ok := OwnCaps()
 	return !ok || c&(1<<bit) != 0
 }
 
-// CapNames names the capabilities in a set.
 func CapNames(set uint64) []string {
 	var out []string
 	for set != 0 {
@@ -64,8 +57,6 @@ func CapNames(set uint64) []string {
 	return out
 }
 
-// WatchCaps calls lost, once for each, when a capability this process had at the start is gone:
-// something took it, and what needs it fails from then on.
 func WatchCaps(ctx context.Context, every time.Duration, lost func(names []string)) {
 	start, ok := OwnCaps()
 	if !ok {

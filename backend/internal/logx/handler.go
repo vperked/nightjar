@@ -13,36 +13,22 @@ import (
 	"unicode"
 )
 
-// Style is how a destination wants its lines.
 type Style struct {
-	// Time is "" (none: journald stamps lines itself), "clock" (15:04:05.000) or "full".
-	Time string
-	// Color uses ANSI colours, for a terminal.
-	Color bool
-	// Priority prefixes each line with its syslog priority (<3> error … <7> debug), which journald
-	// reads to file the line at the right level: journalctl -p warning then shows only problems,
-	// and journalctl colours them.
+	Time     string
+	Color    bool
 	Priority bool
-	// JSON writes one JSON object per line instead, for log shippers.
-	JSON bool
+	JSON     bool
 }
 
-// lineHandler writes one line per record:
-//
-//	04:02:56.123  WARN   accounts     No admin account yet  setup_code=F3508-1F63B
-//
-// The level and component are padded so messages line up, attributes follow as key=value, and
-// secrets are masked before anything is written.
 type lineHandler struct {
 	mu    *sync.Mutex
 	w     io.Writer
 	style Style
 	level slog.Leveler
-	attrs []slog.Attr // from WithAttrs, the component among them
+	attrs []slog.Attr
 	group string
 }
 
-// NewHandler writes records to w in style, from level up.
 func NewHandler(w io.Writer, style Style, level slog.Leveler) slog.Handler {
 	return &lineHandler{mu: &sync.Mutex{}, w: w, style: style, level: level}
 }
@@ -93,19 +79,15 @@ func (h *lineHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-// ---------- entries ----------
-
-// Entry is one log record, flattened: what the dashboard's log viewer shows.
 type Entry struct {
 	Seq       uint64 `json:"seq"`
-	Time      int64  `json:"time"` // unix milliseconds
+	Time      int64  `json:"time"`
 	Level     string `json:"level"`
 	Component string `json:"component,omitempty"`
 	Message   string `json:"message"`
 	Attrs     []KV   `json:"attrs,omitempty"`
 }
 
-// KV is one attribute, its value already formatted and redacted.
 type KV struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
@@ -199,7 +181,6 @@ var levelLook = map[string]struct {
 	"error": {"ERROR", bold + red, 3},
 }
 
-// componentWidth lines messages up; longer names push their line along.
 const componentWidth = 11
 
 func (e Entry) line(s Style) string {
@@ -233,7 +214,6 @@ func (e Entry) line(s Style) string {
 	return b.String()
 }
 
-// quote leaves simple values bare and quotes the rest, so a line splits cleanly on spaces.
 func quote(v string) string {
 	if v == "" {
 		return `""`

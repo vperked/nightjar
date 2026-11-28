@@ -27,7 +27,6 @@ describe('monitor log follow', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Checked 4 services')).toBeInTheDocument();
-    // A picked line keeps its actions through the toggle.
     fireEvent.click(screen.getByText('Checked 4 services'));
     const tails = () => fetchMock.mock.calls.filter(([u]) => !String(u).includes('after=')).length;
     const before = tails();
@@ -36,7 +35,6 @@ describe('monitor log follow', () => {
     await act(async () => {});
     expect(screen.getByText('Checked 4 services')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy line' })).toBeInTheDocument();
-    // Turning it back on asks only for newer lines.
     expect(tails()).toBe(before);
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('after=2'))).toBe(true));
   });
@@ -95,7 +93,6 @@ describe('server time', () => {
     const { container, unmount } = withZone(here);
     expect(container).toHaveTextContent(/^Server time \(Europe\/London\)$/);
     unmount();
-    // The server an hour ahead: its 22:00 is 21:00 here.
     withZone(here + 3600);
     expect(screen.getByText(/Server time \(Europe\/London\)/)).toHaveTextContent(`${formatTime('21:00')}–${formatTime('05:00')} your time`);
   });
@@ -103,7 +100,6 @@ describe('server time', () => {
   it('moves weekly days across midnight', () => {
     expect(inYourTime('00:30', '01:30', -60, [0, 3])).toBe(`Tue, Sat ${formatTime('23:30')}–${formatTime('00:30')}`);
     expect(inYourTime('23:30', '00:30', 60, [6])).toBe(`Sun ${formatTime('00:30')}–${formatTime('01:30')}`);
-    // Every day stays every day, so no days are named.
     expect(inYourTime('23:30', '00:30', 60, [0, 1, 2, 3, 4, 5, 6])).toBe(`${formatTime('00:30')}–${formatTime('01:30')}`);
   });
 });

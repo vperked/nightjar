@@ -12,8 +12,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// Turning two-factor sign-in on or off signs out the admin's other browsers, as a password change
-// does; the browser that did it, and viewers, stay signed in.
 func TestTwoFactorChangesSignOutOtherBrowsers(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "a.db"))
 	t.Cleanup(db.Close)
@@ -48,7 +46,6 @@ func TestTwoFactorChangesSignOutOtherBrowsers(t *testing.T) {
 	}
 
 	other = session(admin)
-	// The next time step's code: the one that turned it on cannot be used again.
 	if err := a.DisableTwoFactor("correct horse battery", accounts.TOTP(secret, now+30), here); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +54,6 @@ func TestTwoFactorChangesSignOutOtherBrowsers(t *testing.T) {
 	}
 }
 
-// However often it is used, a session ends SessionMaxAge after it began.
 func TestSessionsEndAfterTheirMaxAge(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "a.db"))
 	t.Cleanup(db.Close)
@@ -87,8 +83,6 @@ func TestSessionsEndAfterTheirMaxAge(t *testing.T) {
 	}
 }
 
-// A device cookie is good only for the account it was given for, survives a restart, and is let go
-// when the account is reset.
 func TestDeviceCookies(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	db := storage.Open(path)
@@ -121,9 +115,6 @@ func TestDeviceCookies(t *testing.T) {
 	}
 }
 
-// After a reset, a new admin cannot take a viewer's name, and a viewer's device cookie is never good
-// for the admin's account: the viewer's browser gets no limits of its own to guess the admin's
-// password with.
 func TestDeviceCookiesBelongToTheAccountNotTheName(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "a.db"))
 	t.Cleanup(db.Close)
@@ -141,7 +132,6 @@ func TestDeviceCookiesBelongToTheAccountNotTheName(t *testing.T) {
 	if _, ok := a.Device(sams, "jay"); ok {
 		t.Fatal("a viewer's device cookie is good for the admin")
 	}
-	// A cookie for a role the name does not have is no good either.
 	if _, ok := a.Device(a.NewDevice(accounts.Who{Username: "sam", Role: accounts.RoleAdmin}), "sam"); ok {
 		t.Fatal("a cookie made for an admin named like the viewer is good for the viewer")
 	}

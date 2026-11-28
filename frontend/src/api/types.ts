@@ -1,5 +1,3 @@
-// Mirrors the JSON returned by the Go backend (backend/internal/api).
-
 export interface Memory {
   total: number;
   used: number;
@@ -27,7 +25,6 @@ export interface Process {
   memory_percent: number;
 }
 
-// HostInfo identifies the machine (part of Stats).
 export interface HostInfo {
   hostname: string;
   platform: string;
@@ -74,7 +71,6 @@ export interface Beat {
 export interface Service {
   name: string;
   type: string;
-  // target is what may be shown of it: empty for a heartbeat, whose token only the check itself has.
   target: string;
   status: ServiceStatus;
   latency_ms: number | null;
@@ -85,14 +81,13 @@ export interface Service {
   uptime_7d: number | null;
   uptime_30d: number | null;
   recent: Beat[];
-  cause?: Finding; // a down check's detail, explained
-  schedule?: string; // a heartbeat's
-  pings?: Pings; // what a heartbeat has heard
-  repair?: Repair; // what Nightjar does when it goes down
-  server?: string; // the id of the watched server it runs on
+  cause?: Finding;
+  schedule?: string;
+  pings?: Pings;
+  repair?: Repair;
+  server?: string;
 }
 
-// Pings is what a heartbeat check has heard, in unix seconds (0 for never).
 export interface Pings {
   seen: number;
   start: number;
@@ -110,7 +105,6 @@ export type CheckType = 'http' | 'tcp' | 'ping' | 'tls' | 'dns' | 'postgres' | '
 
 export type DNSRecordType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS';
 
-// CheckSpec is one uptime check's definition, as stored and edited in the dashboard.
 export interface CheckSpec {
   name: string;
   type: CheckType;
@@ -123,32 +117,21 @@ export interface CheckSpec {
   verify_tls: boolean;
   tls_warn_days: number;
   paused: boolean;
-  // How soon a failed check runs again while it is not yet down, in seconds.
   retry_interval: number;
-  // A ping check sends ping_count echoes, ping_interval seconds apart.
   ping_count: number;
   ping_interval: number;
-  // A heartbeat's schedule (cron, @daily or "every 1h"), how late its ping may be and how long a
-  // run may take (0 for no limit), in seconds. Its target is the token in its ping URL.
   schedule?: string;
   grace?: number;
   max_runtime?: number;
-  // A dns check asks for record_type records (A by default), from dns_server (host[:port]) or the
-  // system's resolver; keyword, when set, must be in one of the answers.
   record_type?: DNSRecordType;
   dns_server?: string;
-  // A redis check's password goes one way: the server answers password_set, never the password.
-  // Sent empty, the saved one stays; clear_password removes it.
   password?: string;
   password_set?: boolean;
   clear_password?: boolean;
   repair?: Repair;
-  // server is the id of the watched server the checked thing runs on.
   server?: string;
 }
 
-// Repair is what Nightjar does when a check goes down: restart a systemd service or a Docker
-// container, or run a script from the repairs folder, at most `max` times an outage, `wait` seconds apart.
 export interface Repair {
   action: 'restart' | 'container' | 'script';
   unit?: string;
@@ -158,7 +141,6 @@ export interface Repair {
   wait: number;
 }
 
-// RepairAttempt is one repair Nightjar made, and whether the check came back after it.
 export interface RepairAttempt {
   id: number;
   ts: number;
@@ -195,20 +177,18 @@ export interface IncidentCause {
   text: string;
   confidence: 'likely' | 'possibly';
   event?: number;
-  learned?: boolean; // shaped by feedback on earlier incidents
+  learned?: boolean;
 }
 
-// IncidentFeedback is what the owner said about an incident's cause.
 export interface IncidentFeedback {
   verdict: 'right' | 'wrong';
-  kind: string; // the cause Nightjar gave
+  kind: string;
   actual?: IncidentCause['kind'] | '';
   note?: string;
   subjects: string[];
   at: number;
 }
 
-// IncidentNotice is an incident as visitors to the status page read it.
 export interface IncidentNotice {
   id: number;
   title: string;
@@ -219,15 +199,14 @@ export interface IncidentNotice {
   updated?: number;
 }
 
-// MaintenanceWindow is planned downtime: one-off (start to end) or weekly (days, from to to).
 export interface MaintenanceWindow {
   id: string;
   title: string;
-  checks: string[]; // empty covers everything
+  checks: string[];
   start?: number;
   end?: number;
-  days?: number[]; // 0 is Sunday
-  from?: string; // "02:00"
+  days?: number[];
+  from?: string;
   to?: string;
   public: boolean;
   note?: string;
@@ -252,8 +231,6 @@ export interface ContainersResponse {
   containers: Container[];
 }
 
-// PlexStats is Plex over some days: what played and by whom, from Nightjar's record of every
-// finished stream, and what Plex's own history says was watched.
 export interface PlexStats {
   days: number;
   from: number;
@@ -265,14 +242,14 @@ export interface PlexStats {
   players: PlexCount[];
   peak: number;
   peak_at: number;
-  transcoded: number | null; // percent of streams
+  transcoded: number | null;
   remote: number | null;
-  reasons?: PlexCount[]; // why streams were converted
-  weekdays: number[]; // hours, Sunday first
+  reasons?: PlexCount[];
+  weekdays: number[];
   watched: number;
   viewers: PlexCount[];
   finished: PlexCount[];
-  history?: string; // why Plex's history could not be read
+  history?: string;
   added: { library: string; items: number; label: string }[];
 }
 
@@ -282,7 +259,6 @@ export interface PlexCount {
   hours?: number;
 }
 
-// CleanupItem is a movie or show the media cleanup listed: nobody has watched it since Plex added it.
 export interface CleanupItem {
   key: string;
   kind: 'movie' | 'show';
@@ -307,7 +283,7 @@ export interface CleanupView {
   scanned: number;
   error?: string;
   freed: number;
-  found?: string[]; // Sonarr and Radarr found on this machine rather than set
+  found?: string[];
   days: number;
   notice_days: number;
   ratio: number;
@@ -315,7 +291,6 @@ export interface CleanupView {
   managers: string[];
 }
 
-// WeeklyReport is the week as the Monday report sums it up.
 export interface WeeklyReport {
   from: number;
   to: number;
@@ -341,11 +316,10 @@ export interface ReportResponse {
   next?: number;
 }
 
-// Incident is one stretch of trouble: what went wrong, what happened around it, and why.
 export interface Incident {
   id: number;
   started: number;
-  ended: number | null; // null while something in it is still down
+  ended: number | null;
   severity: Notification['severity'];
   title: string;
   cause: IncidentCause | null;
@@ -356,7 +330,7 @@ export interface Incident {
   peaks: { cpu: number | null; mem: number | null; disk: number | null };
   feedback: IncidentFeedback | null;
   notice: IncidentNotice | null;
-  draft: IncidentNotice | null; // a notice worded from it, when something on the status page was affected
+  draft: IncidentNotice | null;
 }
 
 export interface IncidentsResponse {
@@ -364,7 +338,6 @@ export interface IncidentsResponse {
   days: number;
 }
 
-// CheckResult is one run of a check (POST /api/checks/test).
 export interface CheckResult {
   up: boolean;
   latency_ms: number | null;
@@ -378,8 +351,6 @@ export interface ChecksResponse {
 
 export type SettingKind = 'bool' | 'int' | 'number' | 'text' | 'secret' | 'list';
 
-// SettingField is one setting: secrets report only whether they are set; startup settings
-// come from the environment and are read-only here.
 export interface SettingField {
   key: string;
   group: string;
@@ -392,14 +363,13 @@ export interface SettingField {
   max?: number;
   options?: string[];
   startup?: boolean;
-  live?: boolean; // applies on the next cycle, without a restart
-  advanced?: boolean; // a tuning knob, folded away by default
+  live?: boolean;
+  advanced?: boolean;
   value: string;
   set: boolean;
   source: 'dashboard' | 'environment' | 'default';
 }
 
-// AlertTestResult is one channel's answer to a test alert.
 export interface AlertTestResult {
   channel: string;
   ok: boolean;
@@ -410,8 +380,6 @@ export interface SettingsResponse {
   groups: { name: string; fields: SettingField[] }[];
 }
 
-// HistoryPoint is one check, or a time bucket of checks on long ranges: latency_ms is then
-// the mean of successful checks and fails counts the failures it stands for.
 export interface HistoryPoint {
   ts: number;
   up: boolean;
@@ -433,18 +401,15 @@ export interface PublicService {
   uptime_30d: number | null;
   uptime_90d?: number | null;
   recent: Beat[];
-  days?: PublicDay[]; // the last 90 days, oldest first; empty when the design hides history
+  days?: PublicDay[];
 }
 
-// PublicDay is one day of a check on the status page: the share of checks it passed (null without
-// any) and about how long it was down.
 export interface PublicDay {
-  t: number; // local midnight
+  t: number;
   uptime: number | null;
   down_s: number;
 }
 
-// PublicStatus is the public status page (GET /api/status): only what its design shows.
 export interface PublicStatus {
   title: string;
   overall: 'operational' | 'degraded' | 'outage';
@@ -456,14 +421,13 @@ export interface PublicStatus {
   announcement?: { text: string; tone: 'info' | 'warning' | 'crit' };
   groups?: { name: string; services: PublicService[] }[];
   services: PublicService[];
-  css?: string; // the owner's own styles
-  header_html?: string; // the owner's HTML above the title, cleaned before it is shown
-  footer_html?: string; // and above the footer
+  css?: string;
+  header_html?: string;
+  footer_html?: string;
   maintenance?: { title: string; note?: string; start: number; end: number; on: boolean; covers: string[]; all: boolean }[];
-  incidents?: IncidentNotice[]; // the notices the owner published
+  incidents?: IncidentNotice[];
 }
 
-// StatusDesign is how the public status page looks, edited in the dashboard.
 export interface StatusDesign {
   title: string;
   description: string;
@@ -483,35 +447,31 @@ export interface StatusDesignResponse {
   designed: boolean;
   design: StatusDesign;
   checks: string[];
-  days?: Record<string, PublicDay[]>; // each check's days, for the preview
+  days?: Record<string, PublicDay[]>;
 }
 
 export interface AppConfig {
   auth_required: boolean;
-  authorized: boolean; // signed in
-  // The signed-in account (the admin, or a read-only viewer); not configured on a fresh install.
+  authorized: boolean;
   account?: { configured: boolean; username?: string; role?: 'admin' | 'viewer'; service?: string; two_factor?: boolean; recovery_left?: number };
   status_page_enabled: boolean;
   status_page_title: string;
-  status_page_domain?: string; // its own domain, where it is the whole site
-  status_page_path?: string; // where it is on the dashboard's address, besides /status
+  status_page_domain?: string;
+  status_page_path?: string;
   plex_enabled?: boolean;
   qbittorrent_enabled?: boolean;
-  needs_setup?: boolean; // no alert channel or no uptime check yet
-  hidden?: string[]; // dashboard sections turned off (DASHBOARD_HIDDEN)
-  appearance?: Appearance; // how the dashboard looks; without a sign-in, no CSS
+  needs_setup?: boolean;
+  hidden?: string[];
+  appearance?: Appearance;
   version?: string;
-  // The server's time zone, which weekly maintenance and quiet hours follow: an IANA name (or
-  // "UTC+01:00" where it has none) and its offset from UTC now, in seconds east.
   time_zone?: { name: string; offset: number };
 }
 
-// Appearance is the dashboard's look, chosen under Settings → Appearance.
 export interface Appearance {
   style: 'matrix' | 'cards';
-  charts: '' | 'dots' | 'lines'; // empty follows the style
+  charts: '' | 'dots' | 'lines';
   density: 'comfortable' | 'compact';
-  css: string; // the owner's own, over the style
+  css: string;
 }
 
 export type PlexDecision = 'direct play' | 'direct stream' | 'transcode';
@@ -532,8 +492,8 @@ export interface PlexStream {
   audio_decision?: string;
   hw_transcode: boolean;
   throttled: boolean;
-  reason?: string; // why Plex converts it
-  fix?: string; // what would let it play as it is
+  reason?: string;
+  fix?: string;
   speed?: number;
   quality: string;
   bitrate_kbps: number;
@@ -543,12 +503,12 @@ export interface PlexStream {
   progress: number;
   started_at: number;
   address?: string;
-  source?: PlexFormat; // the file as it is
-  output?: PlexFormat; // what the player is sent, when Plex converts or repackages it
-  audio_track?: string; // "English (TRUEHD 7.1)"
+  source?: PlexFormat;
+  output?: PlexFormat;
+  audio_track?: string;
   subtitle_track?: string;
-  subtitle_decision?: string; // burn, transcode, copy
-  hw_decode?: string; // the hardware decoding a transcode; none is the CPU
+  subtitle_decision?: string;
+  hw_decode?: string;
   hw_encode?: string;
   peak_kbps?: number;
 }
@@ -590,7 +550,7 @@ export interface PlexPlay {
   local?: boolean;
   duration_ms?: number;
   reason?: string;
-  last?: PlexStream; // the stream as last seen playing
+  last?: PlexStream;
 }
 
 export interface PlexState {
@@ -621,7 +581,6 @@ export interface PlexResponse {
 
 export type UpdateKind = 'system' | 'snap' | 'apt' | 'arr' | 'git' | 'release';
 
-// UpdateSpec is one thing to keep updated (backend/internal/updates.Spec); only its kind's fields matter.
 export interface UpdateSpec {
   id: string;
   name: string;
@@ -632,7 +591,7 @@ export interface UpdateSpec {
   restart?: boolean;
   package?: string;
   url?: string;
-  api_key?: string; // write-only: sent to set it, never returned
+  api_key?: string;
   config_file?: string;
   dir?: string;
   repo?: string;
@@ -649,7 +608,6 @@ export interface UpdateRun {
   ok: boolean;
   auto: boolean;
   detail?: string;
-  // log is the end of what the update did and printed.
   log?: string[];
 }
 
@@ -664,8 +622,6 @@ export interface UpdateTarget extends UpdateSpec {
   api_key_set?: boolean;
   can_update: boolean;
   busy?: 'checking' | 'updating' | 'queued';
-  // live is what the update under way has done so far: each command, what it prints, and the steps.
-  // live.now is the machine's clock as it answered, which started is on.
   live?: { started: number; lines: string[]; now?: number };
 }
 
@@ -678,15 +634,10 @@ export interface UpdatesResponse {
   checking: boolean;
   last_check: number;
   targets: UpdateTarget[];
-  // An agent server's answer also says whether it announces updates, and its own clock, since its
-  // window is on that clock (the main endpoint may leave both out).
   notify?: boolean;
   time_zone?: { name: string; offset: number };
 }
 
-// UpdateSettings is what an agent server keeps for itself, there being no Settings page for it:
-// whether it checks, how often (seconds), its window in minutes after its own midnight, and
-// whether its updates are announced.
 export interface UpdateSettings {
   enabled: boolean;
   interval: number;
@@ -694,8 +645,6 @@ export interface UpdateSettings {
   notify: boolean;
 }
 
-// HostUpdatesSummary is one agent server's updates as the main Nightjar last polled them: how many
-// wait, what is updating now, and why the last poll failed (an old agent, say).
 export interface HostUpdatesSummary {
   id: string;
   name: string;
@@ -705,17 +654,16 @@ export interface HostUpdatesSummary {
   error: string;
 }
 
-// qBittorrent, as the monitoring loop last saw it (backend/internal/qbittorrent.View).
 export interface QBTorrent {
   hash: string;
   name: string;
   size: number;
-  progress: number; // 0..1
-  state: string; // lower-cased qBittorrent state, e.g. "stalleddl"
+  progress: number;
+  state: string;
   dlspeed: number;
   upspeed: number;
   ratio: number;
-  eta: number; // seconds; 8640000 means unknown
+  eta: number;
   num_seeds: number;
   num_leechs: number;
   added_on: number;
@@ -757,7 +705,6 @@ export interface QBResponse {
   qbittorrent?: QBState;
 }
 
-// SaveResult says whether saved settings apply at once or restart the monitor (and for which keys).
 export interface SaveResult {
   restarting: boolean;
   applied?: boolean;
@@ -766,7 +713,6 @@ export interface SaveResult {
 
 export type TestTarget = 'plex' | 'qbittorrent' | 'alerts';
 
-// ConnectionTest is the result of trying settings before saving them.
 export interface ConnectionTest {
   ok: boolean;
   detail?: string;
@@ -779,7 +725,6 @@ export interface CheckSuggestion {
   target: string;
 }
 
-// SetupStatus is what is set up, and what the monitor found on its machine (GET /api/setup).
 export interface SetupStatus {
   alerts: { configured: boolean; channels: string[] | null; webhook_set: boolean };
   plex: { enabled: boolean; url: string; token_set: boolean; detected: { running: boolean; url: string; version?: string; token_found: boolean } };
@@ -795,24 +740,22 @@ export interface SetupStatus {
   updates: { enabled: boolean; targets: number; window: string };
 }
 
-// Unit is one systemd service (GET /api/units).
-// Finding is one problem read out of the logs: what it is, what it means, and what to do.
 export interface Finding {
   id: string;
   title: string;
   explain: string;
   fix?: string;
   severity: 'critical' | 'warning';
-  line?: string; // the latest log line that shows it
+  line?: string;
   count: number;
-  known: boolean; // a recognised cause, or a repeated error grouped by its shape
+  known: boolean;
 }
 
 export interface Unit {
   name: string;
   description: string;
-  active: string; // active, failed, activating, deactivating, inactive
-  sub: string; // running, exited, auto-restart, dead…
+  active: string;
+  sub: string;
   enabled?: string;
   result?: string;
   exit_status?: number;
@@ -825,13 +768,12 @@ export interface Unit {
 
 export interface UnitsResponse {
   enabled: boolean;
-  self?: string; // the monitor's own unit, which the dashboard will not stop
+  self?: string;
   units: Unit[];
 }
 
 export type UnitAction = 'start' | 'stop' | 'restart';
 
-// Drive is one disk's SMART reading and verdict (GET /api/drives).
 export interface Drive {
   device: string;
   type: string;
@@ -848,6 +790,7 @@ export interface Drive {
   crc_errors?: number;
   critical_warning?: number;
   percent_used?: number;
+  bytes_written?: number;
   available_spare?: number;
   media_errors?: number;
   asleep: boolean;
@@ -855,6 +798,7 @@ export interface Drive {
   error?: string;
   health: 'good' | 'warning' | 'failing' | 'unknown';
   problems?: string[] | null;
+  notes?: string[] | null;
 }
 
 export interface DrivesResponse {
@@ -864,7 +808,6 @@ export interface DrivesResponse {
   limits?: { hdd: number; ssd: number };
 }
 
-// The live network meter (GET /api/network), sampled each second while the page is open.
 export interface NetInterface {
   name: string;
   up: boolean;
@@ -900,7 +843,7 @@ export interface NetTalker {
   connections: number;
   rx_bps: number;
   tx_bps: number;
-  source?: string; // "tcp", or "qbittorrent" when its own API supplied the numbers
+  source?: string;
 }
 
 export interface NetHost {
@@ -923,10 +866,8 @@ export interface NetworkView {
 export interface NetworkResponse {
   enabled: boolean;
   network?: NetworkView;
-  history?: Sample[]; // the loop's half hour of samples, all interfaces
+  history?: Sample[];
 }
-
-// ---------- notifications ----------
 
 export type Severity = 'critical' | 'warning' | 'ok' | 'info';
 export type NotificationStatus = 'sent' | 'failed' | 'held' | 'digest' | 'muted' | 'kept' | 'throttled' | 'maintenance';
@@ -940,16 +881,16 @@ export interface Notification {
   title: string;
   body: string;
   fields: { name: string; value: string }[];
-  subject?: string; // "check:Plex", "unit:sonarr.service", "drive:S4EV…"
+  subject?: string;
   status: NotificationStatus;
-  channels: string[]; // delivered to, or held for
+  channels: string[];
   error?: string;
   read: boolean;
 }
 
 export interface NotificationCounts {
   unread: number;
-  alerts: number; // unread warnings and criticals
+  alerts: number;
   worst?: Severity;
   latest: number;
 }
@@ -958,7 +899,7 @@ export interface NotificationsResponse {
   items: Notification[];
   total: number;
   counts: NotificationCounts;
-  kept: boolean; // false when the database is unavailable
+  kept: boolean;
 }
 
 export interface Mute {
@@ -976,12 +917,12 @@ export interface NotificationSummary {
 
 export interface QuietHours {
   enabled: boolean;
-  start: string; // "23:00"
+  start: string;
   end: string;
-  critical: boolean; // let critical alerts through
+  critical: boolean;
 }
 
-export type AlertRules = Record<string, Record<string, AlertLevel>>; // area → channel → level
+export type AlertRules = Record<string, Record<string, AlertLevel>>;
 
 export interface NotificationRules {
   areas: { id: string; label: string }[];
@@ -1002,13 +943,11 @@ export interface NotificationQuery {
   before?: number;
 }
 
-// ---------- the monitor's own log ----------
-
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface LogEntry {
   seq: number;
-  time: number; // unix milliseconds
+  time: number;
   level: LogLevel;
   component?: string;
   message: string;
@@ -1019,13 +958,11 @@ export interface LogsResponse {
   entries: LogEntry[];
   latest: number;
   components: string[];
-  level: string; // LOG_LEVEL
+  level: string;
   file: string;
   kept: number;
   findings?: Finding[];
 }
-
-// ---------- app store ----------
 
 export interface StoreApp {
   id: string;
@@ -1033,7 +970,7 @@ export interface StoreApp {
   category: string;
   summary: string;
   homepage: string;
-  port: number; // 0: no web interface
+  port: number;
   sign_in?: string;
   color: string;
   installed: boolean;
@@ -1059,14 +996,12 @@ export interface AppJob {
 export interface AppsResponse {
   apps: StoreApp[];
   job: AppJob | null;
-  user: string; // the account store apps run as
+  user: string;
 }
 
-// RemoteReadings are what an agent on another server reports (backend/internal/agent).
 export interface RemoteReadings {
   version: number;
   agent: string;
-  // attacks is the agent's own watch for attacks on its server (agents from this version on).
   attacks?: AttackView;
   time: number;
   system: HostInfo & { boot_time: number };
@@ -1081,9 +1016,21 @@ export interface RemoteReadings {
   disk_io: { read_per_sec: number; write_per_sec: number };
   drives: Drive[];
   drives_error?: string;
+  started?: number;
+  restarted?: { at: number; reason: string };
+  vnc?: boolean;
+  vnc_ports?: number[];
 }
 
-// HostPoint is one poll; null while the server was offline. Agents fill cpu, mem and temp; checks fill latency.
+export interface HostRecovery {
+  state: 'recovering' | 'restarted' | 'reinstalled' | 'unreachable' | 'failed';
+  detail?: string;
+  at?: number;
+  attempts: number;
+  next?: number;
+  log?: string[];
+}
+
 export interface HostPoint {
   t: number;
   cpu: number | null;
@@ -1091,24 +1038,17 @@ export interface HostPoint {
   temp: number | null;
 }
 
-// HostBody adds or changes a server (POST /api/hosts, PUT /api/hosts/{id}): its agent's address and
-// token, or with kind "ssh", a server watched through its SSH login alone (renamed with just a name).
 export type HostBody = { kind: 'agent'; name: string; address: string; token: string } | { kind: 'ssh'; name: string; ssh?: HostSSH };
 
-// RemoteHost is another server the dashboard watches (GET /api/hosts).
 export interface RemoteHost {
   id: string;
   name: string;
   address: string;
   added: number;
-  // agent: readings from the agent on it; ssh: just its SSH login, whether its SSH port answers.
   kind: 'agent' | 'ssh';
-  // ssh is how Nightjar logs in to it, when set up; ssh_command logs in the same way by hand.
   ssh?: HostSSH;
   ssh_command?: string;
-  // ssh_check is how the last login with it went.
   ssh_check?: SSHCheck;
-  // update is how keeping its agent on this dashboard's build is going.
   update?: AgentUpdate;
   status: 'waiting' | 'online' | 'offline';
   last_seen?: number;
@@ -1116,10 +1056,9 @@ export interface RemoteHost {
   readings: RemoteReadings | null;
   history: HostPoint[];
   problems: string[];
+  recovery?: HostRecovery;
 }
 
-// HostSSH is a server's SSH login: a key on the monitor's machine (by path), a user and a port. An
-// empty host connects to the server's own address.
 export interface HostSSH {
   host?: string;
   port: number;
@@ -1127,26 +1066,20 @@ export interface HostSSH {
   key: string;
 }
 
-// SSHCheck is how the last login with a server's SSH login went: a test, or any action that worked.
 export interface SSHCheck {
   ok: boolean;
   at: number;
-  // as is who it logged in as, user@hostname, from a test.
   as?: string;
   error?: string;
-  // host_key is the server's host key Nightjar trusts, as a type and fingerprint.
   host_key?: string;
 }
 
-// AgentUpdate: "current", "updating", "updated", "failed", or "manual" for an agent that needs one
-// reinstall before it can update itself.
 export interface AgentUpdate {
   state: 'current' | 'updating' | 'updated' | 'failed' | 'manual';
   detail?: string;
   at?: number;
 }
 
-// SSHKey is a key pair Nightjar can log in with (GET /api/ssh/keys); only its public half is sent.
 export interface SSHKey {
   path: string;
   name: string;
@@ -1154,20 +1087,17 @@ export interface SSHKey {
   fingerprint: string;
   comment?: string;
   public: string;
-  // own is a key Nightjar made, in its own folder.
   own: boolean;
 }
 
 export type SSHAction = 'test' | 'restart-agent' | 'reinstall-agent' | 'reboot';
 
-// LoginTest is how trying a server's SSH login went, right after it was saved.
 export interface LoginTest {
   ok: boolean;
   output?: string;
   error?: string;
 }
 
-// AgentBuild is an agent built into this monitor, to download (GET /api/agent/download?arch=).
 export interface AgentBuild {
   arch: 'amd64' | 'arm64';
   file: string;
@@ -1180,8 +1110,6 @@ export interface HostsResponse {
   agents: AgentBuild[];
 }
 
-// AnalyticsPoint is one bucket of a server's stored minutes (GET /api/analytics): means, peaks, and
-// up, the share of checks it answered. null had no reading.
 export interface AnalyticsPoint {
   t: number;
   up: number;
@@ -1226,7 +1154,7 @@ export interface Outage {
 }
 
 export interface HostAnalytics {
-  id: string; // "local" for this machine
+  id: string;
   name: string;
   kind: 'local' | 'agent';
   status: string;
@@ -1245,7 +1173,6 @@ export interface AnalyticsResponse {
   kept: boolean;
 }
 
-// Plugins are the owner's own checks, cards and alert channels, each a folder with a plugin.json.
 export type PluginProvides = 'check' | 'card' | 'notify';
 
 export interface PluginSetting {
@@ -1281,18 +1208,17 @@ export interface Plugin {
   settings?: PluginSetting[];
   check?: { argument?: string; placeholder?: string };
   dir: string;
-  problem?: string; // why it cannot run
+  problem?: string;
   enabled: boolean;
-  values: Record<string, string>; // settings, without secrets
+  values: Record<string, string>;
   secrets_set: string[];
-  missing?: string[]; // required settings still empty
+  missing?: string[];
   last?: PluginRun;
 }
 
 export interface PluginsResponse {
   dir: string;
   plugins: Plugin[];
-  // restarting: a rescan found the plugins that deliver alerts changed, and Nightjar is restarting to set up their channels.
   restarting?: boolean;
 }
 
@@ -1312,7 +1238,6 @@ export interface PluginChange {
   clear?: string[];
 }
 
-// ActivityEntry is one thing done: on the dashboard, through a Discord button, or by Nightjar.
 export interface ActivityEntry {
   id: number;
   ts: number;
@@ -1323,7 +1248,6 @@ export interface ActivityEntry {
   detail?: string;
 }
 
-// AttackMethod is one way of attacking, as the detector names it.
 export interface AttackMethod {
   id: string;
   name: string;
@@ -1331,8 +1255,6 @@ export interface AttackMethod {
   unit: string;
 }
 
-// AttackFinding is one method seen now: its strength, what counts as an attack, and what is normal
-// here. expected says what running on the machine explains it, so it is not counted.
 export interface AttackFinding {
   method: string;
   value: number;
@@ -1341,19 +1263,15 @@ export interface AttackFinding {
   expected?: string;
 }
 
-// AttackSource is an address taking part; network names a proxy (Cloudflare) carrying many visitors.
 export interface AttackSource {
   address: string;
   established: number;
   syn_recv: number;
   requests: number;
   network?: string;
-  // ssh is an address logged in over SSH, never limited or blocked.
   ssh?: boolean;
 }
 
-// AttackKind is an exact type of flood ("DNS amplification", "Slowloris"), from sampled packet headers
-// and the web log, with its share of the traffic sampled.
 export interface AttackKind {
   id: string;
   name: string;
@@ -1362,7 +1280,6 @@ export interface AttackKind {
   how: string;
 }
 
-// Attack is one attack, from start to end (end 0 while it goes on).
 export interface Attack {
   id: string;
   start: number;
@@ -1374,7 +1291,6 @@ export interface Attack {
   sources: AttackSource[];
 }
 
-// AttackView is the attack watch (GET /api/attacks, and an agent's readings.attacks).
 export interface AttackView {
   attacking: boolean;
   current?: Attack;
@@ -1385,13 +1301,9 @@ export interface AttackView {
   learning: boolean;
   history: Attack[];
   methods?: AttackMethod[];
-  // defense is what is being done about attacks, where the watch defends.
   defense?: AttackDefense;
 }
 
-// AttackDefense is the firewall's answer to an attack: rules suited to it in iptables chains of
-// Nightjar's own, and the addresses it blocked. on is the switch; problem says why it cannot defend
-// here; cannot says what it cannot do about the attack under way.
 export interface AttackDefense {
   on: boolean;
   problem?: string;
@@ -1400,11 +1312,9 @@ export interface AttackDefense {
   blocked: AttackBlock[];
   cannot?: string[];
   error?: string;
-  // web is whether addresses coming through Cloudflare can be blocked in nginx.
   web: boolean;
 }
 
-// AttackBlock is an address cut off until a time, in the firewall or (behind a proxy) in nginx.
 export interface AttackBlock {
   address: string;
   until: number;
@@ -1412,10 +1322,6 @@ export interface AttackBlock {
   where: 'firewall' | 'web';
 }
 
-// FirewallRule is a rule set from the dashboard: allow, block or limit traffic to a port, ports or
-// range (none for all) over tcp, udp or both, from an address or network (none for anyone); for an
-// outgoing rule, to it. Rules are checked in order and the first that matches decides. A limit's rate
-// is for each address: "6/min", "20/sec", "100/hour".
 export interface FirewallRule {
   id: string;
   action: 'allow' | 'block' | 'limit';
@@ -1429,28 +1335,18 @@ export interface FirewallRule {
   added: number;
 }
 
-// FirewallPort is a port something listens on; local ones are open on loopback only. allowed: anyone
-// may reach it whatever the default (a rule allows everyone, or it is kept open).
 export interface FirewallPort {
   port: number;
   proto: 'tcp' | 'udp';
-  // The service holding the port: the program's name, the executable it runs, and the systemd
-  // service it runs in (none outside one).
   program?: string;
   exe?: string;
   unit?: string;
   local?: boolean;
   allowed?: boolean;
-  // blocked: a rule shuts the port for everyone, ahead of anything keeping it open; only are the
-  // addresses rules before that block still let in.
   blocked?: boolean;
   only?: string[];
 }
 
-// FirewallLock pins a port to the service that held it when locked (its executable and systemd service).
-// state: 'held' by that service; 'idle', nothing listens; 'taken', another program (holder) holds it
-// since `since`, and what comes to the port is dropped ahead of every rule, unless watch_only (SSH's
-// port, only watched). A dropped packet's rule is the lock's id.
 export interface FirewallLock {
   id: string;
   port: number;
@@ -1465,8 +1361,6 @@ export interface FirewallLock {
   watch_only?: boolean;
 }
 
-// FirewallDrop is one packet the firewall dropped, from the kernel log: rule is the rule's id, or
-// "default" for incoming traffic no rule allowed.
 export interface FirewallDrop {
   at: number;
   rule: string;
@@ -1477,12 +1371,6 @@ export interface FirewallDrop {
   port?: number;
 }
 
-// FirewallStatus is a machine's firewall (GET /api/firewall, GET /api/hosts/{id}/firewall): which it
-// runs and what its INPUT does by default; what happens here to incoming traffic no rule decides
-// (default: '' leaves it to the machine's firewall, 'drop' drops it, with pending until it is kept);
-// the ports kept open whatever the default; the rules in order and what each caught since `since`;
-// the latest dropped packets; and the machine's own rules. full is false for an agent from before all
-// this, which has rules and open ports only.
 export interface FirewallStatus {
   full?: boolean;
   tool: 'ufw' | 'firewalld' | 'iptables';
@@ -1492,7 +1380,6 @@ export interface FirewallStatus {
   open?: { port: number; what: string }[];
   rules: FirewallRule[];
   listening: FirewallPort[];
-  // locks are the ports pinned to a service; an agent from before them leaves them out.
   locks?: FirewallLock[] | null;
   hits?: Record<string, { packets: number; bytes: number }>;
   since?: number;
@@ -1500,62 +1387,39 @@ export interface FirewallStatus {
   drops_note?: string;
   native?: string;
   problem?: string;
-  // now is the machine's clock as it answered (until, since and drops are on it). skew is how far
-  // ahead of the browser's clock that was, worked out on the page as the answer came in.
   now?: number;
   skew?: number;
-  // dashboard is, for a server's firewall, the address Nightjar reaches it from, as that server sees
-  // it (from AgentFirewall.dashboard): what a rule letting only Nightjar in names.
   dashboard?: string;
 }
 
-// AgentFirewall is what an agent says of its firewall and defense, and the address the dashboard
-// asked from (agents from before it was sent leave it out).
 export interface AgentFirewall {
   firewall: FirewallStatus;
   defense?: AttackDefense;
   dashboard?: string;
 }
 
-// SSHAccess is how a machine's SSH server lets people log in (GET /api/sshd, or a server's through its
-// agent), and the accounts that can. Every change answers with it again.
 export interface SSHAccess {
-  // now is the machine's clock as it answered (pending.until is on it); skew is how far ahead of the
-  // browser's clock that was, worked out on the page as the answer came in.
   now?: number;
   skew?: number;
   ports: number[];
-  // password_login is whether sshd takes passwords now, however that came to be.
   password_login: boolean;
-  // keys_only is Nightjar's own setting turning passwords off being in place.
   keys_only: boolean;
-  // pending is there while keys only waits to be kept: passwords come back by themselves at until
-  // (unix seconds) otherwise.
   pending?: { until: number };
   users: SSHUser[];
-  // problem says why this machine's SSH logins can't be managed from here.
   problem?: string;
 }
 
-// SSHUser is an account that can log in over SSH, and the keys it takes.
 export interface SSHUser {
   name: string;
   keys: number;
   fingerprints?: string[];
 }
 
-// ---------- Tailscale ----------
-
-// TailscaleState is a machine's Tailscale (GET /api/tailscale, or a server's through its agent):
-// whether it is connected and as whom, the other machines on the tailnet, and its settings. Every
-// change answers with it again.
 export interface TailscaleState {
   installed: boolean;
   running: boolean;
-  // backend is tailscaled's state: NeedsLogin, NeedsMachineAuth, Stopped, Starting or Running.
   backend: string;
   logged_in: boolean;
-  // auth_url is where to log in, while tailscaled waits for someone to.
   auth_url?: string;
   version?: string;
   tailnet?: string;
@@ -1564,12 +1428,9 @@ export interface TailscaleState {
   peers: TailscaleNode[];
   health: string[];
   settings: TailscaleSettings;
-  // pending is there while using an exit node or shields up waits to be kept: it goes back by itself
-  // at until (unix seconds, on the machine's clock) otherwise.
   pending?: { until: number; what: string };
   problem?: string;
   now?: number;
-  // skew is how far ahead of the browser's clock the machine's was, worked out as the answer came in.
   skew?: number;
 }
 
@@ -1602,13 +1463,10 @@ export interface TailscaleSettings {
   shields_up: boolean;
   advertise_exit_node: boolean;
   advertise_routes: string[];
-  // exit_node is the ID of the machine carrying this one's internet traffic; '' is none.
   exit_node: string;
   exit_node_allow_lan: boolean;
   hostname: string;
 }
-
-// ---------- status page address ----------
 
 export interface StatusProxyStep {
   name: string;
@@ -1616,14 +1474,13 @@ export interface StatusProxyStep {
   detail?: string;
 }
 
-// StatusProxyState is what is set up in nginx for the status page's domain.
 export interface StatusProxyState {
   nginx: boolean;
   certbot: boolean;
   installed: boolean;
   https: boolean;
   file?: string;
-  site: string; // the server block, for setting it up by hand
+  site: string;
 }
 
 export interface StatusProxyResponse {
@@ -1637,7 +1494,6 @@ export interface StatusProxyResult {
   state: StatusProxyState;
 }
 
-// Viewer is a read-only account the admin made; sessions is how many browsers it is signed in on.
 export interface Viewer {
   username: string;
   created: number;

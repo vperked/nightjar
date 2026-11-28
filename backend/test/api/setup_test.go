@@ -44,7 +44,6 @@ func TestSetupNeverSendsThePlexToken(t *testing.T) {
 		t.Fatalf("plex detected: %v", d)
 	}
 
-	// Saving the marker stores the real token, read on the server.
 	code, _ := m.send(t, http.MethodPut, "/api/settings", `{"values":{"PLEX_TOKEN":"@detected"}}`)
 	if code != http.StatusAccepted || m.store.Settings()["PLEX_TOKEN"] != "super-secret-token" {
 		t.Fatalf("save detected token: %d %v", code, m.store.Settings()["PLEX_TOKEN"] != "")

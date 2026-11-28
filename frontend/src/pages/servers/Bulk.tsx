@@ -7,14 +7,10 @@ import { MUTE_FOR } from '../../components/notifications';
 import { useToast } from '../../components/Toasts';
 import { plural } from '../../format';
 
-// BulkAction is something done to every selected server at once.
 export type BulkAction = SSHAction | 'mute' | 'remove' | 'firewall';
 
-// FirewallBatch is what Firewall… adds to each server: rules said outright, or "only Nightjar reaches
-// the agent", whose address and port each server's own agent says.
 export type FirewallBatch = { kind: 'rules'; title: string; rules: Partial<FirewallRule>[] } | { kind: 'agent'; title: string };
 
-// BULK says what each action is called, which servers it can be done to, and why the rest are left out.
 const BULK: Record<BulkAction, { name: string; done: string; can: (h: RemoteHost) => boolean; skip: string }> = {
   test: { name: 'Test SSH', done: 'Logged in', can: (h) => !!h.ssh, skip: 'no SSH login' },
   'restart-agent': { name: 'Restart agents', done: 'Agent restarted', can: (h) => h.kind === 'agent' && !!h.ssh, skip: 'no agent and SSH login' },
@@ -25,7 +21,6 @@ const BULK: Record<BulkAction, { name: string; done: string; can: (h: RemoteHost
   firewall: { name: 'Firewall', done: 'Rules added', can: (h) => h.kind === 'agent', skip: 'no agent, so no firewall to manage' },
 };
 
-// Outcome is how one server's part of a bulk action went.
 export interface Outcome {
   id: string;
   name: string;
@@ -33,17 +28,14 @@ export interface Outcome {
   text?: string;
 }
 
-// Run is a bulk action under way or done, with each server's outcome.
 export interface Run {
   action: BulkAction;
   title: string;
   outcomes: Outcome[];
 }
 
-// atOnce is how many servers an action works on at the same time.
 const atOnce = 4;
 
-// eachLimited runs fn for every item, at most `limit` at a time.
 async function eachLimited<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
   let next = 0;
   const worker = async () => {
@@ -54,8 +46,6 @@ async function eachLimited<T>(items: T[], limit: number, fn: (item: T) => Promis
 
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? '';
 
-// BulkBar floats at the bottom while servers are selected, with what can be done to all of them.
-// Rebooting, removing and muting ask first.
 export function BulkBar({
   picked,
   busy,
@@ -66,7 +56,6 @@ export function BulkBar({
   picked: RemoteHost[];
   busy: boolean;
   onRun: (action: BulkAction, minutes?: number) => void;
-  // onFirewall opens the panel that picks the rules to add to every selected server.
   onFirewall: () => void;
   onClear: () => void;
 }) {
@@ -160,12 +149,9 @@ export function BulkBar({
   );
 }
 
-// addRules adds a batch to one server's firewall, a rule at a time, and says how it went. A rule already
-// there counts as done; a refusal stops it there, saying how far it got.
 async function addRules(id: string, batch: FirewallBatch): Promise<string> {
   let rules: Partial<FirewallRule>[];
   if (batch.kind === 'agent') {
-    // Each server sees Nightjar from its own side, so its agent says the address and its port.
     const v = await api.hostFirewall(id);
     const port = v.firewall.open?.find((o) => /agent/i.test(o.what))?.port;
     if (!v.dashboard || !port) throw new Error('its agent does not say which address Nightjar asks from; reinstall it from the Servers page');
@@ -190,7 +176,6 @@ async function addRules(id: string, batch: FirewallBatch): Promise<string> {
   return added ? `${plural(added, 'rule')} added` : 'all there already';
 }
 
-// useBulk runs an action on several servers, keeping each one's outcome as it comes in.
 export function useBulk(refresh: () => void) {
   const notify = useToast();
   const { refresh: refreshMutes } = useNotifications();
@@ -204,7 +189,6 @@ export function useBulk(refresh: () => void) {
       action === 'mute' ? (minutes ? `Mute for ${MUTE_FOR.find((m) => m.minutes === minutes)?.label ?? `${minutes} minutes`}` : 'Unmute') : action === 'firewall' && batch ? batch.title : b.name;
     const outcomes: Outcome[] = hosts.map((h) => ({ id: h.id, name: h.name, state: b.can(h) ? 'running' : 'skipped', text: b.can(h) ? undefined : b.skip }));
     setRun({ action, title, outcomes });
-    // final keeps the outcomes here as well, for the summary once all are in.
     const final = new Map(outcomes.map((o) => [o.id, o]));
     const settle = (id: string, o: Partial<Outcome>) => {
       final.set(id, { ...final.get(id)!, ...o });
@@ -246,7 +230,6 @@ export function useBulk(refresh: () => void) {
   return { run, busy, start, dismiss: () => setRun(null) };
 }
 
-// BulkResults shows each server's outcome of the last bulk action, live while it runs.
 export function BulkResults({ run, onDismiss }: { run: Run; onDismiss: () => void }) {
   const running = run.outcomes.filter((o) => o.state === 'running').length;
   const failed = run.outcomes.filter((o) => o.state === 'failed').length;
@@ -279,11 +262,8 @@ export function BulkResults({ run, onDismiss }: { run: Run; onDismiss: () => voi
   );
 }
 
-// FirewallChoice is what Firewall… adds: a Secure preset, only Nightjar on the agent's port, or one rule.
 type FirewallChoice = SecureKind | 'agent' | 'rule';
 
-// BulkFirewall picks the rules to add to every selected server's firewall, then hands them to the bulk
-// run, which adds them server by server and lists how each went.
 export function BulkFirewall({ picked, busy, onRun, onClose }: { picked: RemoteHost[]; busy: boolean; onRun: (batch: FirewallBatch) => void; onClose: () => void }) {
   const servers = picked.filter(BULK.firewall.can);
   const [choice, setChoice] = useState<FirewallChoice>('web');
@@ -296,7 +276,6 @@ export function BulkFirewall({ picked, busy, onRun, onClose }: { picked: RemoteH
     action,
     source: source.trim(),
     port: port.trim(),
-    // The protocol goes only with a port, as the rule form sends it.
     proto: (port.trim() && proto) || undefined,
     rate: action === 'limit' ? `${count}/min` : undefined,
     note: 'added to several servers',

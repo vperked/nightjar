@@ -13,8 +13,6 @@ import (
 	"nightjar/internal/remote"
 )
 
-// A token that crossed the network over plain HTTP is no secret any more, and over HTTPS it is also
-// the agent's key: moving an agent to HTTPS takes a new one.
 func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 	ctx := context.Background()
 	m := newMonitor(t, openDB(t), &alerts{})
@@ -24,7 +22,6 @@ func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The agent, reinstalled for HTTPS with a fresh token.
 	const fresh = "a-fresh-token-made-for-https-0123456789"
 	readings := plain.r
 	secure := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +48,6 @@ func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 	if err != nil || moved.Address != secure.URL || moved.Status != "online" {
 		t.Fatalf("to HTTPS with a new token: %+v %v", moved, err)
 	}
-	// Renaming it later keeps the token, as before.
 	if _, err := m.Update(ctx, st.ID, "Living room NAS", secure.URL, ""); err != nil {
 		t.Fatalf("rename over HTTPS: %v", err)
 	}

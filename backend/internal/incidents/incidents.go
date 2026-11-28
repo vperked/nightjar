@@ -1,8 +1,3 @@
-// Package incidents turns the alert history into incidents: each stretch of trouble, with what
-// happened in the minutes before it and during it, and the likely cause. A tool that only checks
-// from outside can say a service is down; Nightjar also sees the machine it runs on, so it can say
-// why: the kernel ran out of memory, a disk filled, the service behind a check crashed, an update
-// had just gone in.
 package incidents
 
 import (
@@ -17,7 +12,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// Event is one alert in an incident's timeline.
 type Event struct {
 	ID       int64   `json:"id"`
 	TS       float64 `json:"ts"`
@@ -26,32 +20,25 @@ type Event struct {
 	Title    string  `json:"title"`
 	Body     string  `json:"body,omitempty"`
 	Subject  string  `json:"subject,omitempty"`
-	// Role is the event's part: before (the lead-up), problem, recovery, action (Nightjar's own
-	// repairs), or note (anything else that happened meanwhile).
-	Role string `json:"role"`
+	Role     string  `json:"role"`
 }
 
-// Cause is a reason for an incident, with how sure Nightjar is of it.
 type Cause struct {
-	// Kind is memory, disk, hardware, restart, crash, network, change, overload, check or first.
 	Kind       string `json:"kind"`
 	Text       string `json:"text"`
-	Confidence string `json:"confidence"` // likely or possibly
+	Confidence string `json:"confidence"`
 	Event      int64  `json:"event,omitempty"`
-	// Learned is set when the owner's feedback on earlier incidents shaped it.
-	Learned bool `json:"learned,omitempty"`
+	Learned    bool   `json:"learned,omitempty"`
 }
 
-// Affected is one thing that went wrong in an incident.
 type Affected struct {
 	Subject string   `json:"subject"`
 	Label   string   `json:"label"`
-	Kind    string   `json:"kind"` // check, service, drive or other
+	Kind    string   `json:"kind"`
 	Down    float64  `json:"down"`
 	Up      *float64 `json:"up,omitempty"`
 }
 
-// Point is a minute of the machine's readings around an incident.
 type Point struct {
 	TS   float64  `json:"t"`
 	CPU  *float64 `json:"cpu"`
@@ -59,18 +46,16 @@ type Point struct {
 	Disk *float64 `json:"disk"`
 }
 
-// Peaks are the highest readings from just before an incident to its end.
 type Peaks struct {
 	CPU  *float64 `json:"cpu"`
 	Mem  *float64 `json:"mem"`
 	Disk *float64 `json:"disk"`
 }
 
-// Incident is one stretch of trouble.
 type Incident struct {
-	ID       int64      `json:"id"` // its first problem's alert
+	ID       int64      `json:"id"`
 	Started  float64    `json:"started"`
-	Ended    *float64   `json:"ended"` // nil while something in it is still down
+	Ended    *float64   `json:"ended"`
 	Severity string     `json:"severity"`
 	Title    string     `json:"title"`
 	Cause    *Cause     `json:"cause"`
@@ -79,33 +64,22 @@ type Incident struct {
 	Events   []Event    `json:"events"`
 	Series   []Point    `json:"series"`
 	Peaks    Peaks      `json:"peaks"`
-	// What the owner said about it, its notice on the status page, and a draft of one.
-	Feedback *Feedback `json:"feedback"`
-	Notice   *Notice   `json:"notice"`
-	Draft    *Notice   `json:"draft"`
+	Feedback *Feedback  `json:"feedback"`
+	Notice   *Notice    `json:"notice"`
+	Draft    *Notice    `json:"draft"`
 }
 
 const (
-	// Join is how close problems must come to belong to one incident.
-	Join = 15 * 60.0
-	// Lead is how far before an incident its lead-up reaches.
-	Lead = 15 * 60.0
-	// burst is how soon after an incident starts a problem still counts as part of its start.
+	Join  = 15 * 60.0
+	Lead  = 15 * 60.0
 	burst = 120.0
-	// Quiet is how long something may go without a word before it stops counting as down. Many
-	// alerts have no recovery to close them (a drive's warning, a service that kept restarting but
-	// never failed, a check deleted or renamed while down), while a check still down re-alerts at
-	// least every ALERT_MAX_COOLDOWN (an hour by default): one quiet this long is over or forgotten.
 	Quiet = 6 * 3600.0
 )
 
 func problem(n storage.Notification) bool {
-	// Torrents stall all the time, and a repair that failed belongs to its outage; they are notes.
-	// Whatever was raised during planned maintenance was expected.
 	return (n.Severity == "warning" || n.Severity == "critical") && n.Area != "torrents" && role(n) != "action" && n.Status != "maintenance"
 }
 
-// role is a note's part: action for what Nightjar did about it (its repairs), else note.
 func role(n storage.Notification) string {
 	if strings.HasPrefix(n.Title, "Nightjar ") || strings.HasPrefix(n.Title, "Repair of ") {
 		return "action"
@@ -117,7 +91,6 @@ func event(n storage.Notification, role string) Event {
 	return Event{ID: n.ID, TS: n.TS, Area: n.Area, Severity: n.Severity, Title: n.Title, Body: n.Body, Subject: n.Subject, Role: role}
 }
 
-// Label is how a subject reads: "check:plex" is plex, "unit:bazarr.service" is bazarr.
 func Label(subject string) (label, kind string) {
 	kind, name, ok := strings.Cut(subject, ":")
 	if !ok {
@@ -136,16 +109,9 @@ func Label(subject string) (label, kind string) {
 
 var rank = map[string]int{"info": 0, "ok": 0, "warning": 1, "critical": 2}
 
-// Build finds the incidents in notifications (oldest first), reading the machine's minutes in
-// samples, newest incident first. Something not yet recovered at now leaves its incident open,
-// unless nothing has been heard of it for Quiet.
-// What the owner taught it about earlier incidents weighs the causes.
 func Build(notes []storage.Notification, samples []storage.Sample, now float64, learned Learned) []Incident {
 	var out []*Incident
 	var cur *Incident
-	// open is what is still down, and the incident it went down in. It outlives that incident: a
-	// check that stays down past Join keeps its incident open until it recovers (or goes quiet), and
-	// a re-alert about it while it is down belongs to that incident.
 	open := map[string]*Incident{}
 	holds := func(inc *Incident) bool {
 		for _, o := range open {
@@ -157,8 +123,6 @@ func Build(notes []storage.Notification, samples []storage.Sample, now float64, 
 	}
 	last := 0.0
 	used := map[int64]bool{}
-	// seen is each open subject's latest problem, and lastOf each incident's latest problem or
-	// recovery, so a subject gone quiet can be let go and its incident closed where it went quiet.
 	seen := map[string]float64{}
 	lastOf := map[*Incident]float64{}
 	expire := func(at float64) {
@@ -173,7 +137,6 @@ func Build(notes []storage.Notification, samples []storage.Sample, now float64, 
 			}
 			end := lastOf[inc]
 			inc.Ended = &end
-			// Notes it took in only because it looked still down belong to no incident.
 			kept := inc.Events[:0]
 			for _, e := range inc.Events {
 				if e.TS > end+Join {
@@ -192,7 +155,6 @@ func Build(notes []storage.Notification, samples []storage.Sample, now float64, 
 		if holds(cur) {
 			cur.Ended = nil
 		} else if cur.Ended == nil {
-			// Problems with nothing to recover from (a memory warning) end where they were raised.
 			end := last
 			cur.Ended = &end
 		}
@@ -251,7 +213,6 @@ func Build(notes []storage.Notification, samples []storage.Sample, now float64, 
 	result := make([]Incident, 0, len(out))
 	for i := len(out) - 1; i >= 0; i-- {
 		inc := out[i]
-		// The lead-up: what happened shortly before, that no earlier incident holds.
 		var before []Event
 		for _, n := range notes {
 			if n.TS >= inc.Started-Lead && n.TS < inc.Started && !used[n.ID] {
@@ -322,8 +283,6 @@ func title(inc *Incident) string {
 	return fmt.Sprintf("%s, %s and %d more", a[0].Label, a[1].Label, len(a)-2)
 }
 
-// around is the machine's minutes from half an hour before start to ten minutes after end, at
-// most 240 of them, and the peaks from ten minutes before start to end.
 func around(samples []storage.Sample, start, end float64) ([]Point, Peaks) {
 	var pts []Point
 	var pk Peaks
@@ -358,13 +317,12 @@ func around(samples []storage.Sample, start, end float64) ([]Point, Peaks) {
 }
 
 var (
-	oomRE      = regexp.MustCompile(`(?i)out of memory|oom[- ]kill|killed process`)
-	oomProcRE  = regexp.MustCompile(`(?i)killed process \d+ \(([^)]+)\)|oom[- ]kill(?:er|ed)?[^a-z]+(?:process\s+)?([a-z0-9_.-]{2,})`)
-	hardwareRE = regexp.MustCompile(`(?i)hardware error|machine check|\bmce\b|i/o error|drive failing|smart.*fail`)
-	restartRE  = regexp.MustCompile(`(?i)unexpected(ly)? reboot|rebooted|kernel panic|froze|frozen|stopped responding`)
-	diskFullRE = regexp.MustCompile(`(?i)\bfull\b|no space left|out of space`)
-	changeRE   = regexp.MustCompile(`(?i)\b(updated|installed|upgraded|removed|restarted|reinstalled)\b`)
-	// A container check's own words when it goes down (docker.Client.Check).
+	oomRE           = regexp.MustCompile(`(?i)out of memory|oom[- ]kill|killed process`)
+	oomProcRE       = regexp.MustCompile(`(?i)killed process \d+ \(([^)]+)\)|oom[- ]kill(?:er|ed)?[^a-z]+(?:process\s+)?([a-z0-9_.-]{2,})`)
+	hardwareRE      = regexp.MustCompile(`(?i)hardware error|machine check|\bmce\b|i/o error|drive failing|smart.*fail`)
+	restartRE       = regexp.MustCompile(`(?i)unexpected(ly)? reboot|rebooted|kernel panic|froze|frozen|stopped responding`)
+	diskFullRE      = regexp.MustCompile(`(?i)\bfull\b|no space left|out of space`)
+	changeRE        = regexp.MustCompile(`(?i)\b(updated|installed|upgraded|removed|restarted|reinstalled)\b`)
 	containerDownRE = regexp.MustCompile(`(?i)^container (\S+) (stopped[^:]*(?:: .*)?|keeps restarting[^.]*|is unhealthy[^.]*|restarted \d+ times[^.]*|does not exist)`)
 	networkRE       = regexp.MustCompile(`(?i)no route to host|network is unreachable|i/o timeout|timed out|no such host|temporary failure in name resolution`)
 )
@@ -377,8 +335,6 @@ func ago(seconds float64) string {
 	return fmt.Sprintf("%d minutes", m)
 }
 
-// related reports whether a systemd service and a check are likely the same program: "plexmediaserver"
-// runs the check "plex", "sonarr" the check "sonarr-api".
 func related(unit, check string) bool {
 	u, c := strings.ToLower(unit), strings.ToLower(check)
 	if len(u) < 3 || len(c) < 3 {
@@ -387,9 +343,7 @@ func related(unit, check string) bool {
 	return strings.Contains(u, c) || strings.Contains(c, u)
 }
 
-// explain ranks the likely causes of an incident that began at start, strongest first.
 func explain(events []Event, hit []Affected, samples []storage.Sample, start float64, learned Learned) []Cause {
-	// The start: the lead-up, and the first two minutes of the incident.
 	var window []Event
 	var first *Event
 	for i, e := range events {
@@ -418,7 +372,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		}
 		found = append(found, candidate{weight, Cause{Kind: kind, Text: text, Confidence: confidence, Event: ev}})
 	}
-	// down lists the checks that went down, for "... took plex down with it".
 	down := func() string {
 		switch len(checks) {
 		case 0:
@@ -455,7 +408,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		}
 	}
 
-	// The machine's own readings in the ten minutes before.
 	var mem, disk, cpu *float64
 	for _, s := range samples {
 		if s.TS >= start-600 && s.TS <= start+60 {
@@ -481,7 +433,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		add(78, "disk", "likely", with(fmt.Sprintf("The disk was %.0f%% full just before", *disk)), 0)
 	}
 
-	// A service crashing, especially the one behind a check that went down.
 	for _, e := range window {
 		if e.Area != "services" || e.Role != "problem" || !strings.HasPrefix(e.Subject, "unit:") {
 			continue
@@ -494,7 +445,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		}
 	}
 
-	// A container check that went down, taking a check of the same program with it.
 	for _, e := range window {
 		m := containerDownRE.FindStringSubmatch(e.Body)
 		if e.Area != "uptime" || e.Role != "problem" || m == nil {
@@ -511,7 +461,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		}
 	}
 
-	// Many checks failing together point away from any one of them.
 	var together []string
 	for _, e := range events {
 		if e.Role == "problem" && e.Area == "uptime" && e.TS <= start+burst && !slices.Contains(together, e.Subject) {
@@ -524,7 +473,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		add(60, "network", "possibly", "Checks timed out together, which points at the network", first.ID)
 	}
 
-	// A change made shortly before.
 	for i := len(window) - 1; i >= 0; i-- {
 		e := window[i]
 		if e.Role == "before" && (e.Severity == "ok" || e.Severity == "info") && (e.Area == "updates" || changeRE.MatchString(e.Title)) {
@@ -543,7 +491,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		}
 	}
 
-	// A service failing on its own, with nothing above to blame.
 	for _, e := range window {
 		if e.Area == "services" && e.Role == "problem" && strings.HasPrefix(e.Subject, "unit:") {
 			unit, _ := Label(e.Subject)
@@ -562,9 +509,6 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 		add(10, "first", "possibly", first.Title+" came first", first.ID)
 	}
 
-	// What the owner said about earlier incidents of the same things: a cause they confirmed counts
-	// for more, one they rejected for less, and a cause they keep naming is offered even without
-	// other signs this time.
 	if len(learned) > 0 {
 		score := func(kind string) int {
 			n := 0
@@ -601,10 +545,7 @@ func explain(events []Event, hit []Affected, samples []storage.Sample, start flo
 	return out
 }
 
-// Explain gives the likely cause of a problem being raised now, from the alerts of the last
-// minutes, before the alert itself is stored: for "Why" in the alert.
 func Explain(notes []storage.Notification, samples []storage.Sample, now storage.Notification, learned Learned) *Cause {
-	// The alert is not stored yet; an ID no stored one has tells it apart.
 	now.ID = -1
 	all := append(slices.Clone(notes), now)
 	incs := Build(all, samples, now.TS, learned)
@@ -612,7 +553,6 @@ func Explain(notes []storage.Notification, samples []storage.Sample, now storage
 		if !slices.ContainsFunc(inc.Events, func(e Event) bool { return e.ID == now.ID && e.TS == now.TS && e.Role == "problem" }) {
 			continue
 		}
-		// Only a cause beyond the alert itself says anything new.
 		if inc.Cause != nil && inc.Cause.Kind != "first" && inc.Cause.Event != now.ID {
 			return inc.Cause
 		}

@@ -5,15 +5,11 @@ import { useConfig } from '../api/ConfigContext';
 import { reducedMotion } from '../motion';
 import { useCopy } from '../clipboard';
 
-// The admin account: the first-run screen that creates it and the sign-in screen. The Settings
-// sections that change passwords and viewers are in AccountSettings, loaded with the page they are on.
-
 export const MIN_PASSWORD = 10;
 
 export function Password({ label, value, onChange, autoComplete, autoFocus }: { label: string; value: string; onChange: (v: string) => void; autoComplete: string; autoFocus?: boolean }) {
   const [shown, setShown] = useState(false);
   const id = useId();
-  // The show button sits outside the label, so the field's name stays just the label.
   return (
     <div className="auth-field">
       <label htmlFor={id}>{label}</label>
@@ -27,8 +23,6 @@ export function Password({ label, value, onChange, autoComplete, autoFocus }: { 
   );
 }
 
-// The night sky behind the sign-in card: stars scattered the same way on every visit (a fixed seed),
-// each twinkling in its own time, as x and y in percent, a size in px and a delay and period in s.
 const STARS = (() => {
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -47,8 +41,6 @@ function NightSky() {
   );
 }
 
-// help is where "Help with this" leads, or with helpNote, a sentence of its own around the link.
-// Each time shake changes to a new truthy value (a failed try), the card shakes its head.
 function AuthCard({
   title,
   intro,
@@ -98,10 +90,8 @@ function AuthCard({
   );
 }
 
-// sentence turns a server message ("wrong username or password") into one to show.
 export const sentence = (msg: string) => msg.charAt(0).toUpperCase() + msg.slice(1).replace(/\.?$/, '.');
 
-// problemsWith says what is wrong with a new password before the server is asked.
 export function problemsWith(password: string, confirm: string, username = ''): string {
   if (password.length > 0 && password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
   if (username && password.toLowerCase() === username.toLowerCase()) return 'The password cannot be the username.';
@@ -109,7 +99,6 @@ export function problemsWith(password: string, confirm: string, username = ''): 
   return '';
 }
 
-// CreateAdmin is the first screen of a new install: nothing else works until the account exists.
 export function CreateAdmin({ onDone }: { onDone: () => void }) {
   const config = useConfig();
   const [username, setUsername] = useState('admin');
@@ -118,7 +107,6 @@ export function CreateAdmin({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // On plain http, as a first visit often is, the command is selected and the button says to press Ctrl+C.
   const commandRef = useRef<HTMLElement>(null);
   const command = `journalctl -u ${config?.account?.service || 'nightjar'} | grep setup_code | tail -1`;
   const copy = useCopy(command, commandRef);
@@ -186,7 +174,6 @@ export function SignIn({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [forgot, setForgot] = useState(false);
-  // With two-factor sign-in on, the password is followed by a code from the authenticator.
   const [askCode, setAskCode] = useState(false);
   const [code, setCode] = useState('');
   const [fails, setFails] = useState(0);

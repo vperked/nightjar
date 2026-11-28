@@ -3,10 +3,6 @@ import { useNavigate } from 'react-router';
 import { useConfig } from '../api/ConfigContext';
 import { useMenu } from '../hooks/useMenu';
 
-// AccountMenu gathers the header's occasional controls behind one button: who is signed in, the
-// theme, the monitor's log, the public status page and signing out. It works as a menu from the
-// keyboard too (useMenu): arrows between items, Escape back to the button.
-
 const UserIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="12" cy="8.5" r="3.5" />
@@ -27,7 +23,6 @@ const HELP = 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.2a2.6 2.6 0 0 1 5 .8c0 
 const USER = 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20a8 8 0 0 1 16 0';
 const EXIT = 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10';
 
-// Items are reached with the arrow keys, not Tab, as in any menu.
 function Item({ children, onClick, href }: { children: ReactNode; onClick?: () => void; href?: string }) {
   if (href)
     return (
@@ -65,7 +60,6 @@ export function AccountMenu({ theme, onToggleTheme, onSignOut }: { theme: 'light
     };
   }, [open]);
 
-  // Choosing an item closes the menu back onto its button, then does what it says.
   const run = (fn: () => void) => () => {
     keys.done();
     fn();

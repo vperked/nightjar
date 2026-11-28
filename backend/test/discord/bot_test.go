@@ -43,7 +43,6 @@ func TestBot(t *testing.T) {
 		return "Checking plex again now.", nil
 	}
 
-	// An alert goes to the channel as the bot, with its buttons.
 	if !bot.SendAbout("check:plex", "plex is down", "timed out", discord.Critical, nil, "Uptime") {
 		t.Fatal(bot.LastError())
 	}
@@ -89,7 +88,6 @@ func TestBot(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("not acted on")
 	}
-	// The outcome replaces the "thinking" reply.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		mu.Lock()
@@ -100,7 +98,6 @@ func TestBot(t *testing.T) {
 			if !strings.Contains(last, "PATCH /webhooks/app/itok/messages/@original") || !strings.Contains(last, "Checking plex again now.") {
 				t.Fatalf("follow-up: %s", last)
 			}
-			// The same signed click sent again does nothing, and so does one signed long ago.
 			if rec := click(allowed, true); !strings.Contains(rec.Body.String(), "already handled") {
 				t.Fatalf("a replayed click: %s", rec.Body)
 			}

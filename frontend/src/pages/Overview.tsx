@@ -21,20 +21,15 @@ import { HealthSummary, ServiceProblems } from './overview/Health';
 
 const pct = (v: number) => `${Math.round(v)}%`;
 
-// Gauge is a tile's fill as a block of dots (or a row of segments, drawn as lines), for a reading
-// that changes too slowly to chart.
 function Gauge({ percent }: { percent: number }) {
   const v = Math.min(100, Math.max(0, percent));
   return (
     <div className={`readout-gauge ${percent >= 90 ? 'crit' : percent >= 75 ? 'warn' : ''}`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} aria-label="Used">
-      {/* The stylesheet rounds the fill to whole columns of dots, or segments. */}
       <span style={{ ['--v' as string]: v }} />
     </div>
   );
 }
 
-// Hovering a card's sparkline scrubs through it: the headline shows the value at that moment and
-// the line below says when, instead of a tooltip covering the card.
 export function Readout({
   label,
   value,
@@ -53,7 +48,6 @@ export function Readout({
   gauge?: boolean;
 }) {
   const [scrub, setScrub] = useState<Scrub | null>(null);
-  // Kept while scrubbing, so the chart is not worked out again at every move of the pointer.
   const series = useMemo(() => [{ label, color, points }], [label, color, points]);
   const v = scrub?.values[0];
   return (
@@ -96,7 +90,6 @@ function NetworkReadout({ stats, rx, tx }: { stats: Stats; rx: Point[]; tx: Poin
         {scrub ? (
           <span className="readout-sub">at {scrub.time}</span>
         ) : charts === 'dots' ? (
-          // In grows up from the middle of the chart and out grows down.
           <span className="legend">
             <span>↑ in</span>
             <span>↓ out</span>
@@ -141,7 +134,6 @@ function ServicesSection() {
     );
   }
   const list = data.services;
-  // Counted as the health badge counts: paused checks are not watched, and only down is not up.
   const watched = list.filter((s) => s.status !== 'paused');
   const up = watched.filter((s) => s.status !== 'down').length;
   return (
@@ -245,7 +237,6 @@ function Body({ stats }: { stats: Stats }) {
   const h = stats.history ?? [];
   const s = stats.system;
   const cores = stats.cpu.per_core ?? [];
-  // Shared by the summary, the attention card and the drives card.
   const { data: units } = usePoll(api.units, 30000);
   const { data: drives } = usePoll(api.drives, 60000);
   const shown = useShown();
@@ -388,10 +379,8 @@ function Fan({ label, rpm }: { label: string; rpm: number }) {
   );
 }
 
-// maxSamples matches the backend's half hour of samples.
 const maxSamples = 360;
 
-// useStats polls /api/stats, asking only for history newer than what it already has.
 function useStats() {
   const history = useRef<Sample[]>([]);
   const fetchStats = useCallback(async () => {

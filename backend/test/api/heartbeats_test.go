@@ -23,7 +23,6 @@ func TestHeartbeatPingsAndIncidents(t *testing.T) {
 		b, _ := io.ReadAll(rec.Body)
 		return rec.Code, string(b)
 	}
-	// No sign-in: the token is the credential.
 	if code, text := ping("/ping/"+token+"/start", ""); code != http.StatusOK || text != "OK\n" {
 		t.Fatalf("start: %d %q", code, text)
 	}
@@ -40,7 +39,6 @@ func TestHeartbeatPingsAndIncidents(t *testing.T) {
 		t.Fatalf("unknown kind: %d", code)
 	}
 
-	// The check's repairs and the incidents need a sign-in.
 	if code, body := m.send(t, http.MethodGet, "/api/repairs?check=backup", ""); code != http.StatusOK || len(body["repairs"].([]any)) != 0 {
 		t.Fatalf("repairs: %d %v", code, body)
 	}

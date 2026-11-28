@@ -36,11 +36,8 @@ func TestWeek(t *testing.T) {
 		{Started: at(2, 20), Ended: at(2, 20) + 2*hour, User: "sam", Kind: "movie", Title: "Heat", Decision: plex.DirectPlay, Local: true, DurationMS: 10200000},
 		{Started: at(2, 21), Ended: at(2, 21) + hour, User: "alex", Kind: "episode", Title: "Severance", Decision: plex.Transcode, DurationMS: 3300000},
 		{Started: at(2, 21) + 600, Ended: at(2, 21) + 1800, User: "kim", Kind: "episode", Title: "Severance", Decision: plex.DirectPlay},
-		// Left paused all night: counts no more than the episode's length.
 		{Started: at(1, 22), Ended: at(1, 22) + 10*hour, User: "sam", Kind: "episode", Title: "Severance", Decision: plex.DirectPlay, Local: true, DurationMS: 3000000},
-		// Too short to count.
 		{Started: at(1, 12), Ended: at(1, 12) + 20, User: "sam", Title: "Trailer"},
-		// Before the week.
 		{Started: at(9, 20), Ended: at(9, 21), User: "sam", Title: "Old"},
 	} {
 		store.AddPlexPlay(p)
@@ -49,19 +46,17 @@ func TestWeek(t *testing.T) {
 		libs:   []plex.Library{{Key: "1", Title: "TV", Type: "show", Count: 40, ChildCount: 812, ChildLabel: "episodes"}, {Key: "2", Title: "Movies", Type: "movie", Count: 352}},
 		viewed: []plex.Viewed{{User: "sam", Title: "Heat", Kind: "movie"}, {User: "alex", Title: "The Pilot", Show: "Severance", Kind: "episode"}, {User: "kim", Title: "Hello", Show: "Severance", Kind: "episode"}},
 	}
-	// A week ago the libraries were smaller.
 	plexstats.RecordLibraries(store, []plex.Library{{Key: "1", Title: "TV", Type: "show", Count: 40, ChildCount: 798, ChildLabel: "episodes"}, {Key: "2", Title: "Movies", Type: "movie", Count: 350}}, now.AddDate(0, 0, -7))
 	m := plex.NewMonitor(src, 10, 1)
 	m.Poll(float64(now.Unix()))
 	for i := 0; i < 50 && len(m.Libraries()) == 0; i++ {
-		time.Sleep(10 * time.Millisecond) // libraries are counted in the background
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	st := plexstats.Make(store, m, 7, now)
 	if st.Plays != 4 || st.Peak != 3 || st.Users[0].Name != "sam" || st.Titles[0].Name != "Severance" {
 		t.Fatalf("plays %d, peak %d, users %+v, titles %+v", st.Plays, st.Peak, st.Users, st.Titles)
 	}
-	// 2h of Heat, 55 and 20 minutes of Severance (no longer than the episode), and the paused one's 50.
 	if h := st.Hours; h < 4.05 || h > 4.1 {
 		t.Fatalf("hours %.2f", h)
 	}

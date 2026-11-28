@@ -17,18 +17,14 @@ import (
 	"nightjar/internal/ddos"
 )
 
-// fakeFirewall stands in for iptables and nginx: it keeps the rules each family was last given, and
-// every command run.
 type fakeFirewall struct {
-	mu     sync.Mutex
-	rules  string // IPv4
-	rules6 string
-	input  map[string][]string // INPUT's jumps, in order, by command
-	calls  []string
-	fail   bool
-	// failCmd is a command that fails, by its start.
-	failCmd string
-	// nginxFails is nginx turning down its config.
+	mu         sync.Mutex
+	rules      string
+	rules6     string
+	input      map[string][]string
+	calls      []string
+	fail       bool
+	failCmd    string
 	nginxFails bool
 }
 
@@ -83,7 +79,6 @@ func (f *fakeFirewall) exec(_ context.Context, stdin []byte, name string, args .
 	return "", nil
 }
 
-// reload is a tool reloading the whole firewall, which takes the defender's chains and jump out.
 func (f *fakeFirewall) reload() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -106,7 +101,6 @@ func (f *fakeFirewall) count(prefix string) int {
 	return n
 }
 
-// everything is an attack using every method and kind, from a few kinds of address.
 func everything() ddos.Situation {
 	return ddos.Situation{
 		Attacking: true,
@@ -116,15 +110,15 @@ func everything() ddos.Situation {
 			{ID: "icmp_echo"}, {ID: "icmp_reply"}, {ID: "icmp_unreach"}, {ID: "http_slowloris"}, {ID: "gre"},
 		},
 		Sources: []ddos.Source{
-			{Address: "203.0.113.7", SynRecv: 400},                   // a SYN flooder, its address maybe forged
-			{Address: "198.51.100.9", Established: 900},              // holds connections
-			{Address: "203.0.113.8", Established: 600},               // holds connections too
-			{Address: "2001:db8::66", Established: 2, Requests: 900}, // floods the web server directly
-			{Address: "192.0.2.44", Requests: 1200},                  // floods it through Cloudflare
-			{Address: "104.16.3.3", Established: 5000},               // Cloudflare itself
-			{Address: "192.168.0.10", SynRecv: 900},                  // the local network
-			{Address: "198.51.100.200", Established: 500, SSH: true}, // you, over SSH
-			{Address: "203.0.113.99", Established: 3, Requests: 2},   // an ordinary visitor
+			{Address: "203.0.113.7", SynRecv: 400},
+			{Address: "198.51.100.9", Established: 900},
+			{Address: "203.0.113.8", Established: 600},
+			{Address: "2001:db8::66", Established: 2, Requests: 900},
+			{Address: "192.0.2.44", Requests: 1200},
+			{Address: "104.16.3.3", Established: 5000},
+			{Address: "192.168.0.10", SynRecv: 900},
+			{Address: "198.51.100.200", Established: 500, SSH: true},
+			{Address: "203.0.113.99", Established: 3, Requests: 2},
 		},
 		Interval:  5,
 		Requests:  3000,
@@ -137,7 +131,6 @@ func defender(f *fakeFirewall, clock *time.Time, web string) *ddos.Defender {
 	return &ddos.Defender{Exec: f.exec, Now: func() time.Time { return *clock }, WebBlockFile: web, Trusted: func() []string { return []string{"45.33.1.2", "2001:db8:aaaa::/48"} }}
 }
 
-// removed says the chains were taken down: the jump out of INPUT, then the chains, in both families.
 func removed(f *fakeFirewall) bool {
 	return f.Count("iptables -w -D INPUT -j NIGHTJAR") > 0 && f.Count("iptables -w -X NIGHTJAR") > 0 && f.Count("ip6tables -w -X NIGHTJAR") > 0
 }
@@ -155,29 +148,18 @@ func TestEachKindOfAttackGetsItsDefence(t *testing.T) {
 	d.Update(ctx, everything())
 	r, r6 := f.rules, f.rules6
 	for _, want := range []string{
-		// Its own chains, declared (which empties them) and filled in one step.
 		"*filter\n:NIGHTJAR - [0:0]\n:NIGHTJAR-UDP - [0:0]\n", "COMMIT\n",
-		// Never touched, and back to INPUT for the machine's own firewall: loopback, local networks,
-		// Cloudflare, SSH, and the trusted.
 		"-A NIGHTJAR -i lo -j RETURN", "-A NIGHTJAR -s 192.168.0.0/16 -j RETURN", "-A NIGHTJAR -s 104.16.0.0/13 -j RETURN",
 		"-A NIGHTJAR -s 198.51.100.200/32 -j RETURN", "-A NIGHTJAR -s 45.33.1.2/32 -j RETURN",
-		// Replies to this machine's own connections, whoever sends them, before any block.
 		"-A NIGHTJAR -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j RETURN\n-A NIGHTJAR -s ",
-		// Blocked: the worst addresses that connect directly.
 		"-A NIGHTJAR -s 198.51.100.9 -j DROP", "-A NIGHTJAR -s 203.0.113.8 -j DROP",
-		// SYN flood: a limit per address.
 		"-A NIGHTJAR -p tcp --syn -m hashlimit --hashlimit-above 50/sec --hashlimit-burst 100 --hashlimit-name nj-syn --hashlimit-mode srcip -j DROP",
-		// ACK floods and SYN-ACK reflection: TCP outside connections.
 		"-A NIGHTJAR -m conntrack --ctstate INVALID -j DROP", "-A NIGHTJAR -p tcp ! --syn -m conntrack --ctstate NEW -j DROP",
-		// Amplification and ping-reply reflection: replies never asked for.
 		"-A NIGHTJAR -p udp -m multiport --sports 123,53 -m conntrack --ctstate NEW -j DROP", "-A NIGHTJAR -p icmp --icmp-type echo-reply -m conntrack --ctstate NEW -j DROP",
-		// UDP floods: a limit per address, and new UDP to closed ports dropped.
 		"--hashlimit-above 10000/sec", "-A NIGHTJAR -p udp -m conntrack --ctstate NEW -j NIGHTJAR-UDP",
 		"-A NIGHTJAR-UDP -p udp --dport 53 -j RETURN", "-A NIGHTJAR-UDP -p udp --dport 51820 -j RETURN", "-A NIGHTJAR-UDP -j DROP",
-		// Pings and ICMP errors, for everyone together.
 		"-p icmp --icmp-type echo-request -m hashlimit --hashlimit-above 100/sec --hashlimit-burst 200 --hashlimit-name nj-ping -j DROP",
 		"-p icmp --icmp-type destination-unreachable -m hashlimit --hashlimit-above 100/sec",
-		// Connection floods and Slowloris: caps per address, tighter on the web ports.
 		"-p tcp --syn -m multiport --dports 80,443 -m connlimit --connlimit-above 50 --connlimit-mask 32 -j DROP",
 		"-p tcp --syn -m connlimit --connlimit-above 300 --connlimit-mask 32 -j DROP",
 	} {
@@ -187,7 +169,6 @@ func TestEachKindOfAttackGetsItsDefence(t *testing.T) {
 	}
 	for _, want := range []string{
 		"-A NIGHTJAR -s fe80::/10 -j RETURN", "-A NIGHTJAR -s 2001:db8:aaaa::/48 -j RETURN",
-		// An IPv6 machine has a /64 to send from: the block covers it, and the limits count it as one.
 		"-A NIGHTJAR -s 2001:db8::/64 -j DROP",
 		"-p ipv6-icmp --icmpv6-type echo-request", "-p ipv6-icmp --icmpv6-type echo-reply", "--connlimit-mask 64",
 		"--hashlimit-name nj-syn --hashlimit-mode srcip --hashlimit-srcmask 64 -j DROP", "--hashlimit-name nj-udp --hashlimit-mode srcip --hashlimit-srcmask 64 -j DROP",
@@ -199,15 +180,11 @@ func TestEachKindOfAttackGetsItsDefence(t *testing.T) {
 	if strings.Contains(r6, "203.0.113.") || strings.Contains(r, "2001:db8::") || strings.Contains(r6, "destination-unreachable") || strings.Contains(r, "srcmask") {
 		t.Error("a rule went to the wrong family")
 	}
-	// Then traffic is sent through them, first thing in INPUT.
 	for _, want := range []string{"iptables-restore -w --noflush", "iptables -w -I INPUT 1 -j NIGHTJAR", "ip6tables-restore -w --noflush", "ip6tables -w -I INPUT 1 -j NIGHTJAR"} {
 		if f.Count(want) != 1 {
 			t.Errorf("ran %q %d times: %v", want, f.Count(want), f.calls)
 		}
 	}
-	// Never blocked: Cloudflare, the local network, SSH, an ordinary visitor, half-open connections
-	// whose address anyone can forge; and without an nginx file, not the address behind Cloudflare
-	// either.
 	for _, addr := range []string{"104.16.3.3", "192.168.0.10", "198.51.100.200", "203.0.113.99", "192.0.2.44", "203.0.113.7"} {
 		if strings.Contains(r, "-s "+addr+" -j DROP") {
 			t.Errorf("%s was blocked", addr)
@@ -227,7 +204,6 @@ func TestEachKindOfAttackGetsItsDefence(t *testing.T) {
 			t.Errorf("no %s measure in %v", want, ids)
 		}
 	}
-	// It says what it cannot do: a full line, GRE, and Cloudflare-borne requests without nginx.
 	cannot := strings.Join(v.Cannot, " ")
 	for _, want := range []string{"line itself is full", "GRE", "Under Attack mode"} {
 		if !strings.Contains(cannot, want) {
@@ -235,7 +211,6 @@ func TestEachKindOfAttackGetsItsDefence(t *testing.T) {
 		}
 	}
 
-	// The same moment again changes nothing in the firewall; it only checks its rules are still there.
 	before := len(f.calls)
 	clock = clock.Add(5 * time.Second)
 	d.Update(ctx, everything())
@@ -245,14 +220,12 @@ func TestEachKindOfAttackGetsItsDefence(t *testing.T) {
 		}
 	}
 
-	// A tool that reloads the whole firewall took them out: they are put back.
 	f.reload()
 	d.Update(ctx, everything())
 	if !strings.Contains(f.rules, "-s 198.51.100.9 -j DROP") || !strings.Contains(f.rules6, "-s 2001:db8::/64 -j DROP") || f.Count("iptables -w -I INPUT 1 -j NIGHTJAR") != 2 {
 		t.Fatalf("not put back: %v\n%s", f.calls, f.rules)
 	}
 
-	// Unblocking by hand lifts the block and leaves the address alone after.
 	if !d.Unblock(ctx, "203.0.113.8") || strings.Contains(f.rules, "-s 203.0.113.8 -j DROP") {
 		t.Fatalf("unblock:\n%s", f.rules)
 	}
@@ -261,7 +234,6 @@ func TestEachKindOfAttackGetsItsDefence(t *testing.T) {
 		t.Fatal("an address unblocked by hand was blocked again, or not trusted for a while")
 	}
 
-	// Over: the measures go, the blocks stay until they run out, then the chains go.
 	calm := ddos.Situation{Conntrack: true}
 	d.Update(ctx, calm)
 	if !strings.Contains(f.rules, "-s 198.51.100.9 -j DROP") || strings.Contains(f.rules, "hashlimit") {
@@ -352,7 +324,6 @@ func TestAFailureToApplyIsShown(t *testing.T) {
 	}
 }
 
-// The rules are checked by iptables itself, without putting them in place, where it can be run.
 func TestTheRulesAreValidIPTables(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("iptables-restore --test needs root")
@@ -398,7 +369,7 @@ func TestOpenUDPPortsAreRead(t *testing.T) {
 }
 
 func TestAddressesAreBlockedOnlyForWhatTheAttackDoes(t *testing.T) {
-	visitor := ddos.Source{Address: "198.51.100.50", Established: 4, Requests: 750} // a gallery's thumbnails
+	visitor := ddos.Source{Address: "198.51.100.50", Established: 4, Requests: 750}
 	holder := ddos.Source{Address: "198.51.100.60", Established: 400}
 	for _, c := range []struct {
 		methods []string
@@ -430,9 +401,9 @@ func TestAnIPv6AttackerIsBlockedByItsSlashSixtyFour(t *testing.T) {
 	d := defender(f, &clock, "")
 	var sources []ddos.Source
 	for i := range 4 {
-		sources = append(sources, ddos.Source{Address: fmt.Sprintf("2001:db8:1:2::%x", i+1), Established: 100}) // none over the line alone
+		sources = append(sources, ddos.Source{Address: fmt.Sprintf("2001:db8:1:2::%x", i+1), Established: 100})
 	}
-	sources = append(sources, ddos.Source{Address: "2001:db8:aaaa:1::9", Established: 900}) // in a trusted network
+	sources = append(sources, ddos.Source{Address: "2001:db8:aaaa:1::9", Established: 900})
 	d.Update(context.Background(), ddos.Situation{Attacking: true, Methods: []string{ddos.ConnectionFlood}, Sources: sources, Conntrack: true})
 	v := d.View()
 	if len(v.Blocked) != 1 || v.Blocked[0].Address != "2001:db8:1:2::/64" || !strings.Contains(f.rules6, "-A NIGHTJAR -s 2001:db8:1:2::/64 -j DROP") {
@@ -489,7 +460,6 @@ func TestALeftoverNginxFileIsNeverReplacedWithJunk(t *testing.T) {
 		clock = clock.Add(5 * time.Second)
 		d.Update(ctx, ddos.Situation{})
 	}
-	// Once nginx takes its config again, it is reloaded without the old blocks, once.
 	f.mu.Lock()
 	f.nginxFails = false
 	f.mu.Unlock()
@@ -500,9 +470,6 @@ func TestALeftoverNginxFileIsNeverReplacedWithJunk(t *testing.T) {
 	}
 }
 
-// The defender's jump comes before the firewall's rules in INPUT, whichever went in first, and is
-// put back first when something moves it: an allow among the rules would otherwise let a flood in
-// before the defender's limits and blocks see it.
 func TestTheDefenceComesBeforeTheFirewallRules(t *testing.T) {
 	f := &fakeFirewall{input: map[string][]string{"iptables": {"NIGHTJAR-RULES"}, "ip6tables": {"NIGHTJAR-RULES"}}}
 	clock := time.Unix(1_800_000_000, 0)
@@ -514,8 +481,6 @@ func TestTheDefenceComesBeforeTheFirewallRules(t *testing.T) {
 			t.Fatalf("%s INPUT: %s", cmd, got)
 		}
 	}
-	// Moved after the rules (a reload put them back in another order): put first again, and only
-	// the defender's own jump is touched.
 	f.mu.Lock()
 	f.input["iptables"] = []string{"NIGHTJAR-RULES", "NIGHTJAR"}
 	f.calls = nil
@@ -535,10 +500,7 @@ func TestTheDefenceComesBeforeTheFirewallRules(t *testing.T) {
 	}
 }
 
-// IPv6 that cannot take the rules (a kernel booted with ipv6.disable=1) does not stop the defence
-// over IPv4.
 func TestIPv6TurningTheRulesDownLeavesIPv4Defended(t *testing.T) {
-	// No IPv6 firewall at all, found at the start; and one that turns the rules down.
 	for _, fail := range []string{"ip6tables", "ip6tables-restore"} {
 		f := &fakeFirewall{failCmd: fail}
 		clock := time.Unix(1_800_000_000, 0)
@@ -552,7 +514,6 @@ func TestIPv6TurningTheRulesDownLeavesIPv4Defended(t *testing.T) {
 		if want := map[string]int{"ip6tables": 0, "ip6tables-restore": 1}[fail]; f.Count("ip6tables-restore") != want {
 			t.Fatalf("%s: IPv6 tried %d times: %v", fail, f.Count("ip6tables-restore"), f.calls)
 		}
-		// Unchanged, it is not tried again every few seconds.
 		before := f.Count("ip6tables-restore")
 		clock = clock.Add(5 * time.Second)
 		d.Update(ctx, everything())

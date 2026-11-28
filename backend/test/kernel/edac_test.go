@@ -11,7 +11,6 @@ import (
 )
 
 func TestNoEdacDriverMeansNoCounts(t *testing.T) {
-	// Kernels built without EDAC have no /sys/devices/system/edac at all.
 	if got := kernel.EdacCounts(filepath.Join(t.TempDir(), "missing")); len(got) != 0 {
 		t.Fatalf("got %v", got)
 	}
@@ -27,7 +26,6 @@ func TestEdacCountsAreKeptPerController(t *testing.T) {
 	write("mc0/ce_count", "120")
 	write("mc0/ue_count", "0")
 	write("mc0/ce_noinfo_count", "3")
-	// The per-row counts are the controller's total split up, not more errors.
 	write("mc0/csrow0/ce_count", "100")
 	write("mc0/csrow1/ce_count", "20")
 	write("mc1/ce_count", "7")
@@ -43,8 +41,7 @@ func TestSyslogTime(t *testing.T) {
 	for line, want := range map[string]time.Time{
 		"2026-01-02T01:40:00.417217+00:00 host kernel: BUG: x": time.Date(2026, 1, 2, 1, 40, 0, 417217000, time.UTC),
 		"Jan  2 02:59:00 host kernel: BUG: x":                  time.Date(2026, 1, 2, 2, 59, 0, 0, time.UTC),
-		// A traditional line has no year: December's is last year's.
-		"Dec 31 23:00:00 host kernel: BUG: x": time.Date(2025, 12, 31, 23, 0, 0, 0, time.UTC),
+		"Dec 31 23:00:00 host kernel: BUG: x":                  time.Date(2025, 12, 31, 23, 0, 0, 0, time.UTC),
 	} {
 		got, ok := kernel.SyslogTime(line, now)
 		if !ok || !got.Equal(want) {

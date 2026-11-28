@@ -13,7 +13,6 @@ import (
 	"nightjar/internal/plugins"
 )
 
-// A half-made plugin is listed with its problem, and provides an empty list rather than null.
 func TestBrokenPluginsProvideNothingRatherThanNull(t *testing.T) {
 	m, root, _ := setup(t)
 	os.MkdirAll(filepath.Join(root, "empty"), 0o755)
@@ -29,7 +28,6 @@ func TestBrokenPluginsProvideNothingRatherThanNull(t *testing.T) {
 	}
 }
 
-// Every folder on the way to the program counts, and it is looked at again before every run.
 func TestAPluginOthersCouldChangeDoesNotRun(t *testing.T) {
 	m, root, _ := setup(t)
 	dir := plugin(t, root, "deep", `{"id":"deep","provides":["check"],"run":"bin/run.sh"}`, "")
@@ -51,7 +49,6 @@ func TestAPluginOthersCouldChangeDoesNotRun(t *testing.T) {
 	if r := m.RunCheck(context.Background(), "deep", ""); !r.Up {
 		t.Fatalf("runs: %+v", r)
 	}
-	// Opened up after the folder was read: refused, without waiting for another scan.
 	os.Chmod(bin, 0o777)
 	if r := m.RunCheck(context.Background(), "deep", ""); r.Up || !strings.Contains(r.Detail, "can be changed by other users") {
 		t.Fatalf("ran a program others could have swapped: %+v", r)
@@ -91,7 +88,6 @@ func TestFindingANewAlertPluginIsReported(t *testing.T) {
 	}
 }
 
-// failingStore cannot read what it keeps until fixed.
 type failingStore struct {
 	memStore
 	broken bool
@@ -128,8 +124,6 @@ func TestChoicesThatCannotBeReadAreNotSavedOver(t *testing.T) {
 	}
 }
 
-// A plugins folder anywhere under a folder others can write to is refused, however far up: whoever can
-// write there can swap the whole tree for their own (audit #95).
 func TestPluginUnderWritableAncestorIsRefused(t *testing.T) {
 	outer := t.TempDir()
 	open := filepath.Join(outer, "shared")
@@ -138,14 +132,13 @@ func TestPluginUnderWritableAncestorIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Chmod(outer, 0o755)
-	os.Chmod(open, 0o775) // group-writable, not sticky, two levels above the plugins folder
+	os.Chmod(open, 0o775)
 	plugin(t, root, "far", `{"name":"Far","provides":["check"],"run":"run.sh"}`, `echo '{"up":true}'`)
 	m := plugins.New(root, memStore{})
 	m.Scan()
 	if p := find(m, "far"); !strings.Contains(p.Problem, "shared can be changed by other users") {
 		t.Fatalf("problem %q, want the writable ancestor named", p.Problem)
 	}
-	// Made safe, it runs; the check is asked again rather than remembered.
 	os.Chmod(open, 0o755)
 	m.Scan()
 	if p := find(m, "far"); p.Problem != "" {
@@ -153,8 +146,6 @@ func TestPluginUnderWritableAncestorIsRefused(t *testing.T) {
 	}
 }
 
-// Choices that could not be read when Nightjar started are read once they can be, without the
-// owner having to change anything; until then every plugin is off.
 func TestChoicesAreReadOnceTheyCanBe(t *testing.T) {
 	defer func(old time.Duration) { plugins.StateRetry = old }(plugins.StateRetry)
 	plugins.StateRetry = 0

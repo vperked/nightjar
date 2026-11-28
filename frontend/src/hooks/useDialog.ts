@@ -1,6 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
-// What a keyboard can land on inside a dialog or menu.
 const FOCUSABLE = [
   'a[href]',
   'button:not([disabled])',
@@ -12,21 +11,14 @@ const FOCUSABLE = [
   '[contenteditable="true"]',
 ].join(',');
 
-// focusables lists what Tab reaches inside root, in order. Ones hidden by CSS (a column hidden on a
-// phone, say) are left out, as Tab skips them; without layout (tests) every one counts.
 function focusables(root: HTMLElement): HTMLElement[] {
   const all = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.closest('fieldset:disabled, [inert], [hidden]'));
   const shown = all.filter((el) => el.getClientRects().length > 0);
   return shown.length ? shown : all;
 }
 
-// Open modal dialogs, newest last: only the top one keeps Tab inside it, so the finder opened over a
-// sheet traps to itself and the sheet takes over again once it closes.
 const stack: object[] = [];
 
-// The page behind a modal does not scroll while it is open. Counted, so a dialog over another only
-// gives the scroll back once both are closed; the scrollbar's width is kept as padding so the page
-// does not shift sideways when it goes.
 let locks = 0;
 let saved = { overflow: '', paddingRight: '' };
 function lockScroll(): () => void {
@@ -43,20 +35,11 @@ function lockScroll(): () => void {
 }
 
 export interface DialogOptions {
-  // A modal dialog keeps Tab inside itself and stops the page behind from scrolling.
   modal?: boolean;
-  // Where focus goes on opening: the first thing in it, or the dialog itself (a panel whose first
-  // control would be a surprise to land on, like "Mark all read").
   focus?: 'first' | 'self';
 }
 
-// useDialog gives a dialog the keyboard behaviour people expect: focus moves into it on opening,
-// Tab and Shift+Tab stay inside a modal one, and on closing focus goes back to what opened it. Each
-// dialog keeps its own Escape and click-away handling, as they differ (the finder's Escape must not
-// also close a sheet beneath it).
 export function useDialog(ref: RefObject<HTMLElement>, open: boolean, { modal = true, focus = 'first' }: DialogOptions = {}) {
-  // What had focus before the dialog opened, read while rendering: by the time an effect runs, a
-  // control inside with autoFocus has already taken it.
   const opener = useRef<HTMLElement | null>(null);
   if (!open) opener.current = null;
   else if (!opener.current && typeof document !== 'undefined') opener.current = document.activeElement as HTMLElement | null;
@@ -106,8 +89,6 @@ export function useDialog(ref: RefObject<HTMLElement>, open: boolean, { modal = 
         unlock();
         document.removeEventListener('keydown', onKey);
       }
-      // Focus goes back only if it was still in the dialog (or went with it); someone who clicked or
-      // tabbed somewhere else meant to go there.
       const now = document.activeElement;
       if (before?.isConnected && before !== document.body && (!now || now === document.body || el.contains(now))) before.focus({ preventScroll: true });
     };

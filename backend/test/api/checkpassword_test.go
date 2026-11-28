@@ -14,8 +14,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// A redis check's password is kept, but never sent back: not in the list, not after a save, not in a
-// backup without secrets. Saving without retyping it keeps it; clear_password removes it.
 func TestCheckPasswordNeverLeavesTheServer(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "p.db"))
 	t.Cleanup(db.Close)
@@ -41,7 +39,6 @@ func TestCheckPasswordNeverLeavesTheServer(t *testing.T) {
 	if _, out := call("GET", "/api/checks", ""); strings.Contains(out, "s3cret") || !strings.Contains(out, `"password_set":true`) {
 		t.Fatalf("list leaks or loses the password: %s", out)
 	}
-	// Saved again, as the form sends it, without the password: it is kept.
 	if code, out := call("PUT", "/api/checks/cache", `{"name":"cache","type":"redis","target":"127.0.0.1:6380"}`); code != http.StatusOK || strings.Contains(out, "s3cret") {
 		t.Fatalf("update: %d %s", code, out)
 	}
@@ -54,7 +51,6 @@ func TestCheckPasswordNeverLeavesTheServer(t *testing.T) {
 	if _, out := call("GET", "/api/backup?secrets=1", ""); !strings.Contains(out, "s3cret pass") {
 		t.Fatalf("a backup with secrets lacks the password: %s", out)
 	}
-	// Restoring a backup without secrets keeps the password the check has.
 	body := `{"nightjar":"test","secrets":false,"checks":[{"name":"cache","type":"redis","target":"127.0.0.1:6380"}]}`
 	if code, out := call("POST", "/api/backup/restore", body); code != http.StatusOK {
 		t.Fatalf("restore: %d %s", code, out)
@@ -62,7 +58,6 @@ func TestCheckPasswordNeverLeavesTheServer(t *testing.T) {
 	if saved() != "s3cret pass" {
 		t.Fatalf("restoring without secrets lost the password: %q", saved())
 	}
-	// Another type never keeps one.
 	if code, _ := call("PUT", "/api/checks/cache", `{"name":"cache","type":"tcp","target":"127.0.0.1:6380","password":"x"}`); code != http.StatusOK || saved() != "" {
 		t.Fatalf("a tcp check kept a password: %q", saved())
 	}

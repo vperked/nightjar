@@ -20,11 +20,10 @@ import (
 )
 
 type fake struct {
-	mu     sync.Mutex
-	v4, v6 string
-	calls  []string
-	fail   string // a command that fails
-	// What iptables-save -c and the kernel log say.
+	mu            sync.Mutex
+	v4, v6        string
+	calls         []string
+	fail          string
 	save, journal string
 }
 
@@ -38,7 +37,6 @@ func (f *fake) exec(_ context.Context, stdin []byte, name string, args ...string
 	}
 	switch {
 	case (name == "iptables" || name == "ip6tables") && len(args) == 3 && args[1] == "-F":
-		// Flushing a chain takes its rules out of what is in place.
 		in := &f.v4
 		if name == "ip6tables" {
 			in = &f.v6
@@ -77,18 +75,14 @@ func (f *fake) ran(prefix string) bool {
 	return false
 }
 
-// sshPort is the port sshd's config names here.
 func sshPort() uint16 { return ddos.SSHPorts("/nonexistent")[0] }
 
-// process puts a process in a fake /proc, with its name, its title and the sockets it holds. It runs
-// as root, from the program its name says (sshd's own for sshd and sshd-session).
 func process(t *testing.T, dir string, pid int, comm, title string, sockets ...int) {
 	t.Helper()
 	exe := map[string]string{"sshd": "/usr/sbin/sshd", "sshd-session": "/usr/lib/openssh/sshd-session"}[comm]
 	runAs(t, dir, pid, comm, title, cmp.Or(exe, "/usr/bin/"+comm), 0, 1, sockets...)
 }
 
-// runAs puts a process in a fake /proc with its program, real user and parent too.
 func runAs(t *testing.T, dir string, pid int, comm, title, exe string, uid, ppid int, sockets ...int) {
 	t.Helper()
 	p := filepath.Join(dir, fmt.Sprint(pid))
@@ -104,7 +98,6 @@ func runAs(t *testing.T, dir string, pid int, comm, title, exe string, uid, ppid
 	}
 }
 
-// tcpTable is a /proc/net/tcp with sockets as local address, remote address, state and inode.
 func tcpTable(lines ...string) string {
 	out := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 	for i, l := range lines {
@@ -114,8 +107,6 @@ func tcpTable(lines ...string) string {
 	return out
 }
 
-// proc is a /proc with one SSH login from 198.51.100.200 to sshd's port, held by the session sshd
-// started for it once it let it in, and nothing listening.
 func proc(t *testing.T) string {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)
@@ -231,7 +222,6 @@ func TestTheDefaultDropsWhatNoRuleAllowsButKeepsTheWayIn(t *testing.T) {
 	if v6 := firewall.Build(rules, "drop", []uint16{22}, true); !strings.Contains(v6, "-p ipv6-icmp -j RETURN") || !strings.Contains(v6, "--dport 546 -j RETURN") {
 		t.Fatalf("IPv6 keeps neighbour discovery and DHCPv6:\n%s", v6)
 	}
-	// With no rules, the default alone still needs the chain.
 	if v4 := firewall.Build(nil, "drop", []uint16{22}, false); !strings.Contains(v4, "nj:default -j DROP") {
 		t.Fatalf("default alone:\n%s", v4)
 	}
@@ -258,7 +248,6 @@ func TestRulesAreKeptPutInPlaceAndTakenAway(t *testing.T) {
 	ctx := context.Background()
 	dashboard := []firewall.Reach{{Address: "45.33.1.2", Ports: []uint16{9101}, What: "the dashboard"}}
 
-	// Blocks that would cut off the dashboard or the SSH login are refused.
 	for _, bad := range []firewall.Rule{
 		{Action: "block", Source: "45.33.1.0/24"},
 		{Action: "block", Port: "9101"},
@@ -269,7 +258,6 @@ func TestRulesAreKeptPutInPlaceAndTakenAway(t *testing.T) {
 			t.Errorf("%+v: %v", bad, err)
 		}
 	}
-	// Those not touching them are fine: another port, UDP on the SSH port, another address.
 	r, err := m.Add(ctx, firewall.Rule{Action: "block", Source: "203.0.113.7", Note: "scanner"}, dashboard)
 	if err != nil || r.ID == "" || r.Added == 0 {
 		t.Fatalf("add: %+v %v", r, err)
@@ -280,7 +268,6 @@ func TestRulesAreKeptPutInPlaceAndTakenAway(t *testing.T) {
 	if _, err := m.Add(ctx, firewall.Rule{Action: "block", Source: "203.0.113.7"}, dashboard); err == nil {
 		t.Fatal("the same rule twice")
 	}
-	// A limit on the SSH port is fine if the login it would catch still gets 6 a minute.
 	ssh := fmt.Sprintf("%d", sshPort())
 	if _, err := m.Add(ctx, firewall.Rule{Action: "limit", Port: ssh, Proto: "tcp", Rate: "2/min"}, dashboard); err == nil || !strings.Contains(err.Error(), "too tight") {
 		t.Fatalf("a limit too tight for SSH: %v", err)
@@ -304,7 +291,6 @@ func TestRulesAreKeptPutInPlaceAndTakenAway(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 
-	// A new run puts the kept rules back.
 	f2 := &fake{}
 	again := &firewall.Manager{Exec: f2.exec, Proc: proc(t), Load: func() []byte { return saved }, Save: func(b []byte) error { saved = b; return nil }}
 	again.Start(ctx)
@@ -312,14 +298,12 @@ func TestRulesAreKeptPutInPlaceAndTakenAway(t *testing.T) {
 		t.Fatalf("after a restart: %q", f2.v4)
 	}
 
-	// A rule iptables turns down is not kept.
 	f.fail = "iptables-restore"
 	if _, err := m.Add(ctx, firewall.Rule{Action: "allow", Port: "8443"}, nil); err == nil || len(m.Status(ctx).Rules) != 2 {
 		t.Fatalf("a refused rule: %v", err)
 	}
 	f.fail = ""
 
-	// Removing them all takes the chain away.
 	for _, r := range m.Status(ctx).Rules {
 		if err := m.Remove(ctx, r.ID); err != nil {
 			t.Fatal(err)
@@ -371,7 +355,6 @@ func TestListeningPortsAreReadWithTheirPrograms(t *testing.T) {
 			t.Fatalf("port: %+v", p)
 		}
 	}
-	// A listener of our own shows, with this program's name.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -419,12 +402,10 @@ func TestRulesKeepTheirPlaceAndCanBeEditedPausedAndMoved(t *testing.T) {
 	add(firewall.Rule{Action: "block", Source: "203.0.113.7", Note: "scanner"})
 	smtp := add(firewall.Rule{Action: "block", Direction: "out", Port: "25", Note: "smtp"})
 	add(firewall.Rule{Action: "allow", Source: "198.51.100.7", Port: "8443", Note: "office"})
-	// A block goes before the allows, an allow last; an outgoing rule beside the incoming ones.
 	if got := ids(m.Status(ctx).Rules); got != "scanner web smtp office" {
 		t.Fatalf("order: %s", got)
 	}
 
-	// Pausing takes a rule out of iptables but keeps it.
 	smtp.Paused = true
 	if _, err := m.Update(ctx, smtp.ID, smtp, nil); err != nil {
 		t.Fatal(err)
@@ -432,11 +413,9 @@ func TestRulesKeepTheirPlaceAndCanBeEditedPausedAndMoved(t *testing.T) {
 	if strings.Contains(f.v4, "nj:"+smtp.ID) || !strings.Contains(string(saved), `"paused":true`) {
 		t.Fatalf("paused: %s\n%s", f.v4, saved)
 	}
-	// With no outgoing rule left in place, the outgoing chain goes.
 	if !f.ran("iptables -w -X NIGHTJAR-OUT") {
 		t.Fatalf("outgoing chain left: %v", f.calls)
 	}
-	// Editing keeps the ID and the place, and is checked like a new rule.
 	st := m.Status(ctx)
 	scanner := st.Rules[0]
 	scanner.Source = "203.0.113.0/24"
@@ -446,7 +425,7 @@ func TestRulesKeepTheirPlaceAndCanBeEditedPausedAndMoved(t *testing.T) {
 	if r := m.Status(ctx).Rules[0]; r.ID != scanner.ID || r.Source != "203.0.113.0/24" {
 		t.Fatalf("edited: %+v", r)
 	}
-	scanner.Source = "198.51.100.200" // the SSH login
+	scanner.Source = "198.51.100.200"
 	if _, err := m.Update(ctx, scanner.ID, scanner, nil); err == nil || !strings.Contains(err.Error(), "cut off") {
 		t.Fatalf("an edit that cuts off SSH: %v", err)
 	}
@@ -455,7 +434,6 @@ func TestRulesKeepTheirPlaceAndCanBeEditedPausedAndMoved(t *testing.T) {
 		t.Fatalf("editing a missing rule: %v", err)
 	}
 
-	// Moving puts the rules in the order given, which must name each once.
 	rules := m.Status(ctx).Rules
 	order := []string{rules[1].ID, rules[0].ID, rules[3].ID, rules[2].ID}
 	if err := m.Order(ctx, order); err != nil {
@@ -473,7 +451,6 @@ func TestRulesKeepTheirPlaceAndCanBeEditedPausedAndMoved(t *testing.T) {
 		}
 	}
 
-	// The open ports say whether anyone may reach them whatever the default.
 	for _, p := range []struct {
 		port  firewall.Port
 		allow bool
@@ -502,7 +479,6 @@ func TestTheDefaultGoesBackUnlessKept(t *testing.T) {
 		t.Fatal("an unknown default")
 	}
 
-	// Not kept in time: it goes back by itself, and was never saved.
 	p, err := m.SetDefault(ctx, "drop")
 	if err != nil || p.Default != "drop" || p.Until == 0 {
 		t.Fatalf("set: %+v %v", p, err)
@@ -525,13 +501,11 @@ func TestTheDefaultGoesBackUnlessKept(t *testing.T) {
 		t.Fatal("keeping a change that went back")
 	}
 
-	// Undone at once.
 	m.SetDefault(ctx, "drop")
 	if err := m.Keep(ctx, false); err != nil || m.Status(ctx).Default != "" {
 		t.Fatalf("undo: %v", err)
 	}
 
-	// Kept: saved, and back after a restart.
 	m.KeepWithin = time.Minute
 	m.SetDefault(ctx, "drop")
 	if err := m.Keep(ctx, true); err != nil || m.Status(ctx).Pending != nil {
@@ -540,7 +514,6 @@ func TestTheDefaultGoesBackUnlessKept(t *testing.T) {
 	f2 := &fake{}
 	again := newManager(t, f2, &saved)
 	again.Start(ctx)
-	// SSH's port and the dashboard's stay open.
 	if again.Status(ctx).Default != "drop" || !strings.Contains(f2.v4, "nj:default -j DROP") || !strings.Contains(f2.v4, fmt.Sprintf("--dports %d,8080 -j RETURN", sshPort())) {
 		t.Fatalf("after a restart:\n%s", f2.v4)
 	}
@@ -592,8 +565,6 @@ COMMIT
 
 func TestOnlyALoginIsKeptNotAConnectionToSSH(t *testing.T) {
 	ctx := context.Background()
-	// A connection still before the password, which anyone can open and hold, is not a login: blocking
-	// the address that holds it is allowed.
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)
 	os.WriteFile(filepath.Join(dir, "net", "tcp"), []byte(tcpTable(fmt.Sprintf("1100A8C0:%04X C86433C6:C350 01 4242", sshPort()))), 0o644)
@@ -606,12 +577,11 @@ func TestOnlyALoginIsKeptNotAConnectionToSSH(t *testing.T) {
 		t.Fatalf("an SSH brute-forcer could not be blocked: %v", err)
 	}
 
-	// Once in, OpenSSH 9.8's session process keeps it, on whichever port it came in.
 	dir = t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)
 	os.WriteFile(filepath.Join(dir, "net", "tcp6"), []byte(tcpTable(
 		"0000000000000000FFFF00001100A8C0:08AE 0000000000000000FFFF0000C86433C6:C350 01 77",
-		"0000000000000000FFFF00001100A8C0:D431 0000000000000000FFFF0000077100CB:0050 01 78", // a connection it forwards
+		"0000000000000000FFFF00001100A8C0:D431 0000000000000000FFFF0000077100CB:0050 01 78",
 		"00000000000000000000000000000000:08AE 00000000000000000000000000000000:0000 0A 76",
 	)), 0o644)
 	process(t, dir, 199, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", 76)
@@ -642,7 +612,6 @@ func TestSSHsPortsAreReadFromItsConfigAndItsListeners(t *testing.T) {
 		t.Fatalf("the default: %s", got)
 	}
 
-	// What sshd listens on now counts too, read at each check: the rules follow it there.
 	p := proc(t)
 	f := &fake{}
 	var saved []byte
@@ -689,11 +658,10 @@ func (f *fake) count(prefix string) int {
 	return n
 }
 
-// hooks keeps INPUT's and OUTPUT's jumps for each family, in order, in front of a fake.
 type hooks struct {
 	mu   sync.Mutex
 	f    *fake
-	jump map[string][]string // by "iptables INPUT"
+	jump map[string][]string
 }
 
 func (h *hooks) exec(ctx context.Context, stdin []byte, name string, args ...string) (string, error) {
@@ -728,7 +696,7 @@ func (h *hooks) exec(ctx context.Context, stdin []byte, name string, args ...str
 			}
 		}
 		h.mu.Unlock()
-		h.f.exec(ctx, stdin, name, args...) // recorded
+		h.f.exec(ctx, stdin, name, args...)
 		return out, err
 	}
 	return h.f.exec(ctx, stdin, name, args...)
@@ -759,7 +727,6 @@ func TestRulesTakenOutFromOutsideArePutBack(t *testing.T) {
 	if _, err := m.Add(ctx, firewall.Rule{Action: "block", Source: "203.0.113.7"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Still there: checked, left alone.
 	before := f.count("iptables-restore")
 	deadline := time.Now().Add(3 * time.Second)
 	for f.count("iptables -w -S INPUT") < 4 && time.Now().Before(deadline) {
@@ -768,7 +735,6 @@ func TestRulesTakenOutFromOutsideArePutBack(t *testing.T) {
 	if f.count("iptables-restore") != before {
 		t.Fatalf("rules in place were put in place again: %v", f.calls)
 	}
-	// A reload of the whole firewall took the jump out: it is put back.
 	h.set("iptables INPUT")
 	for f.count("iptables-restore") == before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -784,10 +750,6 @@ func TestRulesTakenOutFromOutsideArePutBack(t *testing.T) {
 	}
 }
 
-// The attack defence's jump (NIGHTJAR) comes before the rules' in INPUT: an allow among the rules
-// would otherwise let a flood in before the defence's limits and blocks see it. The rules go in just
-// after it, and are moved there at the next check when found before it, never leaving INPUT without
-// them in between.
 func TestTheRulesComeAfterTheAttackDefence(t *testing.T) {
 	f := &fake{}
 	var saved []byte
@@ -808,7 +770,6 @@ func TestTheRulesComeAfterTheAttackDefence(t *testing.T) {
 	if got := h.get("ip6tables INPUT"); got != "[NIGHTJAR NIGHTJAR-RULES]" {
 		t.Fatalf("ip6tables INPUT: %s", got)
 	}
-	// Without the defence, the rules go first.
 	h.set("ip6tables INPUT", "ufw-before-input")
 	if _, err := m.Add(ctx, firewall.Rule{Action: "allow", Port: "80", Proto: "tcp"}, nil); err != nil {
 		t.Fatal(err)
@@ -817,8 +778,6 @@ func TestTheRulesComeAfterTheAttackDefence(t *testing.T) {
 		t.Fatalf("ip6tables INPUT without the defence: %s", got)
 	}
 
-	// The defence started after the rules were put before it (as an older version did): the
-	// periodic check moves them after it.
 	h.set("iptables INPUT", "NIGHTJAR-RULES", "NIGHTJAR", "ufw-before-input")
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -838,7 +797,6 @@ func TestTheRulesComeAfterTheAttackDefence(t *testing.T) {
 	}
 }
 
-// IPv6 that turns the rules down (a kernel booted with ipv6.disable=1) does not keep them from IPv4.
 func TestIPv6TurningTheRulesDownLeavesIPv4WithThem(t *testing.T) {
 	f := &fake{fail: "ip6tables"}
 	var saved []byte
@@ -849,7 +807,6 @@ func TestIPv6TurningTheRulesDownLeavesIPv4WithThem(t *testing.T) {
 	if !strings.Contains(f.v4Now(), "-s 203.0.113.7") || len(m.Status(context.Background()).Rules) != 1 {
 		t.Fatalf("IPv4 rules: %s", f.v4Now())
 	}
-	// IPv4 turning them down still undoes the change.
 	f.fail = "iptables-restore"
 	if _, err := m.Add(context.Background(), firewall.Rule{Action: "block", Source: "203.0.113.8"}, nil); err == nil || len(m.Status(context.Background()).Rules) != 1 {
 		t.Fatalf("an IPv4 refusal: %v", err)
@@ -885,9 +842,6 @@ func TestUninstallTakesTheRulesOut(t *testing.T) {
 	}
 }
 
-// Letting only the dashboard reach the agent's port: an allow for it, then a block for everyone on that
-// port. The block goes behind the allow it is an exception to, and is fine there; taking the allow
-// away, pausing it or moving it below the block would cut the dashboard off, so each is refused.
 func TestOnlyTheDashboardMayReachAPort(t *testing.T) {
 	f := &fake{}
 	var saved []byte
@@ -899,7 +853,6 @@ func TestOnlyTheDashboardMayReachAPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// On its own, a block on the port is still refused.
 	if _, err := m.Add(ctx, firewall.Rule{Action: "block", Port: "9101", Proto: "tcp"}, dashboard); err == nil || !strings.Contains(err.Error(), "cut off the dashboard") {
 		t.Fatalf("block before the exception: %v", err)
 	}
@@ -918,18 +871,15 @@ func TestOnlyTheDashboardMayReachAPort(t *testing.T) {
 		}
 		return out
 	}
-	// The block went behind the dashboard's allow; the allow for another port does not meet it.
 	if got := ids(); !slices.Equal(got, []string{web.ID, only.ID, rest.ID}) && !slices.Equal(got, []string{only.ID, rest.ID, web.ID}) {
 		t.Fatalf("order: %v (web %s, only %s, rest %s)", got, web.ID, only.ID, rest.ID)
 	}
-	// And iptables gets them in that order: the dashboard's ACCEPT before everyone's DROP.
 	v4 := f.v4Now()
 	allow, drop := strings.Index(v4, "-s 45.33.1.2 -p tcp --dport 9101"), strings.Index(v4, "-A NIGHTJAR-RULES -p tcp --dport 9101")
 	if allow < 0 || drop < 0 || allow > drop {
 		t.Fatalf("iptables order:\n%s", v4)
 	}
 
-	// What would undo the exception is refused, and the rules stay as they were.
 	if err := m.Remove(ctx, only.ID, dashboard...); err == nil || !strings.Contains(err.Error(), "cut off the dashboard") {
 		t.Fatalf("remove the exception: %v", err)
 	}
@@ -944,7 +894,6 @@ func TestOnlyTheDashboardMayReachAPort(t *testing.T) {
 	if len(m.Status(ctx).Rules) != 3 {
 		t.Fatalf("rules changed: %+v", m.Status(ctx).Rules)
 	}
-	// Taking the block away first, then the exception, is fine.
 	if err := m.Remove(ctx, rest.ID, dashboard...); err != nil {
 		t.Fatal(err)
 	}
@@ -953,7 +902,6 @@ func TestOnlyTheDashboardMayReachAPort(t *testing.T) {
 	}
 }
 
-// A block still goes before an allow it narrows: blocking one address on a port everyone may reach.
 func TestABlockStillGoesBeforeABroaderAllow(t *testing.T) {
 	f := &fake{}
 	var saved []byte
@@ -972,8 +920,6 @@ func TestABlockStillGoesBeforeABroaderAllow(t *testing.T) {
 	}
 }
 
-// A port kept open (the agent's) is still shut by a block for everyone ahead of it, since the rules
-// come first; the addresses allowed before that block are the only ones let in.
 func TestAKeptOpenPortFollowsTheRulesAheadOfIt(t *testing.T) {
 	agentPort := firewall.Port{Port: 9101, Proto: "tcp"}
 	open := []firewall.Open{{Port: 9101, What: "this agent"}}
@@ -992,20 +938,16 @@ func TestAKeptOpenPortFollowsTheRulesAheadOfIt(t *testing.T) {
 	if firewall.Allowed(agentPort, rules, open) {
 		t.Fatal("Allowed still says anyone")
 	}
-	// Paused, the block decides nothing, and the port is kept open again.
 	rules[1].Paused = true
 	if allowed, blocked, _ = firewall.Reachable(agentPort, rules, open); !allowed || blocked {
 		t.Fatalf("block paused: %v %v", allowed, blocked)
 	}
-	// A block alone shuts it for everyone.
 	allowed, blocked, only = firewall.Reachable(agentPort, []firewall.Rule{{ID: "b", Action: "block", Port: "9101"}}, open)
 	if allowed || !blocked || only != nil {
 		t.Fatalf("block alone: %v %v %v", allowed, blocked, only)
 	}
 }
 
-// The dashboard's "Secure email" rules: mail from other servers on 25, sending and reading mail over
-// TLS limited per address (465, 587, 993), and plain-text POP3 and IMAP blocked (110, 143).
 func TestTheSecureEmailRulesGoIn(t *testing.T) {
 	f := &fake{}
 	var saved []byte
@@ -1028,8 +970,6 @@ func TestTheSecureEmailRulesGoIn(t *testing.T) {
 	}
 }
 
-// The dashboard's "Secure web" rules: the site open over TCP and HTTP/3, the databases and caches
-// behind a web app shut, and none of it catching the dashboard.
 func TestTheSecureWebRulesGoIn(t *testing.T) {
 	f := &fake{}
 	var saved []byte
@@ -1053,9 +993,6 @@ func TestTheSecureWebRulesGoIn(t *testing.T) {
 	}
 }
 
-// A new allow that is an exception to a block goes just before it, so it takes effect: another server
-// of yours let into PostgreSQL after "Secure web" shut the databases. One that is not an exception
-// still goes last.
 func TestANewAllowGoesAheadOfTheBlockItIsAnExceptionTo(t *testing.T) {
 	f := &fake{}
 	var saved []byte
@@ -1081,8 +1018,6 @@ func TestANewAllowGoesAheadOfTheBlockItIsAnExceptionTo(t *testing.T) {
 	for _, r := range m.Status(ctx).Rules {
 		got = append(got, r.ID)
 	}
-	// The new block went before nothing it meets (the web allow is for other ports), so it is last of
-	// the first two; the exception sits just before it; the unrelated allow goes last.
 	idx := func(id string) int { return slices.Index(got, id) }
 	if idx(mine.ID) != idx(dbs.ID)-1 || idx(plex.ID) != len(got)-1 || idx(web.ID) < 0 {
 		t.Fatalf("order %v: web %s, dbs %s, mine %s, plex %s", got, web.ID, dbs.ID, mine.ID, plex.ID)

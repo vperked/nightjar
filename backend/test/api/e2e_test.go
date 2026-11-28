@@ -22,7 +22,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// TestLoopToAPI runs real monitoring cycles against local services and reads the results back through the API.
 func TestLoopToAPI(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
 	defer upstream.Close()
@@ -100,7 +99,6 @@ func TestLoopToAPI(t *testing.T) {
 	if len(h) != 2 {
 		t.Fatalf("expected one history sample per cycle, got %d", len(h))
 	}
-	// ?since= returns only newer samples, so the dashboard's polls stay small.
 	first := strconv.FormatFloat(h[0].(map[string]any)["ts"].(float64), 'f', -1, 64)
 	if _, body := get(t, s, "/api/stats?since="+first, auth); len(body["history"].([]any)) != 1 {
 		t.Fatalf("since the first sample: %v", body["history"])
@@ -129,7 +127,6 @@ func TestLoopToAPI(t *testing.T) {
 		t.Fatalf("plex must require auth, got %d", rec.Code)
 	}
 
-	// Stopping a stream: the message reaches Plex, and the stream leaves the list at once.
 	h2 := s.Handler()
 	if code, _ := call(t, h2, http.MethodPost, "/api/plex/streams/7/stop", `{"message":"`+strings.Repeat("x", 201)+`"}`); code != http.StatusBadRequest {
 		t.Fatalf("an overlong message should be refused, got %d", code)

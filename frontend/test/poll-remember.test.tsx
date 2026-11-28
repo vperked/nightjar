@@ -11,7 +11,6 @@ describe('usePoll remembers', () => {
     await waitFor(() => expect(first.result.current.data).toBe('units'));
     first.unmount();
 
-    // Opened again: the answer is there on the first render, while a fresh one is fetched.
     let fresh: (v: string) => void = () => {};
     const slow = () => new Promise<string>((r) => (fresh = r));
     const again = renderHook(() => usePoll(slow, 60000, true, units));

@@ -19,8 +19,6 @@ import (
 
 const statusDomain = "status.example.com"
 
-// statusSite is a dashboard with a built page, the status page public, on a domain of its own and
-// at /uptime. nginx is a temporary folder whose commands all succeed.
 func statusSite(t *testing.T) (*api.Server, string) {
 	t.Helper()
 	front := t.TempDir()
@@ -61,8 +59,6 @@ func ask(s *api.Server, method, host, path, remote string, headers map[string]st
 
 const marked = `data-page="status"`
 
-// On its own domain the status page is the whole site: the page, its files and its data, and
-// nothing of the dashboard, even with the API token.
 func TestTheStatusDomainServesOnlyTheStatusPage(t *testing.T) {
 	s, _ := statusSite(t)
 	from := "203.0.113.5:4000"
@@ -90,14 +86,11 @@ func TestTheStatusDomainServesOnlyTheStatusPage(t *testing.T) {
 	if rec := ask(s, "POST", statusDomain, "/", from, nil); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("anything but reading the page: %d", rec.Code)
 	}
-	// The same host with a port, as a proxy may pass it on, is the same domain.
 	if rec := ask(s, "GET", statusDomain+":443", "/api/config", from, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("with a port: %d", rec.Code)
 	}
 }
 
-// Behind a reverse proxy on this machine, the host it was asked for decides; a header made up by
-// anyone else does not.
 func TestTheStatusDomainBehindAProxy(t *testing.T) {
 	s, _ := statusSite(t)
 	fwd := map[string]string{"X-Forwarded-Host": statusDomain}
@@ -109,7 +102,6 @@ func TestTheStatusDomainBehindAProxy(t *testing.T) {
 	}
 }
 
-// On the dashboard's own address the status page is at the chosen path and at /status.
 func TestTheStatusPathOnTheDashboard(t *testing.T) {
 	s, _ := statusSite(t)
 	for p, want := range map[string]bool{"/uptime": true, "/status": true, "/": false, "/services": false} {

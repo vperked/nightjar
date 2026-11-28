@@ -19,8 +19,6 @@ export function ServiceRow({ s, now, onEdit, server }: { s: Service; now: number
   const navigate = useNavigate();
   const href = `/services/${encodeURIComponent(s.name)}`;
   return (
-    // A click on the name's own link is left to the link, so it goes once into the history (and a
-    // Ctrl-click opens a tab without moving this one).
     <tr className="link" onClick={(e) => !(e.target as Element).closest('a') && navigate(href)}>
       <td className="shrink hide-sm">
         <State status={s.status} />
@@ -33,7 +31,6 @@ export function ServiceRow({ s, now, onEdit, server }: { s: Service; now: number
           {s.type === 'heartbeat' ? `heartbeat · ${s.schedule}` : `${s.type} · ${s.target}`}
           {server && ` · on ${server}`}
         </span>
-        {/* On a phone the state sits with the last checks, to leave the name the room. */}
         <div className="show-sm svc-sm">
           <State status={s.status} />
           <Ticks beats={s.recent} slots={30} />
@@ -44,10 +41,7 @@ export function ServiceRow({ s, now, onEdit, server }: { s: Service; now: number
       </td>
       <td className="r num hide-sm">{formatResponse(s)}</td>
       <td className="r num ink-3 hide-sm">{formatAgo(s.last_check, now)}</td>
-      <td className="r">
-        {/* A paused check has no figure; it shows the same dash as every other empty cell. */}
-        {s.uptime_24h === null ? <span className="ink-3">—</span> : <Pct value={s.uptime_24h} />}
-      </td>
+      <td className="r">{s.uptime_24h === null ? <span className="ink-3">—</span> : <Pct value={s.uptime_24h} />}</td>
       {onEdit && (
         <td className="shrink r">
           <button
@@ -74,14 +68,11 @@ export function ServicesPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const canEdit = useCanEdit();
-  // A viewer cannot add or edit checks, so #add opens nothing for them.
   const [addOpen, setAdding] = useState(location.hash === '#add');
   const adding = canEdit && addOpen;
-  // A server's page opens the form for a check of something on it (?server=id#add).
   const presetServer = new URLSearchParams(location.search).get('server') ?? undefined;
   const servers = useServerNames();
   const [editing, setEditing] = useState<CheckSpec>();
-  // #add opens the form when it is followed while already here too (the Finder's "Add an uptime check").
   useEffect(() => {
     if (location.hash !== '#add') return;
     setEditing(undefined);
@@ -93,7 +84,6 @@ export function ServicesPage() {
   const now = useNow(5000);
   const list = useMemo(() => data?.services ?? [], [data]);
   const counts = { all: list.length, up: list.filter((s) => s.status === 'up').length, down: list.filter((s) => s.status === 'down').length };
-  // edit opens the form on the full definition, which the status list does not carry.
   const edit = async (name: string) => {
     try {
       const spec = (await api.checks()).checks.find((c) => c.name === name);
@@ -212,7 +202,6 @@ export function ServicesPage() {
   );
 }
 
-// useServerNames names the watched servers by id, for the checks that belong to one.
 function useServerNames(): Record<string, string> {
   const [names, setNames] = useState<Record<string, string>>({});
   useEffect(() => {

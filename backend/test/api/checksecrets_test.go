@@ -23,8 +23,6 @@ import (
 
 const hbToken = "hb-token-hb-token-hb"
 
-// secretsServer is an API with a heartbeat and an address with a password in it, and a session for
-// the admin and for a viewer.
 func secretsServer(t *testing.T) (s *api.Server, ctx *monitor.Context, db *storage.Store, admin, viewer *http.Cookie) {
 	t.Helper()
 	db = storage.Open(filepath.Join(t.TempDir(), "s.db"))
@@ -56,8 +54,6 @@ func secretsServer(t *testing.T) (s *api.Server, ctx *monitor.Context, db *stora
 	return s, ctx, db, &http.Cookie{Name: "nightjar_session", Value: adminToken}, &http.Cookie{Name: "nightjar_session", Value: viewerToken}
 }
 
-// A viewer never gets a heartbeat's token (with it they could hide a failed job, or raise false
-// alerts) or a password in a check's address; the admin's list of checks keeps both.
 func TestViewerGetsNoCheckSecrets(t *testing.T) {
 	s, _, _, admin, viewer := secretsServer(t)
 	get := func(path string, cookie *http.Cookie) string {
@@ -75,14 +71,11 @@ func TestViewerGetsNoCheckSecrets(t *testing.T) {
 	if out := get("/api/checks", admin); !strings.Contains(out, hbToken) || !strings.Contains(out, "jay:hunter2@") {
 		t.Fatalf("the admin's checks lost their targets: %s", out)
 	}
-	// The list is the same for both: the admin edits a check from its own full copy.
 	if out := get("/api/services", admin); strings.Contains(out, hbToken) || !strings.Contains(out, "https://example.com/health") {
 		t.Fatalf("services: %s", out)
 	}
 }
 
-// A backup without secrets leaves out heartbeat tokens, passwords in addresses and the ntfy topic;
-// restoring it keeps the ones here.
 func TestBackupWithoutSecretsLeavesOutTargetsAndTopic(t *testing.T) {
 	s, ctx, db, admin, _ := secretsServer(t)
 	db.SaveSettings(map[string]string{"NTFY_URL": "https://ntfy.sh/private-topic", "DASHBOARD_URL": "https://monitor.example.com"})
@@ -113,7 +106,6 @@ func TestBackupWithoutSecretsLeavesOutTargetsAndTopic(t *testing.T) {
 	}
 }
 
-// A part of a backup Nightjar could not load is refused before anything is changed.
 func TestRestoreChecksEveryPartFirst(t *testing.T) {
 	s, ctx, db, admin, _ := secretsServer(t)
 	for _, part := range []string{
@@ -143,12 +135,9 @@ func TestRestoreChecksEveryPartFirst(t *testing.T) {
 	}
 }
 
-// A restore is refused while an update is applied: the restart that puts it in force would wait
-// for the update, and meanwhile what is kept in memory could be saved over it.
 func TestRestoreWaitsForAnUpdate(t *testing.T) {
 	store := storage.Open(":memory:")
 	t.Cleanup(store.Close)
-	// Once blocking is set, every command (the update's first) waits until the test ends.
 	release := make(chan struct{})
 	var blocking atomic.Bool
 	run := func(context.Context, updates.Command) (updates.Output, error) {
@@ -172,7 +161,6 @@ func TestRestoreWaitsForAnUpdate(t *testing.T) {
 			}
 		}
 	}
-	// The check a new target gets runs first.
 	waitFor("the first check never ended", func() bool { got, _ := mgr.Get(st.ID); return got.Busy == "" })
 	blocking.Store(true)
 	if err := mgr.Apply(st.ID); err != nil {
@@ -189,8 +177,6 @@ func TestRestoreWaitsForAnUpdate(t *testing.T) {
 	}
 }
 
-// A deleted check leaves the status page, so a later check given its name is not shown there under
-// the old public label.
 func TestDeletedCheckLeavesTheStatusPage(t *testing.T) {
 	m := newManaged(t)
 	m.send(t, http.MethodPost, "/api/checks", `{"name":"web","type":"tcp","target":"127.0.0.1:1"}`)
@@ -207,7 +193,6 @@ func TestDeletedCheckLeavesTheStatusPage(t *testing.T) {
 	}
 }
 
-// Taking feedback or a notice back that cannot be saved is not reported done.
 func TestTakingBackFeedbackThatCannotBeSaved(t *testing.T) {
 	m := newManaged(t)
 	now := float64(time.Now().Unix())
@@ -227,7 +212,6 @@ func TestTakingBackFeedbackThatCannotBeSaved(t *testing.T) {
 	}
 }
 
-// Each of the status page's 90 days starts at its own local midnight, also before a clock change.
 func TestStatusDaysFollowClockChanges(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {

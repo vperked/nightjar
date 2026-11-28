@@ -15,7 +15,6 @@ import (
 	"nightjar/internal/updates"
 )
 
-// lockedBuffer is live output, read while the runner writes it.
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -42,8 +41,6 @@ func script(t *testing.T, dir, name, body string) string {
 	return p
 }
 
-// fakeSystemdRun stands in for systemd-run: it notes its arguments in calls, then runs the command
-// as a unit would, with the environment, folder and output files it was given. No unit is made.
 func fakeSystemdRun(t *testing.T, dir, version string) (path, calls string) {
 	calls = filepath.Join(dir, "calls")
 	return script(t, dir, "systemd-run", `#!/bin/sh
@@ -89,8 +86,6 @@ func TestUpdateCommandsRunAsUnitsOutsideTheSandbox(t *testing.T) {
 	}}
 	ctx := context.Background()
 
-	// A command runs as its own unit: its output reaches the update as it prints, stdout and stderr
-	// apart, with its exit code.
 	work := t.TempDir()
 	live := &lockedBuffer{}
 	out, err := r.Run(ctx, updates.Command{Argv: []string{"sh", "-c", `echo "first $GREETING"; pwd; echo oops >&2; exit 3`},
@@ -130,7 +125,6 @@ func TestUpdateCommandsRunAsUnitsOutsideTheSandbox(t *testing.T) {
 		t.Errorf("output files are removed: %v", left)
 	}
 
-	// Output shows while the command runs, not only at its end.
 	live = &lockedBuffer{}
 	done := make(chan struct{})
 	go func() {
@@ -151,7 +145,6 @@ func TestUpdateCommandsRunAsUnitsOutsideTheSandbox(t *testing.T) {
 	}
 	<-done
 
-	// What only looks runs in the agent itself: no unit every few seconds while a service starts.
 	os.Remove(calls)
 	if out, err := r.Run(ctx, updates.Command{Argv: []string{"systemctl", "is-active", "plexmediaserver"}}); err != nil || out.Stdout != "active\n" {
 		t.Fatalf("is-active: %+v %v", out, err)
@@ -160,7 +153,6 @@ func TestUpdateCommandsRunAsUnitsOutsideTheSandbox(t *testing.T) {
 		t.Fatalf("read-only commands run directly: %v", direct)
 	}
 
-	// Out of time, the unit itself is stopped, not only the systemd-run waiting on it.
 	start := time.Now()
 	_, err = r.Run(ctx, updates.Command{Argv: []string{"sleep", "30"}, Timeout: 300 * time.Millisecond})
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 10*time.Second {
@@ -172,7 +164,6 @@ func TestUpdateCommandsRunAsUnitsOutsideTheSandbox(t *testing.T) {
 	}
 }
 
-// Without a systemd-run that can write to a file, commands run in the agent itself, and say so.
 func TestUpdateCommandsFallBackToRunningDirectly(t *testing.T) {
 	dir := t.TempDir()
 	oldRun, _ := fakeSystemdRun(t, t.TempDir(), "237")

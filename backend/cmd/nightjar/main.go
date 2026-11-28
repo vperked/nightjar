@@ -1,4 +1,3 @@
-// Command nightjar watches host resources and service uptime, alerts to Discord and serves the dashboard API.
 package main
 
 import (
@@ -62,12 +61,9 @@ import (
 
 var log = logx.Component("Core")
 
-// version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
 func main() {
-	// ssh runs this program to ask for a password when Nightjar puts an SSH key on a server; the
-	// password comes in the environment ssh was given, so it is never on a command line or in a file.
 	if os.Getenv(remote.AskPassEnv) == "1" {
 		fmt.Println(os.Getenv(remote.PasswordEnv))
 		return
@@ -84,9 +80,8 @@ func main() {
 		return
 	}
 
-	environ := os.Environ() // before .env is loaded, so a restart reads .env afresh
+	environ := os.Environ()
 	loadedEnv := loadEnv(*envFile)
-	// The database holds the dashboard's settings, so its own path comes from the environment.
 	db := storage.Open(cmp.Or(strings.TrimSpace(os.Getenv("HISTORY_DB")), config.DefaultHistoryDB))
 	cfg := config.LoadFrom(config.Layered(config.MapLookup(db.Settings()), os.LookupEnv))
 	logx.Setup(logx.Options{Level: cfg.LogLevel, File: cfg.LogFile, MaxBytes: int64(cfg.LogMaxBytes), Backups: cfg.LogBackupCount, JSON: cfg.LogFormat == "json"})
@@ -101,9 +96,6 @@ func main() {
 		os.Exit(runSelfTest(cfg, db))
 	case *installSystemd:
 		os.Exit(install(cfg, loadedEnv, *force || config.Bool("SYSTEMD_FORCE_INSTALL", false)))
-	// .env's switch installs the service when Nightjar is started by hand. The service reads the same
-	// .env, so started by systemd (which sets INVOCATION_ID) it goes on to monitor rather than
-	// installing itself again and exiting, over and over.
 	case config.Bool("INSTALL_SYSTEMD", false) && os.Getenv("INVOCATION_ID") == "":
 		os.Exit(install(cfg, loadedEnv, *force || config.Bool("SYSTEMD_FORCE_INSTALL", false)))
 	}
@@ -112,8 +104,6 @@ func main() {
 	}
 }
 
-// runResetAdmin deletes the admin account and signs everyone out. The next start logs a new setup
-// code to create the account again with.
 func runResetAdmin(db *storage.Store) int {
 	if err := accounts.Reset(db); err != nil {
 		fmt.Fprintln(os.Stderr, "could not reset the admin account:", err)
@@ -123,10 +113,8 @@ func runResetAdmin(db *storage.Store) int {
 	return 0
 }
 
-// restartedEnv marks a process started by restart, which skips the startup and shutdown notices.
 const restartedEnv = "NIGHTJAR_RESTARTED"
 
-// restart replaces this process with a fresh copy (same PID, so systemd keeps tracking it).
 func restart(environ []string) {
 	exe, err := os.Executable()
 	if err == nil {
@@ -172,11 +160,9 @@ func install(cfg config.Settings, envFile string, force bool) int {
 type webhooks struct {
 	hub                                  *notify.Hub
 	main, disk, crash, qbittorrent, plex discord.Sender
-	// channels is every configured destination, unfiltered, for test messages.
-	channels []notify.Channel
+	channels                             []notify.Channel
 }
 
-// discordHook returns nil when the URL is unset or invalid.
 func discordHook(name, url string, cfg config.Settings, origin discord.Origin) *discord.Webhook {
 	if url == "" {
 		return nil
@@ -190,7 +176,6 @@ func discordHook(name, url string, cfg config.Settings, origin discord.Origin) *
 	return w
 }
 
-// alertChannels builds the channels besides Discord that have settings.
 func alertChannels(cfg config.Settings, origin discord.Origin) []notify.Channel {
 	channels, problems := notify.FromSettings(cfg, origin)
 	for _, err := range problems {
@@ -199,10 +184,6 @@ func alertChannels(cfg config.Settings, origin discord.Origin) []notify.Channel 
 	return channels
 }
 
-// connectWebhooks routes every alert through the notification hub, which keeps it in the history
-// and sends it on by the dashboard's rules. Until those say otherwise, Discord hears everything on
-// each category's webhook (disk, kernel and Plex fall back to the main one; qBittorrent does not)
-// and every other channel hears ALERT_CHANNELS_MIN_SEVERITY and up.
 func connectWebhooks(cfg config.Settings, db *storage.Store, pl *plugins.Manager) webhooks {
 	host, _ := os.Hostname()
 	origin := discord.Origin{Host: host, DashboardURL: cfg.DashboardURL}
@@ -240,7 +221,6 @@ func connectWebhooks(cfg config.Settings, db *storage.Store, pl *plugins.Manager
 		dests = append(dests, notify.Destination{Channel: c, Default: func(string) notify.Level { return level }})
 		w.channels = append(w.channels, c)
 	}
-	// Every plugin that delivers alerts is a channel; one turned off hears nothing until it is on.
 	for _, p := range pl.Providing(plugins.Notify) {
 		id := p.ID
 		c := notify.NewPlugin(p.Name, func(payload map[string]any) error {
@@ -315,9 +295,6 @@ func buildContext(cfg config.Settings, db *storage.Store) *monitor.Context {
 		Plugins:      pl,
 		Services:     services.NewMonitor(services.Stored(db, cfg.ServicesFile, func(msg string) { log.Warn(msg) }), db),
 	}
-	// Nightjar's own downtime is not the services': nothing is checked while it is off, a heartbeat
-	// ping sent then was lost, and a check failing while its machine boots or shuts down is failing
-	// because of that.
 	if last := db.LastCheckTime(); last > 0 {
 		now := float64(time.Now().Unix())
 		if excused := ctx.Services.Offline(last, now); len(excused) > 0 {
@@ -357,9 +334,6 @@ func buildContext(cfg config.Settings, db *storage.Store) *monitor.Context {
 		return on
 	}
 	wh.hub.Maintenance = ctx.Maintenance.Holds
-	// The loop sends alerts itself: while one of its own waits on a slow channel, the loop is busy,
-	// not stuck. Alerts from the uptime checks, the API and the rest beat nothing, or a slow channel
-	// would hide a hung loop from the watchdog.
 	wh.hub.Waiting = ctx.LoopWaiting
 	ctx.Activity = func(who, kind, target, detail string) {
 		db.AddActivity(storage.Activity{TS: float64(time.Now().Unix()), Who: who, Kind: kind, Action: detail, Target: target})
@@ -367,15 +341,12 @@ func buildContext(cfg config.Settings, db *storage.Store) *monitor.Context {
 	ctx.MediaCleanup.Record = func(action, target string) { ctx.Activity("Nightjar", "cleanup", target, action) }
 	monitor.ConnectBot(ctx)
 	ctx.Analytics = analytics.NewRecorder(db)
-	ctx.Remote = remote.New(remote.Options{Store: db, Alerts: wh.hub.Route("servers"), Analytics: ctx.Analytics, SSHDir: cfg.SSHDir, AutoUpdate: func() bool { return ctx.Config().AgentAutoUpdate }, UpdatesNotify: func() bool { return ctx.Config().UpdatesNotify }, Limits: func() remote.Limits {
+	ctx.Remote = remote.New(remote.Options{Store: db, Alerts: wh.hub.Route("servers"), Analytics: ctx.Analytics, SSHDir: cfg.SSHDir, AutoUpdate: func() bool { return ctx.Config().AgentAutoUpdate }, AutoRecover: func() bool { return ctx.Config().AgentAutoRecover }, UpdatesNotify: func() bool { return ctx.Config().UpdatesNotify }, Limits: func() remote.Limits {
 		c := ctx.Config()
 		return remote.Limits{Temp: c.TempThreshold, Memory: c.MemoryThreshold, Disk: c.DiskThreshold}
 	}})
 	ctx.Remote.MoveLegacyChecks(ctx.Services)
 	ctx.Attacks = attackWatcher(ctx, db, wh.hub.Route("attacks"))
-	// Firewall rules set from the dashboard, kept in the database and put back in place on start. Rules
-	// that cannot be read are not taken for none: putting "none" in place would lift the owner's blocks,
-	// so the firewall is left as the last run left it, and not managed until a restart can read them.
 	if rules, err := db.MetaValue(firewallKey); err != nil {
 		log.Warn("Firewall rules unreadable; leaving the firewall as it is until Nightjar restarts with its database", "err", err)
 	} else {
@@ -384,7 +355,6 @@ func buildContext(cfg config.Settings, db *storage.Store) *monitor.Context {
 	}
 	ctx.SSHD = &sshd.Manager{}
 	ctx.Tailscale = &tailscale.Manager{}
-	// A monitor restarting itself to apply settings already announced services that were failed.
 	ctx.Units.AnnounceExisting = os.Getenv(restartedEnv) == ""
 	monitor.LoadDrives(ctx)
 	ctx.Cleaner = &cleanup.Cleaner{Logs: logs, Opts: cleanup.Options{
@@ -421,7 +391,7 @@ func buildContext(cfg config.Settings, db *storage.Store) *monitor.Context {
 			if dir := cfg.PlexDataDir; dir != "" {
 				if st, err := os.Stat(dir); err == nil && st.IsDir() {
 					ctx.PlexLogs = plex.NewLogWatcher(dir)
-					ctx.PlexLogs.Poll() // where the log and crash reports stand now
+					ctx.PlexLogs.Poll()
 					log.Info("Plex failure alerts enabled", "dir", dir)
 				} else {
 					log.Info("Plex failure alerts off: no Plex data folder here (set PLEX_DATA_DIR)", "dir", dir)
@@ -484,10 +454,8 @@ func logSummary(ctx *monitor.Context) {
 	log.Info(fmt.Sprintf("Settings: Check every %.1fs | Cooldown %.1fs", cfg.CheckInterval, cfg.AlertCooldown))
 }
 
-// lifecycleGap stops a monitor that keeps crashing and restarting from announcing every start and stop.
 const lifecycleGap = 30 * time.Minute
 
-// announce reports whether a start or stop notice may go out now, and if so remembers that it did.
 func announce(db *storage.Store, kind string) bool {
 	key := "notify.last_" + kind
 	if last, err := strconv.ParseInt(db.Meta(key), 10, 64); err == nil && time.Since(time.Unix(last, 0)) < lifecycleGap {
@@ -503,7 +471,7 @@ func sendStartup(ctx *monitor.Context) {
 		return
 	}
 	log.Info("Sending system info", "to", ctx.AlertDestinations())
-	collect.PerCore() // prime the CPU delta
+	collect.PerCore()
 	time.Sleep(500 * time.Millisecond)
 	per, _ := collect.PerCore()
 	cpuPct := 0.0
@@ -537,8 +505,6 @@ func sendStartup(ctx *monitor.Context) {
 	}
 }
 
-// run monitors until a signal stops it, or until settings saved in the dashboard ask for a
-// restart, which it reports.
 func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) {
 	log.Info("Starting Nightjar " + version)
 	ctx := buildContext(cfg, db)
@@ -553,7 +519,6 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 		defer close(decided)
 		select {
 		case <-restartRequested:
-			// A signal that came at the same moment wins: it asked to stop, not to start again.
 			if stop.Err() == nil {
 				restart = true
 				cancel()
@@ -562,8 +527,6 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 		}
 	}()
 
-	// An update under way (apt or dpkg), or an app store install or removal, holds a restart until
-	// it ends: shutting down waits for them anyway, and this way the dashboard stays up meanwhile.
 	busy := func() bool {
 		return (ctx.Updates != nil && ctx.Updates.Applying() != "") || (ctx.Apps != nil && ctx.Apps.Running())
 	}
@@ -580,7 +543,6 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 			}()
 		})
 	}
-	// A plugin that delivers alerts, found after the start, has no channel until one is set up for it.
 	ctx.Plugins.NotifyChanged = func() {
 		log.Info("Plugins that deliver alerts changed; restarting to set up their channels")
 		requestRestart()
@@ -622,20 +584,14 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 		defer close(remoteDone)
 		ctx.Remote.Run(stop)
 	}()
-	// background is what else runs until the stop, waited for (a while) before the database closes.
 	var background sync.WaitGroup
 	background.Go(func() { ctx.Plugins.Loop(stop) })
 	background.Go(func() { ctx.Attacks.Run(stop) })
 	if ctx.Firewall != nil {
 		background.Go(func() { ctx.Firewall.Start(stop) })
 	}
-	// Keys-only SSH left waiting to be kept by the last run goes back now; a new one goes back unless
-	// kept in time.
 	background.Go(func() { ctx.SSHD.Run(stop) })
-	// A Tailscale change that could cut the dashboard off goes back unless kept in time.
 	background.Go(func() { ctx.Tailscale.Run(stop) })
-	// Something once took the monitor's right to switch users while it ran, which broke apt and git;
-	// say so, and when, if it happens again.
 	background.Go(func() {
 		selfcheck.WatchCaps(stop, time.Minute, func(names []string) {
 			log.Error("Nightjar lost capabilities it started with; what needs them fails until it restarts", "lost", strings.Join(names, ","))
@@ -649,7 +605,6 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 	loop := monitor.NewLoop(ctx)
 	loop.Run(stop)
 	<-decided
-	// Stop catching signals: one more Ctrl+C or SIGTERM during a slow shutdown ends the process.
 	cancel()
 
 	shutdownStart := time.Now()
@@ -659,8 +614,6 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 		log.Info("Shutdown signal received; stopping")
 	}
 	ctx.Watchdog.Stop()
-	// systemd kills a service that takes longer than TimeoutStopSec to stop, and with it apt or dpkg
-	// halfway through an update. While one is under way, ask it for more time.
 	extending := make(chan struct{})
 	defer close(extending)
 	go func() {
@@ -684,21 +637,18 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 		srv.Shutdown(sctx)
 		scancel()
 	}
-	loop.Wait() // running uptime checks still record their results
-	// An app install runs as its own unit and goes on without Nightjar, but its log, and the check
-	// added once it is done, need Nightjar; its script stops after half an hour at most.
+	loop.Wait()
 	if ctx.Apps != nil && ctx.Apps.Running() {
 		log.Info("Waiting for the app install under way to finish before stopping")
 		ctx.Apps.Wait(31 * time.Minute)
 	}
 	<-remoteDone
-	// A media cleanup pass halfway through its removals gets a while to finish and save what it did.
 	if !waitFor(&background, 15*time.Second) {
 		log.Warn("Some background work had not stopped; closing the database without it")
 	}
-	ctx.Analytics.Flush() // the minute in progress
+	ctx.Analytics.Flush()
 	announceStop := !restart && ctx.Webhook != nil && announce(db, "shutdown")
-	db.Close() // after the API and the checks, which use it, have stopped
+	db.Close()
 	elapsed := time.Since(shutdownStart).Seconds()
 	log.Info(fmt.Sprintf("Shutdown complete (%.2fs)", elapsed))
 	if announceStop && discord.Shutdown(ctx.Webhook, time.Since(started).Seconds(), elapsed) {
@@ -710,11 +660,8 @@ func run(cfg config.Settings, db *storage.Store, envFile string) (restart bool) 
 	return restart
 }
 
-// settleAfterBoot is how long after the machine boots a failing check is not counted: the
-// services on it, and its network, take a while to come up after systemd says it has booted.
 const settleAfterBoot = 5 * 60.0
 
-// waitFor waits for wg, at most d, and reports whether it finished.
 func waitFor(wg *sync.WaitGroup, d time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
@@ -729,8 +676,6 @@ func waitFor(wg *sync.WaitGroup, d time.Duration) bool {
 	}
 }
 
-// legacyAutoUpdate carries SYSTEM_UPDATE_APPLY (from before updates had their own page) over to
-// the OS packages target the first time targets are detected.
 func legacyAutoUpdate(db *storage.Store) bool {
 	return config.Bool("SYSTEM_UPDATE_APPLY", false) || strings.EqualFold(db.Settings()["SYSTEM_UPDATE_APPLY"], "true")
 }
@@ -794,8 +739,6 @@ func runSelfTest(cfg config.Settings, db *storage.Store) int {
 	return 1
 }
 
-// checkOwnFiles warns, in the log and as an alert, when another account could change something
-// Nightjar runs, serves or reads its settings from: running as root, that would hand them root.
 func checkOwnFiles(ctx *monitor.Context, cfg config.Settings, envFile string) {
 	self, _ := os.Executable()
 	wd, _ := os.Getwd()
@@ -813,7 +756,6 @@ func checkOwnFiles(ctx *monitor.Context, cfg config.Settings, envFile string) {
 	}
 }
 
-// dashboardOpen are the ports the firewall keeps open for the dashboard: the web's, and its own.
 func dashboardOpen(port int) []firewall.Open {
 	open := []firewall.Open{{Port: 80, What: "web"}, {Port: 443, What: "web"}}
 	if port > 0 && port < 65536 && port != 80 && port != 443 {
@@ -822,17 +764,12 @@ func dashboardOpen(port int) []firewall.Open {
 	return open
 }
 
-// firewallKey is where the firewall rules set from the dashboard are kept.
 const firewallKey = "firewall.rules"
 
-// attacksKey is where the attacks seen are kept, so a restart remembers them.
 const attacksKey = "attacks.history"
 
-// attackWatcher watches this machine for denial-of-service attacks. Package installs, Nightjar's own
-// app installs and updates, and torrent clients explain heavy traffic, so they are not called attacks.
 func attackWatcher(ctx *monitor.Context, db *storage.Store, alerts discord.Sender) *ddos.Watcher {
 	w := &ddos.Watcher{WebLogs: webLogs()}
-	// It defends too, unless switched off on the Network page.
 	w.Defender = &ddos.Defender{
 		On:           defending(db),
 		Trusted:      trustedAddresses(ctx),
@@ -883,8 +820,6 @@ func attackWatcher(ctx *monitor.Context, db *storage.Store, alerts discord.Sende
 	return w
 }
 
-// lockAlerts says when a locked port on this machine is taken by another program, and when it is its
-// service's again.
 func lockAlerts(alerts discord.Sender) func(firewall.LockState) {
 	return func(s firewall.LockState) {
 		if alerts == nil {
@@ -904,8 +839,6 @@ func lockAlerts(alerts discord.Sender) func(firewall.LockState) {
 	}
 }
 
-// defending reads whether the defender is switched on. While that cannot be read it keeps the last
-// answer it had, and until it has one it does not defend, since the owner may have switched it off.
 func defending(db *storage.Store) func() bool {
 	var mu sync.Mutex
 	on := false
@@ -920,7 +853,6 @@ func defending(db *storage.Store) func() bool {
 	}
 }
 
-// attackFields are an attack's methods at their strongest and the addresses most involved.
 func attackFields(a ddos.Attack) []discord.Field {
 	var methods, sources []string
 	for _, f := range a.Methods {
@@ -940,15 +872,11 @@ func attackFields(a ddos.Attack) []discord.Field {
 	return fields
 }
 
-// trustedAddresses are addresses the defender never blocks: DDOS_TRUSTED's (addresses or networks,
-// separated by commas or spaces), and the servers Nightjar watches, which it must keep reaching. Their
-// names are looked up at most every ten minutes, in the background: the defender asks while it holds
-// its own lock, and a lookup during a flood can take seconds per name.
 func trustedAddresses(ctx *monitor.Context) func() []string {
 	var mu sync.Mutex
 	var servers []string
 	var looked time.Time
-	known := map[string][]string{} // each name's addresses, kept for when a lookup fails
+	known := map[string][]string{}
 	lookup := func() {
 		var found []string
 		for _, h := range ctx.Remote.List(0) {
@@ -1000,8 +928,6 @@ func trustedAddresses(ctx *monitor.Context) func() []string {
 	}
 }
 
-// webBlockFile is the nginx file the defender blocks addresses in that reach the web server through
-// Cloudflare: WEB_BLOCK_FILE ("off" for none), or a file in nginx's conf.d when nginx is installed.
 func webBlockFile() string {
 	if v := strings.TrimSpace(os.Getenv("WEB_BLOCK_FILE")); v != "" {
 		if v == "off" {
@@ -1017,7 +943,6 @@ func webBlockFile() string {
 	return ""
 }
 
-// webLogs are nginx's access logs, current ones only, to count web requests in.
 func webLogs() []string {
 	paths, _ := filepath.Glob("/var/log/nginx/*access*.log")
 	return paths

@@ -1,5 +1,4 @@
 #!/usr/bin/env sh
-# Builds bin/nightjar (UI embedded) without needing make. Requires Go 1.26+ and Node 20.19+.
 set -eu
 cd "$(dirname "$0")"
 

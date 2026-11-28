@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// The dashboard config names the server's time zone, which weekly maintenance and quiet hours
-// follow, with its offset now.
 func TestConfigTimeZone(t *testing.T) {
 	s, _ := newServer(t, "", false)
 	rec := httptest.NewRecorder()

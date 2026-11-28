@@ -1,7 +1,3 @@
-/*
-  The dashboard's styles, one file per area. The order is the cascade: later files can rely on
-  earlier ones (tokens and base first, then the frame and shared pieces, then pages, then motion).
-*/
 @import './styles/base.css';
 @import './styles/frame.css';
 @import './styles/cards.css';

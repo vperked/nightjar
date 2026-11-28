@@ -7,8 +7,6 @@ import (
 	"nightjar/internal/storage"
 )
 
-// A check renamed while it runs, its old name taken by a new check that then runs too: each
-// result goes to the check its run was claimed from, not to whichever has the name now.
 func TestAResultGoesToTheCheckItWasClaimedFrom(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -44,8 +42,6 @@ func TestAResultGoesToTheCheckItWasClaimedFrom(t *testing.T) {
 	}
 }
 
-// A check deleted while it runs, and a new one made with its name: the old run's result is
-// dropped, not recorded (nor alerted, nor repaired) as the new check's.
 func TestADeletedChecksResultIsNotTheNewOnes(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()

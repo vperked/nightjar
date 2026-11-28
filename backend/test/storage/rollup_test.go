@@ -10,14 +10,11 @@ import (
 
 func f(v float64) *float64 { return &v }
 
-// Hours roll up once finished, keep their peaks and minute counts, and outlive the minutes they came from.
 func TestRollupSamplesOutlivesMinutes(t *testing.T) {
 	s := storage.Open(filepath.Join(t.TempDir(), "h.db"))
 	defer s.Close()
-	const day0 = 1_700_000_000 / 86400 * 86400 // midnight
+	const day0 = 1_700_000_000 / 86400 * 86400
 	var rows []storage.Sample
-	// Two full hours of minutes for "nas": CPU 10 then 30, a 90% spike in the second, half the checks
-	// missed in the first hour.
 	for m := 0; m < 120; m++ {
 		cpu, up := 10.0, 1.0
 		if m >= 60 {
@@ -31,7 +28,6 @@ func TestRollupSamplesOutlivesMinutes(t *testing.T) {
 		}
 		rows = append(rows, r)
 	}
-	// One minute in the hour still going: not rolled up yet.
 	rows = append(rows, storage.Sample{Host: "nas", TS: day0 + 2*3600 + 60, Up: 1, CPU: f(50), CPUMax: f(50)})
 	s.AddSamples(rows)
 
@@ -42,7 +38,6 @@ func TestRollupSamplesOutlivesMinutes(t *testing.T) {
 		t.Fatalf("second run redid %d hours, want only the last one rolled up (1)", n)
 	}
 
-	// Drop every minute; the hourly rows still answer a long range, plus the minute after them.
 	s.PruneSamples(day0 + 3*3600)
 	b := s.SampleBuckets("nas", day0, 86400)
 	if len(b) != 1 {
@@ -62,7 +57,6 @@ func TestRollupSamplesOutlivesMinutes(t *testing.T) {
 		t.Errorf("up = %v, want 0.75", day.Up)
 	}
 
-	// Minute-sized buckets still read minutes only.
 	if got := s.SampleBuckets("nas", day0, 60); len(got) != 0 {
 		t.Errorf("minute buckets came from hourly rows: %+v", got)
 	}
@@ -77,7 +71,6 @@ func TestRollupSamplesOutlivesMinutes(t *testing.T) {
 	}
 }
 
-// The minutes after the last rolled-up hour fill in the long ranges, so nothing recent is missing.
 func TestLongBucketsIncludeMinutesAfterRollup(t *testing.T) {
 	s := storage.Open(filepath.Join(t.TempDir(), "h.db"))
 	defer s.Close()
@@ -86,14 +79,13 @@ func TestLongBucketsIncludeMinutesAfterRollup(t *testing.T) {
 		{Host: "a", TS: t0, Up: 1, CPU: f(10)},
 		{Host: "a", TS: t0 + 3600, Up: 1, CPU: f(40)},
 	})
-	s.RollupSamples(t0 + 3600 + 30) // rolls up the first hour only
+	s.RollupSamples(t0 + 3600 + 30)
 	b := s.SampleBuckets("a", t0, 7200)
 	if len(b) != 1 || b[0].Minutes != 2 || b[0].CPU == nil || *b[0].CPU != 25 {
 		t.Fatalf("got %+v, want one bucket of 2 minutes averaging 25", b)
 	}
 }
 
-// Outage minutes outlive the minutes they came from, so a year's outages can still be listed.
 func TestDownMinutesOutliveMinutes(t *testing.T) {
 	s := storage.Open(filepath.Join(t.TempDir(), "h.db"))
 	defer s.Close()
@@ -101,15 +93,15 @@ func TestDownMinutesOutliveMinutes(t *testing.T) {
 	var rows []storage.Sample
 	for m := 0; m < 60; m++ {
 		up := 1.0
-		if m >= 10 && m < 13 { // a three-minute outage
+		if m >= 10 && m < 13 {
 			up = 0
 		}
 		rows = append(rows, storage.Sample{Host: "nas", TS: t0 + float64(m)*60, Up: up})
 	}
-	rows = append(rows, storage.Sample{Host: "nas", TS: t0 + 3600 + 60, Up: 0}) // still in its minute table
+	rows = append(rows, storage.Sample{Host: "nas", TS: t0 + 3600 + 60, Up: 0})
 	s.AddSamples(rows)
 	s.RollupSamples(t0 + 3600 + 120)
-	s.PruneSamples(t0 + 3600) // the first hour's minutes are gone
+	s.PruneSamples(t0 + 3600)
 
 	got := s.DownMinutes("nas", 0)
 	want := []float64{t0 + 600, t0 + 660, t0 + 720, t0 + 3660}
@@ -121,7 +113,6 @@ func TestDownMinutesOutliveMinutes(t *testing.T) {
 			t.Fatalf("down minutes %v, want %v", got, want)
 		}
 	}
-	// Rolling up again does not count a minute twice.
 	s.RollupSamples(t0 + 2*3600 + 30)
 	if n := len(s.DownMinutes("nas", 0)); n != 4 {
 		t.Errorf("after a second rollup: %d down minutes, want 4", n)

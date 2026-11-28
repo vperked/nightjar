@@ -1,8 +1,4 @@
-/* Public status page */
-
 .status-page {
-  /* Bars, dots and badges use the bright marks; text keeps the darker tones that read on white. */
-  /* Good days are a touch quieter than the marks, so a bad day stands out from ninety good ones. */
   --day-good: color-mix(in srgb, var(--good-mark) 80%, var(--surface));
   --day-minor: var(--warn-mark);
   --day-major: var(--crit-mark);
@@ -11,7 +7,6 @@
   margin: 0 auto;
   padding: 64px 24px 48px;
 }
-/* On white, cards sit on white too: the border and shadow set them apart, not a grey fill. */
 :root[data-theme='light'] .status-page {
   --surface: var(--bg);
 }
@@ -33,8 +28,6 @@
   line-height: 1.6;
   white-space: pre-line;
 }
-
-/* ---------- announcement ---------- */
 
 .status-announcement {
   --tone: var(--series-1);
@@ -69,8 +62,6 @@
   line-height: 1.55;
   white-space: pre-line;
 }
-
-/* ---------- the headline ---------- */
 
 .status-hero {
   --tone: var(--good);
@@ -120,11 +111,9 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* Amber is light in both themes, so its mark is drawn dark. */
 .status-hero.degraded .status-hero-icon svg {
   stroke: #1f1600;
 }
-/* A slow ring while something is wrong, so the page reads at a glance. */
 .status-hero.degraded .status-hero-icon::after,
 .status-hero.outage .status-hero-icon::after {
   content: '';
@@ -162,7 +151,6 @@
   color: var(--ink-2);
   font-size: 14px;
 }
-/* The facts under the verdict: uptime, how many services, and how fresh it is. */
 .status-hero-facts {
   display: flex;
   flex-wrap: wrap;
@@ -197,8 +185,6 @@
     opacity: 0.35;
   }
 }
-
-/* ---------- groups and services ---------- */
 
 .status-group {
   margin-top: 30px;
@@ -292,7 +278,6 @@
   background: var(--mark);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--mark) 20%, transparent);
 }
-/* A service that is down pulses gently, like the headline. */
 .status-state.down .status-dot {
   animation: status-dot 2s ease-in-out infinite;
 }
@@ -301,8 +286,6 @@
     box-shadow: 0 0 0 5px color-mix(in srgb, var(--mark) 10%, transparent);
   }
 }
-
-/* ---------- 90 days ---------- */
 
 .day-bars-wrap {
   position: relative;
@@ -376,7 +359,6 @@
 .day-tip-sub {
   color: var(--ink-3);
 }
-/* One scale at the foot of each list, for every row's bars. */
 .status-scale {
   display: flex;
   align-items: center;
@@ -461,14 +443,12 @@
   .status-scale {
     padding: 9px 16px 11px;
   }
-  /* The bars show 30 days here, so the figure beside them is the 30-day one. */
   .status-row.has-days .status-row-uptime .long {
     display: none;
   }
   .status-row.has-days .status-row-uptime .short {
     display: inline;
   }
-  /* A phone shows the last 30 days, which still have room to read: DayBars draws only those. */
   .day-bars {
     gap: 3px;
   }
@@ -478,7 +458,6 @@
   .status-scale .short {
     display: inline;
   }
-  /* The tag goes above the notice, so the text keeps the full width. */
   .status-notice {
     flex-direction: column;
     gap: 8px;
@@ -512,7 +491,6 @@
   }
 }
 
-/* The owner's own HTML: a little spacing and sensible images and links; their CSS does the rest. */
 .status-custom {
   overflow-wrap: anywhere;
 }
@@ -538,7 +516,6 @@
   margin-bottom: 0;
 }
 
-/* Ongoing incidents and planned maintenance, under the headline. */
 .status-notices {
   display: grid;
   gap: 10px;
@@ -597,7 +574,6 @@
   font-size: 12.5px;
 }
 
-/* Settled incidents, at the foot: a timeline, newest first. */
 .status-incidents {
   margin-top: 36px;
 }
@@ -610,7 +586,6 @@
   position: relative;
   padding: 14px 4px 14px 28px;
 }
-/* The rail, and each incident's dot on it. */
 .status-incident::before {
   content: '';
   position: absolute;

@@ -72,14 +72,12 @@ func TestAnUnconfirmedHostKeyIsShownAndCanBeTrusted(t *testing.T) {
 	}
 	login := map[string]any{"host": "vps.example.net", "key": k.Path}
 
-	// The first time, the password goes nowhere: the browser gets the key to check.
 	code, out := call("/api/ssh/authorize", map[string]any{"login": login, "password": "hunter2"})
 	if code != http.StatusUnprocessableEntity || out["host_key"] != "ED25519 SHA256:ed" || logins != 0 {
 		t.Fatalf("authorize before trusting: %d %v, %d logins", code, out, logins)
 	}
 	hostKey := out["host_key"]
 
-	// A key the server does not present is refused.
 	if code, out := call("/api/ssh/trust", map[string]any{"login": login, "host_key": "ED25519 SHA256:other"}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("trust the wrong key: %d %v", code, out)
 	}
@@ -90,7 +88,6 @@ func TestAnUnconfirmedHostKeyIsShownAndCanBeTrusted(t *testing.T) {
 		t.Fatalf("trust: %d %v", code, out)
 	}
 
-	// Once confirmed, the password goes.
 	code, out = call("/api/ssh/authorize", map[string]any{"login": login, "password": "hunter2"})
 	if code != http.StatusOK || out["ok"] != true || logins != 1 {
 		t.Fatalf("authorize after trusting: %d %v, %d logins", code, out, logins)

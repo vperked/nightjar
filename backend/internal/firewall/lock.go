@@ -1,20 +1,5 @@
 package firewall
 
-// Locks pin a port to the service listening on it. While another program holds a locked port (the
-// service stopped and something else took the port, or something else listens beside it) the firewall
-// drops what comes to that port from the network, ahead of every rule, and says so; when the port is
-// the service's again, or nothing holds it, the drop is lifted. A port nothing listens on is left be:
-// the machine refuses what comes to it anyway, and a service restarting is not cut off.
-//
-// The service is its systemd unit when it runs in one: whatever runs in that unit may hold the port,
-// so an upgrade that moves its executable, or helpers it hands its socket to (Postfix's smtpd, Dovecot's
-// imap-login), are still the service. Outside a unit it is its executable, and the processes it starts.
-// A program listening on loopback alone takes nothing, since the network cannot reach it.
-//
-// The firewall cannot tell which program a packet will reach, so the port is watched instead, every
-// few seconds. The ports kept open whatever the rules (SSH's, the dashboard's, the agent's) are only
-// watched: a mistake there would cut everyone off, the dashboard included.
-
 import (
 	"cmp"
 	"context"
@@ -27,48 +12,34 @@ import (
 	"time"
 )
 
-// Lock pins a port to a service: the one listening on it when it was locked.
 type Lock struct {
 	ID    string `json:"id"`
 	Port  uint16 `json:"port"`
 	Proto string `json:"proto"`
-	// Service is what may hold the port: its systemd service when it had one, else its executable.
 	Service
 	Added float64 `json:"added"`
 }
 
-// The states of a lock.
 const (
-	// LockHeld is a locked port held by its service.
-	LockHeld = "held"
-	// LockIdle is a locked port nothing listens on.
-	LockIdle = "idle"
-	// LockTaken is a locked port another program holds: what comes to it is dropped, unless it is
-	// one kept open.
+	LockHeld  = "held"
+	LockIdle  = "idle"
 	LockTaken = "taken"
 )
 
-// LockState is a lock and how its port stands.
 type LockState struct {
 	Lock
-	State string `json:"state"`
-	// Holder is what holds the port instead, while it is taken.
-	Holder *Service `json:"holder,omitempty"`
-	// Since is when it was taken.
-	Since float64 `json:"since,omitempty"`
-	// WatchOnly is a lock on a port kept open whatever the rules (SSH's, the dashboard's, the
-	// agent's), whose traffic is never dropped.
-	WatchOnly bool `json:"watch_only,omitempty"`
+	State     string   `json:"state"`
+	Holder    *Service `json:"holder,omitempty"`
+	Since     float64  `json:"since,omitempty"`
+	WatchOnly bool     `json:"watch_only,omitempty"`
 }
 
-// Words puts how a lock stands in words, for alerts: "port 5432/tcp is held by python3, not postgresql".
 func (s LockState) Words() string {
 	port := fmt.Sprintf("port %d/%s", s.Port, s.Proto)
 	switch s.State {
 	case LockTaken:
 		by := "another program"
 		if h := s.Holder; h != nil {
-			// The program there, as it runs, and the unit it runs in when that is not the service's.
 			by = cmp.Or(h.Program, filepath.Base(h.Exe))
 			if h.Exe != "" && h.Exe != by {
 				by += " (" + h.Exe + ")"
@@ -84,22 +55,15 @@ func (s LockState) Words() string {
 	return fmt.Sprintf("%s is held by %s", port, s.Name())
 }
 
-// maxLocks is how many ports can be locked.
 const maxLocks = 100
 
-// fullScanEvery is how many lock checks go by before the holders are read again however the sockets
-// look: a socket handed to another program (a service that runs a shell over itself) is the same
-// socket.
 const fullScanEvery = 6
 
-// lockWatch is what the lock checks remember between them.
 type lockWatch struct {
-	sig   string // the locked ports' sockets at the last full read
+	sig   string
 	count int
 }
 
-// matches says whether a lock lets a process hold its port: anything in the service's systemd unit,
-// else the same executable.
 func (l Lock) matches(s Service) bool {
 	if l.Unit != "" {
 		return s.Unit == l.Unit
@@ -110,7 +74,6 @@ func (l Lock) matches(s Service) bool {
 	return l.Program == "" || s.Program == l.Program
 }
 
-// sameService says whether two holders are the one service, as a lock would see them.
 func sameService(a, b Service) bool {
 	if a.Unit != "" || b.Unit != "" {
 		return a.Unit == b.Unit
@@ -118,11 +81,6 @@ func sameService(a, b Service) bool {
 	return a.Exe == b.Exe
 }
 
-// evaluate says how each lock's port stands, from the processes holding each port. The service's
-// processes, and the ones they started that hold the socket too, hold it. Nothing else holding it
-// takes it but a program the network can reach: systemd (PID 1) holding a socket for a service it
-// starts on demand, a process exiting (its executable already gone), and a program on loopback alone
-// are passed over.
 func evaluate(locks []Lock, holders map[string][]holder) map[string]LockState {
 	out := map[string]LockState{}
 	for _, l := range locks {
@@ -158,14 +116,12 @@ func evaluate(locks []Lock, holders map[string][]holder) map[string]LockState {
 	return out
 }
 
-// Locks says how each locked port stands, as the last check found it.
 func (m *Manager) Locks() []LockState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.lockStatesLocked()
 }
 
-// Taken are the locked ports another program holds now.
 func (m *Manager) Taken() []LockState {
 	var out []LockState
 	for _, s := range m.Locks() {
@@ -191,7 +147,6 @@ func (m *Manager) lockStatesLocked() []LockState {
 	return out
 }
 
-// keptPortsLocked are the ports kept open whatever the rules: SSH's, the dashboard's, the agent's.
 func (m *Manager) keptPortsLocked() []uint16 {
 	var out []uint16
 	for _, o := range m.openLocked() {
@@ -200,7 +155,6 @@ func (m *Manager) keptPortsLocked() []uint16 {
 	return out
 }
 
-// takenLocked are the locks whose port's traffic is dropped now: taken, and not kept open.
 func (m *Manager) takenLocked() []Lock {
 	var out []Lock
 	for _, s := range m.lockStatesLocked() {
@@ -211,7 +165,6 @@ func (m *Manager) takenLocked() []Lock {
 	return out
 }
 
-// Lock pins a port ("tcp" or "udp") to the service listening on it now.
 func (m *Manager) Lock(ctx context.Context, port uint16, proto string) (LockState, error) {
 	proto = strings.ToLower(strings.TrimSpace(proto))
 	if proto == "" {
@@ -248,8 +201,6 @@ func (m *Manager) Lock(ctx context.Context, port uint16, proto string) (LockStat
 	return m.lockStatesLocked()[len(m.locks)-1], nil
 }
 
-// Relock pins a locked port to the service holding it now, for when the one there is the right one
-// after all: a service moved to another executable, or replaced by another.
 func (m *Manager) Relock(ctx context.Context, id string) (LockState, error) {
 	m.mu.Lock()
 	i := slices.IndexFunc(m.locks, func(l Lock) bool { return l.ID == id })
@@ -288,7 +239,6 @@ func (m *Manager) Relock(ctx context.Context, id string) (LockState, error) {
 	return m.lockStatesLocked()[i], nil
 }
 
-// Unlock takes a lock off, and the drop it put in place with it.
 func (m *Manager) Unlock(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -312,8 +262,6 @@ func (m *Manager) Unlock(ctx context.Context, id string) error {
 	return nil
 }
 
-// soleService is the one service listening on a port, to lock it to: the processes that are not
-// helpers of another holding it, and, beside one the network reaches, not those on loopback alone.
 func soleService(hs []holder, port uint16, proto string) (Service, error) {
 	rs := roots(hs)
 	if slices.ContainsFunc(rs, func(h holder) bool { return !h.local }) {
@@ -341,7 +289,6 @@ func soleService(hs []holder, port uint16, proto string) (Service, error) {
 	return Service{}, fmt.Errorf("nothing listens on port %d/%s to lock it to", port, proto)
 }
 
-// watchLocks checks the locked ports every LockEvery until ctx ends.
 func (m *Manager) watchLocks(ctx context.Context) {
 	m.CheckLocks(ctx)
 	t := time.NewTicker(cmp.Or(m.LockEvery, 5*time.Second))
@@ -356,9 +303,6 @@ func (m *Manager) watchLocks(ctx context.Context) {
 	}
 }
 
-// CheckLocks reads who holds each locked port and drops, or stops dropping, what comes to those
-// another program took. The holders are read again only when the locked ports' sockets changed, and
-// every few checks besides, since reading them looks through every process.
 func (m *Manager) CheckLocks(ctx context.Context) {
 	m.mu.Lock()
 	if !m.started || m.problem != "" || len(m.locks) == 0 {
@@ -397,7 +341,6 @@ func (m *Manager) CheckLocks(ctx context.Context) {
 	before := slices.Clone(m.takenLocked())
 	var events []LockState
 	for _, l := range m.locks {
-		// A lock made, or relocked to another program, since the read began is left to the next.
 		if r, ok := read[l.ID]; !ok || r != l {
 			continue
 		}
@@ -422,7 +365,6 @@ func (m *Manager) CheckLocks(ctx context.Context) {
 			log.Warn("Could not change the drops on locked ports", "err", err)
 		}
 	}
-	// What is reported is the state with WatchOnly filled in.
 	full := map[string]LockState{}
 	for _, s := range m.lockStatesLocked() {
 		full[s.ID] = s

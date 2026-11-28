@@ -15,7 +15,6 @@ import (
 	"nightjar/internal/services"
 )
 
-// fieldSender keeps every alert's fields as text, to check what an alert gives away.
 type fieldSender struct {
 	fakeSender
 	mu     sync.Mutex
@@ -43,9 +42,7 @@ func TestAlertsDoNotCarryCheckSecrets(t *testing.T) {
 	ctx.Webhook = wh
 	const token = "Xy3secretHeartbeatToken"
 	ctx.Services = services.NewMonitor([]services.Spec{
-		// No schedule: judged down at once.
 		{Name: "backup", Type: "heartbeat", Target: token, Interval: 30},
-		// Nothing listens on port 1.
 		{Name: "nas", Type: "http", Target: "http://admin:hunter2@127.0.0.1:1/status?apikey=abc123&page=x", Timeout: 2, Interval: 5},
 	}, nil)
 	eval := evaluator(ctx)
@@ -71,14 +68,11 @@ func TestSlowUptimeCheckBacksOff(t *testing.T) {
 	defer upstream.Close()
 	wh := &fakeSender{}
 	ctx := testContext(wh)
-	// Checked every 10 minutes, longer than the 300s recovery period.
 	ctx.Services = services.NewMonitor([]services.Spec{{Name: "api", Type: "http", Target: upstream.URL, Timeout: 2, Interval: 600}}, nil)
 	eval := evaluator(ctx)
 	for now := 1000.0; now <= 2800; now += 600 {
 		eval(monitor.Snapshot{Now: now})
 	}
-	// Each result is the same outage, so the cooldown escalates (300s, 600s, 1200s) instead of
-	// every result starting a new episode and alerting.
 	expectTitles(t, wh, "api is down", "api is down", "api is down")
 }
 
@@ -120,8 +114,6 @@ func TestManyTorrentsKeepTheirState(t *testing.T) {
 		eval(monitor.Snapshot{Now: now})
 		eval(monitor.Snapshot{Now: now})
 	}
-	// Every torrent has been stalled since 0: had some been forgotten and re-tracked, their
-	// stall would have restarted and not yet reached the threshold.
 	if got := len(wh.all()); got != n {
 		t.Fatalf("%d of %d stalled torrents were reported", got, n)
 	}

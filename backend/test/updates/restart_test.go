@@ -11,9 +11,6 @@ import (
 	"nightjar/internal/updates"
 )
 
-// An update cut off by a restart (the agent's memory cap, a stop that outlasts systemd's patience)
-// is not started again on top of the one still running: the new process waits for what was left
-// running, then counts the update as a run whose end it did not see, and checks it again.
 func TestAnUpdateCutOffByARestartIsAccountedFor(t *testing.T) {
 	store := openStore(t)
 	g := newGated(&fakeHost{version: "1.0.0", next: "1.1.0", active: true})
@@ -28,7 +25,6 @@ func TestAnUpdateCutOffByARestartIsAccountedFor(t *testing.T) {
 	<-g.started
 	t.Cleanup(func() { close(g.release); before.Wait(5 * time.Second) })
 
-	// The process restarts while install-app still runs.
 	settled := make(chan struct{})
 	waited := make(chan struct{})
 	after := updates.New(updates.Options{Store: store, Run: g.run, GitHubAPI: gh, Poll: time.Millisecond, Timeout: time.Minute,
@@ -45,7 +41,6 @@ func TestAnUpdateCutOffByARestartIsAccountedFor(t *testing.T) {
 	if run.OK || run.Auto || run.From != "1.0.0" || !strings.Contains(run.Detail, "restarted") || st.Running != nil {
 		t.Fatalf("the cut-off update is a run whose end is not known: %+v (running %+v)", run, st.Running)
 	}
-	// Still on offer, but already tried: the window does not start it again.
 	for range 3 {
 		after.Tick(time.Now(), time.Hour, updates.Window{})
 	}
@@ -55,8 +50,6 @@ func TestAnUpdateCutOffByARestartIsAccountedFor(t *testing.T) {
 	}
 }
 
-// A short window (04:00–04:05) can close while the check round it opened still runs. What that
-// round finds is installed when it ends, once.
 func TestAShortWindowInstallsWhatItsCheckFound(t *testing.T) {
 	g := newGated(&fakeHost{version: "1.0.0", next: "1.1.0", active: true})
 	m := newManager(t, openStore(t), g.run, github(t, "1.1.0").URL, nil)
@@ -68,10 +61,10 @@ func TestAShortWindowInstallsWhatItsCheckFound(t *testing.T) {
 	window := updates.MinuteWindow(240, 245)
 	at := func(h, min int) time.Time { return time.Date(2026, 3, 10, h, min, 0, 0, time.Local) }
 	g.holdOn("app --version")
-	m.Tick(at(4, 0), time.Hour, window) // opens the window: a check round first
+	m.Tick(at(4, 0), time.Hour, window)
 	<-g.started
 	m.Tick(at(4, 2), time.Hour, window)
-	m.Tick(at(4, 6), time.Hour, window) // closed, the round still running
+	m.Tick(at(4, 6), time.Hour, window)
 	g.holdOn("")
 	close(g.release)
 	deadline := time.Now().Add(10 * time.Second)
@@ -89,7 +82,6 @@ func TestAShortWindowInstallsWhatItsCheckFound(t *testing.T) {
 	if !st.Runs[0].OK || !st.Runs[0].Auto {
 		t.Fatalf("run: %+v", st.Runs[0])
 	}
-	// Once: the next closed tick, a day's interval later, has nothing held over.
 	m.Tick(at(4, 8), time.Hour, window)
 	time.Sleep(50 * time.Millisecond)
 	if n := g.count("install-app"); n != 1 {
@@ -97,7 +89,6 @@ func TestAShortWindowInstallsWhatItsCheckFound(t *testing.T) {
 	}
 }
 
-// "settings" names the update schedule's route beside the targets', so no target can have it.
 func TestSettingsIsNotATargetID(t *testing.T) {
 	if got := updates.Slug("Settings"); got != "settings-target" {
 		t.Fatalf("Slug(Settings) = %q", got)
@@ -115,8 +106,6 @@ func TestSettingsIsNotATargetID(t *testing.T) {
 	}
 }
 
-// What sign-in guards is everything that decides what runs as root or where a stored key goes, and
-// a save from the dashboard, which leaves out a release's checked download, changes none of it.
 func TestLockedCoversWhatRunsAsRoot(t *testing.T) {
 	base := updates.Spec{ID: "qbt", Name: "qBittorrent", Kind: updates.KindRelease, Repo: "a/b", VersionCommand: "v", UpdateCommand: "u", Asset: "x.AppImage", AssetRepo: "c/d", Unit: "qbt"}
 	for name, change := range map[string]func(*updates.Spec){
@@ -141,8 +130,6 @@ func TestLockedCoversWhatRunsAsRoot(t *testing.T) {
 	}
 }
 
-// What a command prints is kept up to a limit, its start and its end: a build that prints without
-// end must not fill the agent's memory in the middle of an update.
 func TestCommandOutputIsCapped(t *testing.T) {
 	var b updates.OutputBuffer
 	chunk := []byte(strings.Repeat("x", 64<<10))
@@ -159,7 +146,6 @@ func TestCommandOutputIsCapped(t *testing.T) {
 		t.Fatalf("kept start %q … end %q", s[:20], s[len(s)-20:])
 	}
 
-	// Kept exactly, in odd-sized writes that wrap the end around.
 	data := make([]byte, 3*updates.MaxOutput+12345)
 	for i := range data {
 		data[i] = byte('a' + i%26 + i/7777%3)

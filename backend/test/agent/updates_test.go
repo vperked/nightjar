@@ -16,8 +16,6 @@ import (
 	"nightjar/internal/updates"
 )
 
-// aptMachine is a pretend server with one Debian package at 1.0, and 2.0 to install. While hold is
-// set, installing waits for it to close.
 type aptMachine struct {
 	mu                   sync.Mutex
 	installed, candidate string
@@ -72,7 +70,6 @@ func (a *aptMachine) count() int {
 
 var plex = updates.Spec{ID: "plex", Name: "Plex", Kind: updates.KindApt, Package: "plexmediaserver"}
 
-// agentUpdates is an agent's update manager on a pretend machine, its targets in a file in dir.
 func agentUpdates(t *testing.T, dir string, m *aptMachine) *agent.Updates {
 	t.Helper()
 	store, err := updates.OpenFileStore(filepath.Join(dir, "updates.json"))
@@ -145,7 +142,6 @@ func TestTheDashboardManagesTheAgentsUpdates(t *testing.T) {
 		t.Fatalf("targets: %v", targets)
 	}
 
-	// Checking, updating and the rest, with the answers the dashboard's own routes give.
 	if a := callAgent(t, h, tok, http.MethodPost, agent.UpdatesPath+"/check", "{}"); a.code != http.StatusAccepted || a.body["queued"] != true {
 		t.Fatalf("check: %+v", a)
 	}
@@ -160,7 +156,6 @@ func TestTheDashboardManagesTheAgentsUpdates(t *testing.T) {
 	if a := callAgent(t, h, tok, http.MethodPost, agent.UpdatesPath+"/nope/check", "{}"); a.code != http.StatusNotFound || a.body["error"] != updates.ErrNotFound.Error() {
 		t.Fatalf("no such target: %+v", a)
 	}
-	// The agent is never a target of its own: the dashboard updates it.
 	a = callAgent(t, h, tok, http.MethodPost, agent.UpdatesPath, `{"id":"tool","name":"Tool","kind":"release","repo":"a/b","version_command":"tool -v","self":true}`)
 	if a.code != http.StatusCreated || a.body["target"].(map[string]any)["self"] != nil {
 		t.Fatalf("add: %+v", a)
@@ -182,7 +177,6 @@ func TestTheDashboardManagesTheAgentsUpdates(t *testing.T) {
 		t.Fatalf("detect finds nothing new: %+v", a)
 	}
 
-	// Settings: checked, kept, and answered with the whole view.
 	for _, bad := range []string{`{"interval": 100}`, `{"interval": 3600.5}`, `{"window": {"start": 1440}}`, `{"window": {"end": -1}}`, `not json`} {
 		if a := callAgent(t, h, tok, http.MethodPut, agent.UpdatesPath+"/settings", bad); a.code != http.StatusBadRequest || a.body["error"] == nil {
 			t.Fatalf("settings %s: %+v", bad, a)
@@ -193,7 +187,6 @@ func TestTheDashboardManagesTheAgentsUpdates(t *testing.T) {
 	if a.code != http.StatusOK || a.body["enabled"] != false || a.body["interval"] != 3600.0 || a.body["notify"] != false || window["label"] != "01:30–02:30" || a.body["targets"] == nil {
 		t.Fatalf("settings: %+v", a)
 	}
-	// Left out, a setting stays as it was.
 	if a := callAgent(t, h, tok, http.MethodPut, agent.UpdatesPath+"/settings", `{"notify": true}`); a.body["interval"] != 3600.0 || a.body["notify"] != true {
 		t.Fatalf("partial settings: %+v", a)
 	}
@@ -219,14 +212,12 @@ func TestTheAgentsUpdatesChangeOnlyOverHTTPS(t *testing.T) {
 		}
 	}
 
-	// An agent without an update manager says so, in JSON.
 	bare := agent.NewSampler("test")
 	if a := callAgent(t, agent.Handler(bare, tok, nil, true), tok, http.MethodGet, agent.UpdatesPath, ""); a.code != http.StatusNotFound || a.body["error"] != "this agent does not manage updates" {
 		t.Fatalf("no manager: %+v", a)
 	}
 }
 
-// The agent checks and installs on its own schedule, as the settings say.
 func TestTheAgentTicksItsUpdatesAsTheSettingsSay(t *testing.T) {
 	machine := newAptMachine()
 	u := agentUpdates(t, t.TempDir(), machine)
@@ -253,7 +244,6 @@ func TestTheAgentTicksItsUpdatesAsTheSettingsSay(t *testing.T) {
 	if !settleAgent(t, u, "plex", func(updates.Status) bool { return true }).Available {
 		t.Fatal("the check found the update")
 	}
-	// Auto-update in a window open now installs it.
 	auto := plex
 	auto.Auto = true
 	if _, err := u.Manager.Save("plex", auto); err != nil {
@@ -261,7 +251,6 @@ func TestTheAgentTicksItsUpdatesAsTheSettingsSay(t *testing.T) {
 	}
 	now := time.Now()
 	minute := now.Hour()*60 + now.Minute()
-	// Opened a minute ago, so the check just made counts as this window's.
 	st.Window = agent.UpdateWindow{Start: (minute + 24*60 - 1) % (24 * 60), End: (minute + 2) % (24 * 60)}
 	u.SaveSettings(st)
 	u.Tick(now)
@@ -270,8 +259,6 @@ func TestTheAgentTicksItsUpdatesAsTheSettingsSay(t *testing.T) {
 	}
 }
 
-// While it updates something on its server, the agent does not replace itself: the restart would
-// cut the update off. The dashboard tries again later.
 func TestTheAgentRefusesANewBuildWhileUpdating(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nightjar-agent")

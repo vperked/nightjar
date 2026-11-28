@@ -7,17 +7,10 @@ import (
 	"time"
 )
 
-// Alerts go to Discord as Components V2 messages: one container in the severity's colour holding
-// the title as a heading, what happened, the details and, in small print, where and when it came
-// from, with a button back to the dashboard. Webhooks need with_components=true to take them.
-
-// FlagComponentsV2 marks a message laid out with components instead of content and embeds.
 const FlagComponentsV2 = 1 << 15
 
-// Discord's limits: 4000 characters of text across a message's text displays.
 const maxComponentText = 4000
 
-// Component is one Discord message component.
 type Component map[string]any
 
 func textDisplay(s string) Component { return Component{"type": 10, "content": s} }
@@ -28,8 +21,6 @@ func linkButton(label, link string) Component {
 	return Component{"type": 1, "components": []Component{{"type": 2, "style": 5, "label": label, "url": link}}}
 }
 
-// details is the fields as text: short facts one to a line ("**Response:** 4 ms"), and longer
-// ones, or those with several lines, under their name.
 func details(fields []Field) string {
 	var blocks, facts []string
 	flush := func() {
@@ -50,7 +41,6 @@ func details(fields []Field) string {
 	return strings.Join(blocks, "\n\n")
 }
 
-// Message is an alert as a Components V2 message.
 func Message(title, description string, sev Severity, fields []Field, footer string, origin Origin, at time.Time) map[string]any {
 	head := "### " + Truncate(title, 250)
 	if description != "" {
@@ -58,7 +48,6 @@ func Message(title, description string, sev Severity, fields []Field, footer str
 	}
 	body := details(tidy(fields))
 	small := fmt.Sprintf("-# %s · <t:%d:R>", origin.Footer(footer), at.Unix())
-	// The text shares one limit: the details give way first, then the description.
 	room := maxComponentText - len([]rune(small)) - 10
 	if len([]rune(head))+len([]rune(body)) > room {
 		body = Truncate(body, max(0, room-len([]rune(head))-1)) + "…"
@@ -79,7 +68,6 @@ func Message(title, description string, sev Severity, fields []Field, footer str
 	}
 }
 
-// withComponents is a webhook URL that takes components, keeping any query it has (thread_id).
 func withComponents(hook string) string {
 	u, err := url.Parse(hook)
 	if err != nil {

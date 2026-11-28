@@ -6,9 +6,6 @@ import { Working } from '../components/Skeleton';
 import { useToast } from '../components/Toasts';
 import { plural } from '../format';
 
-// The setup guide: one card per thing worth setting up, each prefilled with what the monitor found
-// on this machine, testable before saving, and saved on its own.
-
 type Tone = 'good' | 'warn' | 'idle';
 
 function Step({ n, title, tone, status, children }: { n: number; title: string; tone: Tone; status: string; children: ReactNode }) {
@@ -38,7 +35,6 @@ function Row({ label, hint, children }: { label: string; hint?: ReactNode; child
   );
 }
 
-// useSaver saves one step's settings and tests connections; a save that needs a restart waits for it.
 function useSaver(refresh: () => void) {
   const notify = useToast();
   const [busy, setBusy] = useState<string>();
@@ -141,8 +137,6 @@ function PlexStep({ st, s }: { st: SetupStatus; s: Saver }) {
   const [url, setUrl] = useState(p.enabled ? p.url : d.running ? d.url : p.url);
   const [useFound, setUseFound] = useState(d.token_found);
   const [token, setToken] = useState('');
-  // An empty token is left out rather than sent: the server deletes a setting
-  // saved as '', which would drop the token stored from the dashboard.
   const values = () => ({ PLEX_URL: url, ...(useFound ? { PLEX_TOKEN: '@detected' } : token ? { PLEX_TOKEN: token } : {}) });
   const tone: Tone = p.enabled ? 'good' : d.running ? 'warn' : 'idle';
   return (
@@ -231,8 +225,6 @@ function ChecksStep({ st, refresh }: { st: SetupStatus; refresh: () => void }) {
   const suggestions = st.checks.suggestions;
   const [picked, setPicked] = useState<Set<string>>(() => new Set(suggestions.map((x) => x.target)));
   const [adding, setAdding] = useState(false);
-  // picked can still hold targets added earlier (they leave the suggestions on
-  // refresh), so count only what is listed and ticked now.
   const chosen = suggestions.filter((x) => picked.has(x.target));
   const add = async () => {
     setAdding(true);

@@ -1,6 +1,3 @@
-// Package notify delivers alerts to channels besides Discord (ntfy, Telegram, Slack, email and a
-// generic JSON webhook), and its Hub keeps every alert and routes it to the channels. Every channel
-// and route is a discord.Sender, so alert code does not know where its alerts go.
 package notify
 
 import (
@@ -23,7 +20,6 @@ import (
 
 var log = logx.Component("Notify")
 
-// Alert is one notification as every channel sees it.
 type Alert struct {
 	Title       string
 	Description string
@@ -33,28 +29,23 @@ type Alert struct {
 	Time        time.Time
 }
 
-// Channel is somewhere alerts can go.
 type Channel interface {
 	discord.Sender
 	Name() string
-	// LastError is why the most recent delivery failed ("" after a success).
 	LastError() string
 }
 
-// delivery remembers a channel's last error and logs failures.
 type delivery struct {
 	mu      sync.Mutex
 	lastErr string
 }
 
-// LastError is why the most recent delivery failed ("" after a success).
 func (d *delivery) LastError() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.lastErr
 }
 
-// record notes a delivery's outcome and reports whether it worked.
 func (d *delivery) record(channel string, err error) bool {
 	d.mu.Lock()
 	d.lastErr = ""
@@ -72,7 +63,6 @@ func newAlert(title, description string, sev discord.Severity, fields []discord.
 	return Alert{Title: title, Description: description, Severity: sev, Fields: fields, Category: category, Time: time.Now()}
 }
 
-// base is an HTTP channel: render turns an alert into a request, sent behind a circuit breaker.
 type base struct {
 	delivery
 	name    string
@@ -117,8 +107,6 @@ func (b *base) deliver(a Alert) error {
 	})
 }
 
-// withoutURL drops the request URL from a network error. A webhook's URL, or Telegram's with the
-// bot token in it, is the secret itself, and the error is kept, shown and logged.
 func withoutURL(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
@@ -140,26 +128,21 @@ func jsonRequest(url string, payload any) (*http.Request, error) {
 	return req, nil
 }
 
-// ---------- text rendering ----------
-
 var (
 	boldRE = regexp.MustCompile(`\*\*(.+?)\*\*`)
 	codeRE = regexp.MustCompile("`([^`]+)`")
 )
 
-// plain strips Discord markdown.
 func plain(s string) string {
 	s = strings.ReplaceAll(s, "```", "")
 	return codeRE.ReplaceAllString(boldRE.ReplaceAllString(s, "$1"), "$1")
 }
 
-// htmlText renders Discord markdown as Telegram/email HTML.
 func htmlText(s string) string {
 	s = html.EscapeString(strings.ReplaceAll(s, "```", ""))
 	return codeRE.ReplaceAllString(boldRE.ReplaceAllString(s, "<b>$1</b>"), "<code>$1</code>")
 }
 
-// lines renders fields one per line with format, e.g. "%s: %s".
 func lines(fields []discord.Field, format func(name, value string) string) string {
 	var b strings.Builder
 	for _, f := range fields {
@@ -182,14 +165,12 @@ func joinNonEmpty(sep string, parts ...string) string {
 	return strings.Join(out, sep)
 }
 
-// Result is one channel's answer to a test message.
 type Result struct {
 	Channel string `json:"channel"`
 	OK      bool   `json:"ok"`
 	Error   string `json:"error,omitempty"`
 }
 
-// Test sends a test message to every channel at once and reports how each went.
 func Test(channels []Channel) []Result {
 	results := make([]Result, len(channels))
 	var wg sync.WaitGroup

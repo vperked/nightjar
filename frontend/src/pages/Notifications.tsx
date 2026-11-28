@@ -17,9 +17,6 @@ import { formatAgo, plural } from '../format';
 import { useNow } from '../hooks/useNow';
 import { useArrivals } from '../hooks/useArrivals';
 
-// The notification center: every alert the monitor raised (inbox), and where alerts go (rules,
-// quiet hours and mutes).
-
 function NotificationsTabs({ current }: { current: string }) {
   return (
     <SubTabs
@@ -38,12 +35,9 @@ export function NotificationsPage() {
   return pathname === '/notifications/rules' ? <RulesView /> : <InboxView />;
 }
 
-// ---------- inbox ----------
-
 type Show = 'all' | 'problems' | 'ok' | 'info';
 const SHOW: Record<Show, Severity[] | undefined> = { all: undefined, problems: ['critical', 'warning'], ok: ['ok'], info: ['info'] };
 
-// day heads a group of notifications: Today, Yesterday, or the date.
 function day(ts: number): string {
   const d = new Date(ts * 1000);
   const today = new Date();
@@ -121,30 +115,23 @@ function InboxView() {
   const [total, setTotal] = useState(0);
   const [kept, setKept] = useState(true);
   const [error, setError] = useState('');
-  // retry is bumped to load the newest page again after one failed.
   const [retry, setRetry] = useState(0);
   const [openId, setOpenId] = useState<number>();
   const [loadingMore, setLoadingMore] = useState(false);
   const notify = useToast();
   const now = useNow(30000);
   const latest = summary?.counts.latest;
-  // Read state is shared with the admin, so a viewer reads without marking anything.
   const canEdit = useCanEdit();
 
-  // Typing settles for a moment before searching.
   useEffect(() => {
     const id = setTimeout(() => setSearch(query.trim()), 250);
     return () => clearTimeout(id);
   }, [query]);
 
   const filters = useMemo(() => ({ q: search, severity: SHOW[show], area, unread }), [search, show, area, unread]);
-  // shown is the filters the list is for now, so an older page asked for under others is dropped.
   const shown = useRef(filters);
   shown.current = filters;
 
-  // The newest page reloads when the filters change and when the bell sees something new; older
-  // pages already loaded stay below it when they reach up to it. If more came in than a page holds,
-  // they do not, and the list starts again from the new page so Show older fills the gap.
   useEffect(() => {
     let live = true;
     api.notifications(filters).then(
@@ -167,13 +154,11 @@ function InboxView() {
       live = false;
     };
   }, [filters, latest, retry]);
-  // A failed load is tried again every 10 s until one works, keeping what was already shown.
   useEffect(() => {
     if (!error) return;
     const id = setTimeout(() => setRetry((n) => n + 1), 10000);
     return () => clearTimeout(id);
   }, [error, retry]);
-  // A filter change starts from the top.
   useEffect(() => setItems(undefined), [filters]);
 
   const more = async () => {
@@ -182,7 +167,6 @@ function InboxView() {
     setLoadingMore(true);
     try {
       const r = await api.notifications({ ...filters, before: last.id });
-      // Dropped if the filters changed or the list was started again meanwhile.
       if (shown.current !== filters) return;
       setItems((old) => (old?.at(-1)?.id === last.id ? [...old, ...r.items] : old));
     } catch (e) {
@@ -199,7 +183,6 @@ function InboxView() {
     refresh();
   };
 
-  // An alert that comes in while the inbox is open slides in at the top.
   const arrived = useArrivals(
     (items ?? []).map((n) => ({ key: String(n.id), at: n.ts })),
     items ? JSON.stringify(filters) : '',
@@ -327,8 +310,6 @@ function InboxView() {
     </main>
   );
 }
-
-// ---------- rules ----------
 
 const LEVELS: { value: AlertLevel; label: string; text: string; hint: string }[] = [
   { value: 'all', label: 'Everything', text: 'everything', hint: 'Info, warnings and critical' },
@@ -467,7 +448,6 @@ function RulesView() {
           {data.quiet_active && <span className="state warn">on now{data.held ? ` · ${data.held} held` : ''}</span>}
         </div>
         <p className="form-help">Alerts raised during quiet hours wait, then arrive as one summary when they end. Every alert still shows in the inbox straight away.</p>
-        {/* A viewer sees the quiet hours, with every field turned off. */}
         <div className="quiet-form" title={readOnly}>
           <label className="check">
             <input type="checkbox" checked={quiet.enabled} disabled={!canEdit} onChange={(e) => setQuiet({ ...quiet, enabled: e.target.checked })} /> Keep quiet
@@ -484,7 +464,6 @@ function RulesView() {
             <input type="checkbox" checked={quiet.critical} disabled={!quiet.enabled || !canEdit} onChange={(e) => setQuiet({ ...quiet, critical: e.target.checked })} /> Send critical alerts anyway
           </label>
         </div>
-        {/* Quiet hours follow the server's clock, which may not be this browser's. */}
         <ServerTime from={quiet.start} to={quiet.end} />
       </section>
 

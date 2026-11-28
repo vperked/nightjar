@@ -1,8 +1,5 @@
 package agent
 
-// The dashboard manages the agent's machine's Tailscale through these (see package tailscale). They
-// take the token like readings do, and change things only over the HTTPS the token pins.
-
 import (
 	"encoding/json"
 	"io"
@@ -13,7 +10,6 @@ import (
 	"nightjar/internal/tailscale"
 )
 
-// TailscalePath is where the dashboard manages Tailscale.
 const TailscalePath = "/v1/tailscale"
 
 func tailscaleRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) bool, secure bool) {
@@ -27,7 +23,6 @@ func tailscaleRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Reque
 		case s.tailscale == nil:
 			http.Error(w, "this agent does not manage Tailscale", http.StatusNotFound)
 		default:
-			// Logging in with a key waits on tailscaled connecting, past the server's write timeout.
 			http.NewResponseController(w).SetWriteDeadline(time.Now().Add(firewallWait))
 			return true
 		}
@@ -45,7 +40,6 @@ func tailscaleRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Reque
 		}
 		view(w, r)
 	}
-	// via is the dashboard as this machine sees it: over the tailnet, disconnecting cuts it off.
 	via := func(r *http.Request) string {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {
@@ -112,5 +106,4 @@ func tailscaleRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Reque
 	})
 }
 
-// UseTailscale gives a sampler Tailscale to manage, as Serve does; for tests.
 func (s *Sampler) UseTailscale(m *tailscale.Manager) { s.tailscale = m }

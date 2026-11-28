@@ -18,7 +18,6 @@ func TestDesignedStatusPage(t *testing.T) {
 		}
 	}
 
-	// Without a design, every check is listed and the editor starts from them all.
 	code, body := m.send(t, http.MethodGet, "/api/statuspage", "")
 	if code != http.StatusOK || body["designed"] != false || len(body["checks"].([]any)) != 3 {
 		t.Fatalf("design: %d %v", code, body)
@@ -52,7 +51,6 @@ func TestDesignedStatusPage(t *testing.T) {
 		t.Fatalf("announcement %v", a)
 	}
 
-	// Renaming a check keeps it on the page.
 	if code, _ := m.send(t, http.MethodPut, "/api/checks/plex", `{"name":"plex-server","type":"tcp","target":"127.0.0.1:1"}`); code != http.StatusOK {
 		t.Fatalf("rename %d", code)
 	}
@@ -89,8 +87,6 @@ func TestStatusPageCustomCode(t *testing.T) {
 		t.Fatalf("accepted CSS over the limit: %d", code)
 	}
 
-	// The page may load images and fonts from other sites; scripts stay its own, and the dashboard
-	// keeps the strict policy.
 	policy := func(path string) string {
 		rec := httptest.NewRecorder()
 		m.srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -110,7 +106,6 @@ func TestStatusPageShowsNinetyDays(t *testing.T) {
 	if code, body := m.send(t, http.MethodPost, "/api/checks", `{"name":"web","type":"tcp","target":"127.0.0.1:1","interval":60}`); code != http.StatusCreated {
 		t.Fatalf("add: %d %v", code, body)
 	}
-	// Yesterday: 100 checks, 10 failed. Three days ago: all fine. Nothing before.
 	_, offset := time.Now().Zone()
 	midnight := float64((time.Now().Unix()+int64(offset))/86400*86400 - int64(offset))
 	for i := range 100 {
@@ -133,7 +128,6 @@ func TestStatusPageShowsNinetyDays(t *testing.T) {
 	if web["uptime_90d"] != 95.0 {
 		t.Fatalf("uptime over the days is weighed by checks: %v", web["uptime_90d"])
 	}
-	// The designer previews with the same days.
 	if _, d := m.send(t, http.MethodGet, "/api/statuspage", ""); len(d["days"].(map[string]any)["web"].([]any)) != 90 {
 		t.Fatalf("designer days: %v", d["days"])
 	}

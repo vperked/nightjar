@@ -5,7 +5,6 @@ import { formatAgo, formatRate } from '../format';
 import { Section } from './ui';
 import { Pager, usePaged } from './Pager';
 
-// The methods, for agents' views (which leave the list out) and before the first answer.
 const ATTACK_METHODS: AttackMethod[] = [
   {
     id: 'syn_flood',
@@ -24,21 +23,16 @@ const methodOf = (id: string, methods: AttackMethod[]) => methods.find((m) => m.
 
 const big = (v: number) => (v > 0 && v < 1 ? 'under 1' : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}k` : `${Math.round(v)}`);
 
-// strength says a finding in its method's unit: "9.0k per second", "92% of the link".
 function strength(f: AttackFinding, methods = ATTACK_METHODS): string {
   const m = methodOf(f.method, methods);
   return f.method === 'volumetric' ? `${Math.round(f.value * 100)}% ${m.unit}` : `${big(f.value)} ${m.unit}`;
 }
 
-// describe names an attack: its exact kinds when known ("DNS amplification and SYN flood"), else its
-// methods.
 function describe(a: Attack, methods = ATTACK_METHODS): string {
   const names = a.kinds?.length ? a.kinds.map((k) => k.name) : a.methods.map((f) => methodOf(f.method, methods).name);
   return names.length <= 1 ? (names[0] ?? 'an attack') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-// lasted is how long an attack went on. Whole seconds first: rounding the remainder of a fractional
-// span would read "2m 60s".
 const lasted = (a: Attack, now: number) => {
   const s = Math.floor(Math.max(0, (a.end || now) - a.start));
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
@@ -66,7 +60,6 @@ function Sources({ sources, blocked }: { sources: AttackSource[]; blocked: Set<s
   );
 }
 
-// counts says what one address is doing, leaving out what it is not: "720 half-open · 3 connections".
 const counts = (s: AttackSource) =>
   [
     s.syn_recv && `${s.syn_recv.toLocaleString()} half-open`,
@@ -76,15 +69,11 @@ const counts = (s: AttackSource) =>
     .filter(Boolean)
     .join(' · ') || '—';
 
-// left says how long a block has to run: "12m more".
 const left = (until: number, now: number) => {
   const m = Math.max(1, Math.ceil((until - now) / 60));
   return m >= 60 ? `${Math.round(m / 60)}h more` : `${m}m more`;
 };
 
-// Defense shows what the firewall is doing about attacks: the switch, the measures in force, the
-// addresses blocked (each can be let back in), and what it cannot do. Without onToggle and onUnblock it
-// is read-only, as for an agent, whose switch is AGENT_DEFEND in its settings file.
 function Defense({
   d,
   attacking,
@@ -99,7 +88,6 @@ function Defense({
   onUnblock?: (address: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState('');
-  // A viewer sees the defense, without the switch or the unblock buttons.
   const canEdit = useCanEdit();
   const blockedPages = usePaged(d.blocked, 10);
   const act = async (key: string, fn: () => Promise<void>) => {
@@ -110,7 +98,6 @@ function Defense({
       setBusy('');
     }
   };
-  // Turning the defense off mid-attack lifts its blocks at once, so that click asks first.
   const [asking, setAsking] = useState(false);
   const risky = d.on && (attacking || d.active);
   const flip = () => act('toggle', () => onToggle!(!d.on)).finally(() => setAsking(false));
@@ -195,8 +182,6 @@ function Defense({
   );
 }
 
-// AttackWatch shows the watch for denial-of-service attacks: calm or under attack, which methods and
-// how strong, what is running that explains heavy traffic, who is most involved, and past attacks.
 export function AttackWatch({
   view,
   now,

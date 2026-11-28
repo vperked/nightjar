@@ -1,5 +1,3 @@
-/* The app store: the torrent stack strip, app cards and the install sheet. */
-
 .app-tile {
   flex: none;
   display: grid;
@@ -13,7 +11,6 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.16),
     0 2px 6px color-mix(in srgb, var(--app) 30%, transparent);
 }
-/* A logo sits on a light tile in both themes, so dark marks (Lidarr, Jackett) stay readable. */
 .app-tile.has-logo {
   background: linear-gradient(160deg, #fff, color-mix(in srgb, var(--app) 14%, #fff));
   box-shadow:
@@ -26,8 +23,6 @@
   object-fit: contain;
   user-select: none;
 }
-
-/* ---------- the torrent stack ---------- */
 
 .stack {
   margin-top: 18px;
@@ -55,7 +50,6 @@
 .stack-flow li {
   position: relative;
 }
-/* Arrows between the steps. */
 .stack-flow li + li::before {
   content: '';
   position: absolute;
@@ -134,8 +128,6 @@
     display: none;
   }
 }
-
-/* ---------- filters and cards ---------- */
 
 .store-filters {
   display: flex;
@@ -250,8 +242,6 @@
   background: var(--crit-mark);
 }
 
-/* ---------- install sheet ---------- */
-
 .install-banner {
   display: flex;
   align-items: center;
@@ -274,8 +264,6 @@
   color: var(--series-1);
   font-weight: 500;
 }
-/* A side panel over the page: the page dims behind it (black in both themes, never a wash of the
-   ink colour), and the panel floats with a gap at the edges. */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -304,7 +292,6 @@
   scrollbar-width: thin;
   animation: sheet-in 0.18s var(--ease-out);
 }
-/* A fade and a hair of scale: no slide. */
 @keyframes sheet-in {
   from {
     transform: scale(0.985);
@@ -441,9 +428,6 @@
   flex: none;
 }
 
-/* ---------- Filters, groups and facts ---------- */
-
-/* Each category chip carries how many apps it holds. */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -457,14 +441,12 @@
   color: inherit;
   opacity: 0.65;
 }
-/* Installed or not, and the search, share the row's end. */
 .store-filters-end {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
-/* The grid in two groups: what is on this machine, then what could be. */
 .app-group + .app-group {
   margin-top: 26px;
 }
@@ -483,7 +465,6 @@
 .app-group-head .num {
   color: var(--ink-3);
 }
-/* A card that opens its sheet says so under the pointer. */
 .app-card.opens {
   cursor: pointer;
 }
@@ -499,7 +480,6 @@
 .store-empty .note {
   margin: 0;
 }
-/* What an install does, or what is installed, as label and value rows. */
 .app-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -530,7 +510,6 @@
   .store-filters-end .seg {
     flex: 1 1 100%;
   }
-  /* On a phone the chips scroll sideways in one row rather than taking half the screen. */
   .store-filters .chips {
     flex-wrap: nowrap;
     overflow-x: auto;

@@ -154,7 +154,6 @@ describe('Firewall manager', () => {
     fireEvent.click(screen.getByRole('radio', { name: /^Nightjar/ }));
     fireEvent.change(screen.getByLabelText('Port'), { target: { value: '9101' } });
     fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'tcp' } });
-    // Picking Nightjar ticks "keep everyone else out".
     expect(screen.getByRole('checkbox', { name: /Keep everyone else out/ })).toBeChecked();
     fireEvent.click(screen.getByLabelText('Port').closest('form')!.querySelector('button[type=submit]')!);
     await waitFor(() => expect(added).toHaveLength(2));
@@ -180,7 +179,6 @@ describe('Firewall manager', () => {
     expect(added[0]).toMatchObject({ action: 'allow', source: '198.51.100.10' });
     view.unmount();
 
-    // This machine's own firewall has no dashboard address: no Nightjar choice.
     const { t: local } = target();
     render(
       <ToastProvider>
@@ -319,7 +317,6 @@ describe('Firewall manager', () => {
     const { t } = target();
     const before = await t.load();
     const after = { ...before, default: 'drop', pending: { default: 'drop', until: Date.now() / 1000 + 60 } } as FirewallStatus;
-    // The first read answers at once; the 15 s one hangs, with the firewall from before the change.
     let reads = 0;
     let release: () => void = () => {};
     t.load = () => (++reads === 2 ? new Promise((res) => (release = () => res(before))) : Promise.resolve(reads === 1 ? before : after));
@@ -363,8 +360,6 @@ describe('Firewall manager', () => {
   });
 
   describe('Block SSH', () => {
-    // sshTarget is a machine's SSH logins that behaves like the agent: keys counted per account,
-    // keys only waiting two minutes to be kept.
     function sshTarget(over: Partial<SSHAccess> = {}) {
       let a: SSHAccess = {
         ports: [22],
@@ -418,12 +413,10 @@ describe('Firewall manager', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Block SSH…' }));
       expect(screen.getByText('Who should still get in over SSH?')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('radio', { name: /^An address/ }));
-      // Nightjar's own address is a quick fill on a server.
       expect(screen.getByRole('button', { name: /Nightjar 198\.51\.100\.10/ })).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('Address or network allowed to reach SSH'), { target: { value: '203.0.113.7' } });
       fireEvent.click(screen.getByRole('button', { name: 'Block SSH' }));
       await waitFor(() => expect(added).toHaveLength(2));
-      // The ports are sshd's own, not the firewall's guess.
       expect(added[0]).toMatchObject({ action: 'allow', source: '203.0.113.7', port: '2222', proto: 'tcp' });
       expect(added[1]).toMatchObject({ action: 'block', port: '2222', proto: 'tcp' });
       expect(added[1].source).toBeFalsy();
@@ -447,7 +440,6 @@ describe('Firewall manager', () => {
       fireEvent.change(screen.getByLabelText('Address or network allowed to reach SSH'), { target: { value: '203.0.113.7' } });
       fireEvent.click(screen.getByRole('button', { name: 'Block SSH' }));
       expect(await screen.findByText('that would cut off the SSH login open now from 192.168.1.20')).toBeInTheDocument();
-      // Without sshd's own ports, the firewall's SSH port is used.
       expect(added.map((r) => `${r.action} ${r.port}`)).toEqual(['allow 22', 'block 22']);
       expect(screen.getByText(/The allow for 203\.0\.113\.7 went in/)).toBeInTheDocument();
     });
@@ -465,7 +457,6 @@ describe('Firewall manager', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Block SSH…' }));
       fireEvent.click(screen.getByRole('radio', { name: /^A key/ }));
       expect(await screen.findByRole('radio', { name: /nightjar SHA256:abc/ })).toBeChecked();
-      // root is picked, with how many keys each account has.
       expect(screen.getByLabelText('Account')).toHaveValue('root');
       expect(screen.getByRole('option', { name: 'alex · 0 keys' })).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
@@ -479,7 +470,6 @@ describe('Firewall manager', () => {
       fireEvent.click(keep);
       await waitFor(() => expect(calls[2]).toBe('keep true'));
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep keys only' })).not.toBeInTheDocument());
-      // Kept: passwords can be let back in, after a yes.
       fireEvent.click(screen.getByRole('button', { name: 'Allow passwords again' }));
       fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
       await waitFor(() => expect(calls[3]).toBe('keys-only false '));
@@ -497,7 +487,6 @@ describe('Firewall manager', () => {
       );
       fireEvent.click(await screen.findByRole('button', { name: 'Block SSH…' }));
       fireEvent.click(screen.getByRole('radio', { name: /^A key/ }));
-      // With no keys of Nightjar's, pasting is picked.
       const box = await screen.findByLabelText('Public key');
       fireEvent.change(box, { target: { value: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n-----END OPENSSH PRIVATE KEY-----' } });
       expect(screen.getByRole('alert')).toHaveTextContent(/private key, which should never leave your computer/);
@@ -553,13 +542,11 @@ describe('Firewall rule form', () => {
     expect(add).toBeDisabled();
     expect(screen.getByText('Pick what the rule does.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: /^Block/ }));
-    // Anyone on every port would block everything: it says so instead of greying the button out silently.
     expect(screen.getByText(/would block everything, you included/)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText('Only', { selector: 'input[name="fw-who"]' }));
     expect(screen.getByText(/Type who/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '203.0.113.7' } });
     expect(screen.getByText(/block 203\.0\.113\.7 on every port/)).toBeInTheDocument();
-    // A limit needs a port, so choosing it asks for one.
     fireEvent.click(screen.getByRole('radio', { name: /^Limit/ }));
     expect(screen.getByLabelText('Every port')).toBeDisabled();
     expect(screen.getByText(/Type the port/)).toBeInTheDocument();
@@ -568,7 +555,6 @@ describe('Firewall rule form', () => {
     fireEvent.click(add);
     await waitFor(() => expect(added).toHaveLength(1));
     expect(added[0]).toMatchObject({ action: 'limit', source: '203.0.113.7', port: '22', rate: '6/min' });
-    // It closes once added.
     await waitFor(() => expect(screen.queryByRole('form', { name: 'Add a rule' })).not.toBeInTheDocument());
   });
 });
@@ -663,7 +649,6 @@ describe('Analytics', () => {
 });
 
 describe('viewer: change controls left out', () => {
-  // as wraps a page in a signed-in account: the admin, or a read-only viewer.
   const as = (role: 'admin' | 'viewer', page: React.ReactNode) => (
     <ConfigContext.Provider value={{ auth_required: true, authorized: true, status_page_enabled: false, status_page_title: '', account: { configured: true, username: 'sam', role } }}>
       <ToastProvider>{page}</ToastProvider>
@@ -698,7 +683,6 @@ describe('viewer: change controls left out', () => {
     expect(screen.getByText('198.51.100.9')).toBeInTheDocument();
     for (const name of ['+ Add a rule', 'Edit', 'Pause', 'Remove', 'Keep it', 'Undo', 'Block 192.0.2.5', 'Add a rule for 8080/tcp']) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Move (up|down)/ })).toBeNull();
-    // The default stays to read, greyed out with the reason.
     const drop = screen.getByRole('radio', { name: /^Drop it/ });
     expect(drop).toBeDisabled();
     expect(drop).toHaveAttribute('title', "Viewers can't change this");
@@ -783,7 +767,6 @@ describe('viewer: change controls left out', () => {
     for (const name of controls) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(screen.queryByLabelText('New token')).toBeNull();
     expect(screen.queryByRole('link', { name: 'add a check →' })).toBeNull();
-    // Looking around stays: the firewall link and the way down to Manage.
     expect(screen.getByRole('link', { name: 'Firewall' })).toBeInTheDocument();
     unmount();
 

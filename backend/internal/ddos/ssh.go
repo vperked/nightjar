@@ -1,10 +1,5 @@
 package ddos
 
-// SSH as it is now, read afresh each time: the ports sshd listens on, and who has logged in. A TCP
-// connection to sshd is not a login (anyone can open one and sit on it before the password), so a
-// login is a connection held by one of the processes sshd starts for a session once it lets someone
-// in, which it names "sshd: user@pts/0" or "sshd: user@notty" ("sshd-session: …" from OpenSSH 9.8).
-
 import (
 	"bufio"
 	"errors"
@@ -16,28 +11,20 @@ import (
 	"strings"
 )
 
-// Login is an address logged in over SSH, and the port it came in on.
 type Login struct {
 	Address string
 	Port    uint16
 }
 
-// sshConfig is sshd's main config file; the files it includes are found from it.
 const sshConfig = "/etc/ssh/sshd_config"
 
-// sshSocketUnits are where systemd's ssh.socket, when it listens for sshd, says on which ports: the
-// drop-ins Ubuntu generates from sshd's config, and those written by hand.
 var sshSocketUnits = []string{"/etc/systemd/system/ssh.socket", "/etc/systemd/system/ssh.socket.d/*.conf", "/run/systemd/generator/ssh.socket.d/*.conf"}
 
-// SSHPorts are the ports sshd listens on here, read now from where /proc is: those its config names
-// (with the files it includes and ListenAddress's ports), those systemd listens on for it, and those
-// its processes hold open. 22 when none says.
 func SSHPorts(proc string) []uint16 {
 	ports, _ := sshdSockets(proc)
 	return ports
 }
 
-// configuredSSHPorts are the ports sshd's config names and those systemd listens on for it.
 func configuredSSHPorts() []uint16 {
 	ports := SSHConfigPorts(sshConfig)
 	for _, pattern := range sshSocketUnits {
@@ -49,18 +36,15 @@ func configuredSSHPorts() []uint16 {
 	return ports
 }
 
-// SSHLogins are the addresses logged in over SSH now, from where /proc is.
 func SSHLogins(proc string) []Login {
 	_, logins := sshdSockets(proc)
 	return logins
 }
 
-// SSHConfigPorts are the ports an sshd config file names, with the files it includes: each Port (22
-// when none does), and the port of each ListenAddress that gives one; nil when it cannot be read.
 func SSHConfigPorts(path string) []uint16 {
 	base := filepath.Dir(path)
 	var ports, listenPorts []uint16
-	bare := false // a ListenAddress without a port, which takes Port's
+	bare := false
 	listens := false
 	var read func(path string, depth int) bool
 	read = func(path string, depth int) bool {
@@ -86,8 +70,6 @@ func SSHConfigPorts(path string) []uint16 {
 					bare = true
 				}
 			case "include":
-				// Relative names are in the folder of the main config, /etc/ssh, even inside an
-				// included file, as sshd reads them.
 				for _, pattern := range args {
 					if !filepath.IsAbs(pattern) {
 						pattern = filepath.Join(base, pattern)
@@ -109,14 +91,11 @@ func SSHConfigPorts(path string) []uint16 {
 		ports = []uint16{22}
 	}
 	if listens && !bare {
-		// Every ListenAddress names its port: Port is not used.
 		return listenPorts
 	}
 	return append(ports, listenPorts...)
 }
 
-// configLine splits an sshd config line into its keyword and arguments ("Port 2222", "Port=2222"),
-// leaving out a comment after them.
 func configLine(line string) (string, []string) {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.HasPrefix(line, "#") {
@@ -138,7 +117,6 @@ func configLine(line string) (string, []string) {
 	return key, args
 }
 
-// addressPort is the port of "host:port", "[v6]:port" or ":port"; 0 for an address alone.
 func addressPort(s string) uint16 {
 	var p string
 	if strings.HasPrefix(s, "[") {
@@ -159,8 +137,6 @@ func addressPort(s string) uint16 {
 	return uint16(n)
 }
 
-// socketUnitPorts are the ports a systemd socket unit's ListenStream lines listen on; an empty one
-// forgets those before it.
 func socketUnitPorts(path string) []uint16 {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -190,17 +166,12 @@ func socketUnitPorts(path string) []uint16 {
 	return ports
 }
 
-// sshdDirs are the folders a packaged sshd runs from: sshd itself in sbin or bin, and OpenSSH 9.8's
-// sshd-session (and 10's sshd-auth) where each distribution keeps its helpers.
 var sshdDirs = []string{
 	"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin",
 	"/usr/lib/openssh", "/usr/libexec/openssh", "/usr/lib/ssh", "/usr/libexec", "/usr/local/libexec",
 	"/usr/lib64/misc", "/usr/lib/misc",
 }
 
-// sshdBinary says whether a program path is sshd's own: a process can call itself anything, in its
-// name and its command line, but not change the program it runs. A program replaced by an upgrade
-// since it started reads "(deleted)", and is still sshd.
 func sshdBinary(exe string) bool {
 	exe = strings.TrimSuffix(exe, " (deleted)")
 	dir, name := filepath.Split(exe)
@@ -208,7 +179,6 @@ func sshdBinary(exe string) bool {
 		return false
 	}
 	dir = strings.TrimSuffix(dir, "/")
-	// NixOS keeps it in the store, which only root writes to.
 	if strings.HasPrefix(dir, "/nix/store/") && strings.Count(dir, "/") == 4 && strings.Contains(dir, "-openssh-") &&
 		(strings.HasSuffix(dir, "/bin") || strings.HasSuffix(dir, "/libexec")) {
 		return true
@@ -216,16 +186,12 @@ func sshdBinary(exe string) bool {
 	return slices.Contains(sshdDirs, dir)
 }
 
-// sshdProcess is what is known of one process that may be sshd's.
 type sshdProcess struct {
-	sshd bool // it runs sshd's program
-	root bool // its real user is root
+	sshd bool
+	root bool
 	ppid string
 }
 
-// readSSHDProcess reads a process's program, user and parent from its folder in /proc. A process
-// whose program cannot be read (it can always be by root, which Nightjar runs as) is judged by its
-// name instead, still only trusted when root runs it, or its parent for a session.
 func readSSHDProcess(dir string) sshdProcess {
 	var p sshdProcess
 	if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
@@ -249,13 +215,8 @@ func readSSHDProcess(dir string) sshdProcess {
 	return p
 }
 
-// sessionTitle is the name sshd gives a session's process once it has let someone in. Before that
-// its processes are "[listener]", "[accepted]", "user [priv]", "user [net]" or "[preauth]".
 var sessionTitle = regexp.MustCompile(`^sshd(-session)?: [^\s@\[\]]+@\S+$`)
 
-// sshdSockets reads sshd's processes: the ports sshd listens on (those configured, with those its
-// listening sockets are on; 22 when none says), and the addresses of the connections its logged-in
-// sessions hold to one of them.
 func sshdSockets(proc string) (ports []uint16, logins []Login) {
 	s := scanSSHD(proc)
 	if s.holds() {
@@ -277,22 +238,12 @@ func sshdSockets(proc string) (ports []uint16, logins []Login) {
 	return s.result()
 }
 
-// sshdScan is what sshd's processes hold: the sockets of its logged-in sessions and of its other
-// processes (by inode), with the ports its config names, and the connections to them found so far
-// in the connection tables.
-//
-// Only sshd's own processes count: any user can start a program named sshd, with a title like a
-// session's, and must not get its port kept open under a default drop, or its address spared from
-// blocks. A listener must run sshd's program as root. A session runs sshd's program too, as root or
-// as the user it let in (OpenSSH's privilege separation), and then its parent is sshd's root process
-// for that connection: a user cannot make that parent theirs.
 type sshdScan struct {
 	ports            []uint16
 	sessions, others map[string]bool
 	held             []Login
 }
 
-// scanSSHD reads sshd's processes from where /proc is.
 func scanSSHD(proc string) *sshdScan {
 	s := &sshdScan{ports: configuredSSHPorts(), sessions: map[string]bool{}, others: map[string]bool{}}
 	dirs, _ := os.ReadDir(proc)
@@ -334,10 +285,8 @@ func scanSSHD(proc string) *sshdScan {
 	return s
 }
 
-// holds says whether sshd holds any socket to look for in the connection tables.
 func (s *sshdScan) holds() bool { return len(s.sessions) > 0 || len(s.others) > 0 }
 
-// add takes in the fields of one line of /proc/net/tcp or tcp6.
 func (s *sshdScan) add(fl []string) {
 	if len(fl) < 10 || fl[0] == "sl" {
 		return
@@ -354,9 +303,6 @@ func (s *sshdScan) add(fl []string) {
 	}
 }
 
-// result is the ports sshd listens on, and its logins. A session also holds the connections it
-// forwards, and with ssh -R or X11 forwarding those others make to a port it listens on itself: its
-// login is the one to sshd's own port.
 func (s *sshdScan) result() (ports []uint16, logins []Login) {
 	ports = sshdPorts(slices.Clone(s.ports))
 	if !s.holds() {
@@ -370,8 +316,6 @@ func (s *sshdScan) result() (ports []uint16, logins []Login) {
 	return ports, logins
 }
 
-// fields is strings.Fields for the connection tables' ASCII lines, into buf's room, so a table of
-// many lines is split without a new slice for each.
 func fields(line string, buf []string) []string {
 	buf = buf[:0]
 	for i := 0; i < len(line); {
@@ -394,7 +338,6 @@ func asciiSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 }
 
-// sshdPorts are ports sorted without repeats, 22 when there are none.
 func sshdPorts(ports []uint16) []uint16 {
 	if len(ports) == 0 {
 		return []uint16{22}

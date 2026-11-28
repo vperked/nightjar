@@ -20,7 +20,6 @@ type Role = 'admin' | 'viewer';
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-// as wraps a page in a signed-in account, the admin or a read-only viewer, with the app's providers.
 const as = (role: Role, page: ReactNode, at = '/') =>
   render(
     <ConfigContext.Provider value={{ auth_required: true, authorized: true, status_page_enabled: false, status_page_title: '', account: { configured: true, username: 'sam', role } }}>
@@ -36,10 +35,7 @@ const as = (role: Role, page: ReactNode, at = '/') =>
 
 type FetchMock = ReturnType<typeof serveUpdates>;
 
-// writes are the requests that would change something.
 const writes = (fetchMock: FetchMock) => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method && (init as RequestInit).method !== 'GET');
-
-// ---------- updates ----------
 
 const target = (over: Partial<UpdateTarget>): UpdateTarget => ({
   id: 'sonarr',
@@ -80,17 +76,14 @@ describe('updates for a viewer', () => {
     as('viewer', <UpdatesPage />);
     expect(await screen.findByText('Sonarr')).toBeInTheDocument();
     for (const name of ['Check now', 'Detect apps', 'Add', 'Update all (2)', 'Update']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
-    // The auto switch still says whether it updates on its own, but cannot be turned.
     const auto = screen.getByRole('switch', { name: 'Update Sonarr automatically' });
     expect(auto).toBeChecked();
     expect(auto).toBeDisabled();
     expect(auto.closest('label')).toHaveAttribute('title', "Viewers can't change this");
 
-    // A row still opens to its details, without Check now, Edit or Remove.
     fireEvent.click(screen.getByRole('button', { name: /Sonarr/ }));
     expect(await screen.findByText('History')).toBeInTheDocument();
     for (const name of ['Check now', 'Edit', 'Remove']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
-    // The filters still work.
     fireEvent.click(within(screen.getByRole('group', { name: 'Filter' })).getByRole('button', { name: /Auto/ }));
     await waitFor(() => expect(screen.queryByText('Radarr')).not.toBeInTheDocument());
     expect(writes(fetchMock)).toEqual([]);
@@ -110,8 +103,6 @@ describe('updates for a viewer', () => {
     expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
 });
-
-// ---------- notifications ----------
 
 const note = (over: Partial<Notification>): Notification => ({
   id: 2,
@@ -159,7 +150,6 @@ describe('notifications for a viewer', () => {
     expect(within(panel).queryByRole('button', { name: 'Mark all read' })).not.toBeInTheDocument();
     fireEvent.click(await within(panel).findByText('bazarr failed'));
     expect(screen.getByTestId('where')).toHaveTextContent('/system?open=bazarr.service');
-    // Give a stray request the chance to go out.
     await new Promise((r) => setTimeout(r, 20));
     expect(markedRead(fetchMock)).toBe(false);
     expect(writes(fetchMock)).toEqual([]);

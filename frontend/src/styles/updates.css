@@ -1,5 +1,3 @@
-/* Updates */
-
 .upd-list {
   list-style: none;
   margin: 16px 0 0;
@@ -199,7 +197,6 @@
   }
 }
 
-/* An update under way: what it is doing, as it does it. */
 .upd-live {
   display: grid;
   gap: 8px;
@@ -249,7 +246,6 @@
   background: var(--bg-sunk);
 }
 
-/* Update all: choosing what goes in, then following it. */
 .upd-all-sheet {
   display: grid;
   gap: 14px;
@@ -366,7 +362,6 @@
   }
 }
 
-/* An agent server's own update settings, under its list: one wrapping line of fields. */
 .upd-settings {
   display: flex;
   flex-wrap: wrap;
@@ -385,7 +380,6 @@
 .upd-settings-field .field.short {
   width: 68px;
 }
-/* Whose clock the window is on, under the fields. */
 .upd-settings + .server-time {
   display: block;
   margin-top: 10px;

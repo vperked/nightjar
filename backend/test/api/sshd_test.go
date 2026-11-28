@@ -23,8 +23,6 @@ import (
 
 const sshdTestKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFloufjWe/SlT1cjuMRtrfu1swKcgY5YDp53eKuIR9oL test@nightjar"
 
-// sshdMachine is a pretend machine for SSH logins: sshd's folder, one account (alice, given to
-// whoever runs the test unless that is root) and a fake sshd and systemctl.
 func sshdMachine(t *testing.T) *sshd.Manager {
 	t.Helper()
 	uid, gid := os.Getuid(), os.Getgid()
@@ -56,7 +54,6 @@ func TestSSHLoginsAreManagedHereAndOnServers(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "d.db"))
 	t.Cleanup(db.Close)
 	const agentToken = "0123456789abcdef0123456789abcdef"
-	// A server whose agent manages its own SSH logins.
 	s0 := agent.NewSampler("test")
 	s0.UseSSHD(sshdMachine(t))
 	s0.Sample(context.Background())

@@ -18,7 +18,6 @@ const SOURCE: Record<SettingField['source'], string> = { dashboard: 'set here', 
 
 const DRAFT_KEY = 'nightjar.settings.draft';
 
-// Groups with a connection test: it uses the values on screen, saved or not.
 const TESTS: Record<string, { target: TestTarget; label: string; title: string }> = {
   Notifications: { target: 'alerts', label: 'Send test alert', title: 'Send a test alert to every channel, using the values on screen' },
   'Alert channels': { target: 'alerts', label: 'Send test alert', title: 'Send a test alert to every channel, using the values on screen' },
@@ -30,9 +29,6 @@ const slug = (group: string) => group.toLowerCase().replace(/\W+/g, '-');
 
 function Control({ field, value, onChange }: { field: SettingField; value: string | undefined; onChange: (v: string) => void }) {
   const current = value ?? field.value;
-  // A reset (an empty draft) shows the default it goes back to, not a switch that reads Off
-  // whatever the default is; typed fields show it as their placeholder instead, so they can
-  // still be emptied to type afresh. (A value from .env, if set, wins over the default.)
   const picked = value === '' ? field.default : current;
   const label = field.label;
   if (field.startup) {
@@ -59,7 +55,6 @@ function Control({ field, value, onChange }: { field: SettingField; value: strin
       );
     case 'int':
     case 'number':
-      // The unit sits inside the field, so every number lines up the same way.
       return (
         <span className={`set-number ${field.unit ? 'has-unit' : ''}`}>
           <input
@@ -159,8 +154,6 @@ function Field({
   );
 }
 
-// useInView follows which group is on screen, for the sidebar: the last one whose top has passed under the header.
-// It measures on scroll rather than observing, since Account and Sections draw after their own requests.
 function useInView(ids: string[]): string {
   const [current, setCurrent] = useState('');
   const key = ids.join(',');
@@ -195,7 +188,6 @@ function useInView(ids: string[]): string {
 export function SettingsPage() {
   const [data, setData] = useState<SettingsResponse>();
   const [loadError, setLoadError] = useState('');
-  // Unsaved edits outlive leaving the page (not the tab), except secrets, which never go to storage.
   const [draft, setDraft] = useState<Record<string, string>>(() => {
     try {
       return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? '{}') as Record<string, string>;
@@ -204,7 +196,6 @@ export function SettingsPage() {
     }
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  // ?find= (from the finder) starts the page searched, which also reveals advanced settings.
   const [params] = useSearchParams();
   const [query, setQuery] = useState(() => params.get('find') ?? '');
   const [state, setState] = useState<'idle' | 'saving' | 'restarting'>('idle');
@@ -222,28 +213,24 @@ export function SettingsPage() {
     setShowAdvanced(on);
     try {
       localStorage.setItem('nightjar.settings.advanced', String(on));
-    } catch {
-      /* storage unavailable */
-    }
+    } catch {}
   };
 
   const load = () =>
-    api.settings().then(setData, (e: Error) =>
-      // A backend from before dashboard settings has no such route.
-      setLoadError(e.message === 'Not Found' ? 'The running backend is older than this dashboard and has no settings yet. Restart it to load the new version.' : e.message),
-    );
+    api
+      .settings()
+      .then(setData, (e: Error) =>
+        setLoadError(e.message === 'Not Found' ? 'The running backend is older than this dashboard and has no settings yet. Restart it to load the new version.' : e.message),
+      );
   useEffect(() => {
     load();
   }, []);
-  // A link to a part of the page (/settings#sections, from the docs) lands on it once it is drawn.
   const loaded = !!data;
   useEffect(() => {
     const id = window.location.hash.slice(1);
     if (loaded && id) document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
   }, [loaded]);
 
-  // Advanced settings stay folded away unless asked for, searched for, or already changed from the default.
-  // Sections have their own switches above, so their raw setting is not listed.
   const visible = (f: SettingField) => f.key !== 'DASHBOARD_HIDDEN' && (showAdvanced || !f.advanced || f.source !== 'default' || f.key in draft);
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -253,23 +240,18 @@ export function SettingsPage() {
   }, [data, query, showAdvanced, draft]);
   const fieldsByKey = useMemo(() => new Map((data?.groups ?? []).flatMap((g) => g.fields.map((f) => [f.key, f] as const))), [data]);
   const hidden = (data?.groups ?? []).reduce((n, g) => n + g.fields.filter((f) => !visible(f)).length, 0);
-  // Saving restarts the monitor only for settings it builds connections or timers from at startup.
   const needsRestart = Object.keys(draft).filter((k) => !fieldsByKey.get(k)?.live);
 
   const restartNames = needsRestart.map((k) => fieldsByKey.get(k)?.label ?? k).join(', ');
   const changes = Object.keys(draft).length;
-  // Many fields are custom pickers outside a form's inputs: hold off reloading onto a new build.
   useUnsaved(changes > 0);
   useEffect(() => {
     try {
       const kept = Object.fromEntries(Object.entries(draft).filter(([k]) => fieldsByKey.get(k)?.kind !== 'secret'));
       if (Object.keys(kept).length) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(kept));
       else sessionStorage.removeItem(DRAFT_KEY);
-    } catch {
-      /* storage unavailable */
-    }
+    } catch {}
   }, [draft, fieldsByKey]);
-  // Closing or reloading the tab with unsaved changes asks first.
   useEffect(() => {
     if (!changes) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -277,10 +259,6 @@ export function SettingsPage() {
     return () => window.removeEventListener('beforeunload', warn);
   }, [changes]);
   const edit = (key: string, value: string) => setDraft((d) => ({ ...d, [key]: value }));
-  // An emptied secret box means "no change"; "reset" is how a saved secret is removed. A value put
-  // back to the saved one is no change either, so there is nothing to save.
-  // Editing a field also clears the error a failed save left on it: it may be fixed now, and
-  // the next save says again if not.
   const editField = (f: SettingField, value: string) => {
     setErrors(({ [f.key]: _, ...rest }) => rest);
     if ((f.kind === 'secret' && value === '') || (f.kind !== 'secret' && value === f.value)) setDraft(({ [f.key]: _, ...rest }) => rest);
@@ -291,7 +269,6 @@ export function SettingsPage() {
     setErrors({});
     setSaveError('');
   };
-  // runTest tries a connection with the values on screen, saved or not; alerts reach every channel they set up.
   const runTest = async (target: TestTarget) => {
     setTesting(target);
     try {
@@ -321,12 +298,9 @@ export function SettingsPage() {
     setSaveError('');
     try {
       const r = await api.saveSettings(draft);
-      // Saved: nothing to restore after the restart's reload.
       try {
         sessionStorage.removeItem(DRAFT_KEY);
-      } catch {
-        /* storage unavailable */
-      }
+      } catch {}
       if (r.restarting) {
         setState('restarting');
         await waitForRestart();
@@ -487,12 +461,10 @@ export function SettingsPage() {
   );
 }
 
-// SettingsNav lists the groups with their icons, marks the one on screen, and counts unsaved changes in each.
 function SettingsNav({ items, changedIn }: { items: string[]; changedIn: (group: string) => number }) {
   const ids = items.map(slug);
   const current = useInView(ids);
   const nav = useRef<HTMLElement>(null);
-  // On narrow screens the groups are a sideways row; keep the current one in view.
   useEffect(() => {
     const el = nav.current;
     const link = el?.querySelector<HTMLElement>('a.active');

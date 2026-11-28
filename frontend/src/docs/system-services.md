@@ -33,6 +33,8 @@ A root cause ranks above its symptoms, so _Port 8989 is already in use_ comes be
 
 The Overview's **Drive health** card reads each disk's SMART data every half hour: whether it passes, its temperature, its age, wear on SSDs, and counters that warn of failure, such as reallocated or pending sectors. It needs `smartmontools` installed (`apt install smartmontools`).
 
+For an NVMe SSD it also shows how much has been written to it, and how much of its rated write endurance that is. The percentage is the drive's own estimate, and it goes past 100% once the drive has written more than it is rated for: the rating is a warranty figure, and many drives carry on well beyond it. Past 100% alone is a note, not a warning. It becomes a warning once the flash shows the wear too: spare capacity starts to fall, or the drive reports media errors. Those, not the percentage, are what signal a drive that is wearing out.
+
 Sleeping disks are never woken up just to be read. They show as _asleep_, with when they were last read.
 
 A drive alerts when its health turns to warning or failing, once when a drive that was read before stops answering (often a failing disk or a loose cable), and when it runs hotter than its limit (55 °C for hard disks, 70 °C for SSDs, under **[Settings → Drive health](/settings)**). You can mute a drive from its row.

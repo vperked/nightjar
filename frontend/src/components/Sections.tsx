@@ -4,9 +4,6 @@ import { useConfig } from '../api/ConfigContext';
 import { SettingsGroup } from './SettingsGroup';
 import { useToast } from './Toasts';
 
-// Sections are parts of the dashboard that can be turned off in Settings. Monitoring carries on
-// either way: alerts still go out for a hidden section, it only leaves the screen.
-
 const SECTIONS = [
   { id: 'servers', label: 'Servers', group: 'Pages', hint: 'Other machines, watched through their agents' },
   { id: 'network', label: 'Network', group: 'Pages', hint: 'The live network meter tab' },
@@ -27,10 +24,8 @@ const SECTIONS = [
 
 export type SectionID = (typeof SECTIONS)[number]['id'];
 
-// configChanged asks the app to reload its config, e.g. after sections change.
 export const configChanged = () => window.dispatchEvent(new Event('config-changed'));
 
-// useShown reports whether a section is on.
 export function useShown(): (id: SectionID) => boolean {
   const hidden = useConfig()?.hidden ?? [];
   return (id) => !hidden.includes(id);
@@ -51,7 +46,6 @@ function useSetHidden() {
   };
 }
 
-// SectionsPanel is Settings' list of switches, saved as soon as one is flipped.
 export function SectionsPanel() {
   const config = useConfig();
   const [hidden, setHidden] = useState<string[]>();
@@ -60,7 +54,6 @@ export function SectionsPanel() {
   const toggle = (id: string, label: string, on: boolean) => {
     const next = on ? current.filter((x) => x !== id) : [...current, id];
     setHidden(next);
-    // A save that fails puts the switches back to what the monitor has.
     save(next, `${label} ${on ? 'shown' : 'hidden'}`).then((ok) => !ok && setHidden(undefined));
   };
   return (
@@ -88,7 +81,6 @@ export function SectionsPanel() {
   );
 }
 
-// SectionOff stands in for a page whose section is turned off.
 export function SectionOff({ id }: { id: SectionID }) {
   const config = useConfig();
   const save = useSetHidden();

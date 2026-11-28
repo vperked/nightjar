@@ -1,4 +1,3 @@
-// Package config loads runtime settings from the environment and an optional .env file.
 package config
 
 import (
@@ -10,8 +9,6 @@ import (
 
 const maxEnvValueLength = 10000
 
-// LoadDotenv reads KEY=VALUE lines from path into the process environment.
-// Variables already set in the environment win, as with most dotenv loaders.
 func LoadDotenv(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -44,10 +41,6 @@ func LoadDotenv(path string) error {
 	return scanner.Err()
 }
 
-// Environ is the process environment without the settings that are secrets (webhooks, tokens,
-// passwords, API keys), for the programs Nightjar starts: LoadDotenv, and the service's
-// EnvironmentFile, put every one of them in Nightjar's own environment, and a script that prints
-// its environment or runs someone else's installer has no need of them.
 func Environ() []string {
 	var s Settings
 	secret := map[string]bool{}
@@ -62,8 +55,6 @@ func Environ() []string {
 	})
 }
 
-// Bool reads a true/false environment variable outside Settings (install-time switches), falling
-// back to def when it is unset or invalid.
 func Bool(key string, def bool) bool {
 	v := def
 	raw, _ := os.LookupEnv(key)

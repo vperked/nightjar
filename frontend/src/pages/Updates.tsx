@@ -20,7 +20,6 @@ type Filter = 'all' | 'available' | 'auto';
 
 type Tone = 'good' | 'warn' | 'crit' | 'busy' | 'idle';
 
-// verdict is a target's state in a word and a tone, so colour never carries it alone.
 export function verdict(t: UpdateTarget): [Tone, string] {
   if (t.busy === 'updating') return ['busy', 'Updating…'];
   if (t.busy === 'checking') return ['busy', 'Checking…'];
@@ -33,11 +32,8 @@ export function verdict(t: UpdateTarget): [Tone, string] {
   return ['good', 'Up to date'];
 }
 
-// version drops a release tag's leading "v", so "0.107.79 → v0.107.80" reads as one kind of number.
-// Git describes (v2.3.0-2-g1c9e2aa) keep theirs.
 const version = (t: UpdateTarget, v?: string) => (t.kind === 'git' || !v ? (v ?? '') : v.replace(/^v(?=\d)/, ''));
 
-// change says what an update brings, in the units of its kind.
 function change(t: UpdateTarget): string {
   const pending = t.pending?.length ?? 0;
   if (t.kind === 'system') return t.available ? plural(pending, 'package') : '';
@@ -46,7 +42,6 @@ function change(t: UpdateTarget): string {
   return version(t, t.installed);
 }
 
-// origin says where a target's updates come from.
 function origin(t: UpdateTarget): string {
   switch (t.kind) {
     case 'apt':
@@ -61,7 +56,6 @@ function origin(t: UpdateTarget): string {
   return KIND_LABEL[t.kind];
 }
 
-// Each part of the page acts through source, on the machine the page shows, then refreshes it.
 interface On {
   source: UpdatesSource;
   refresh: () => void;
@@ -170,10 +164,8 @@ function Details({ t, data, onEdit, now, source, refresh }: On & { t: UpdateTarg
   );
 }
 
-// LogLines shows an update's commands, their output and its steps, a command and a step each marked.
 function LogLines({ lines, follow }: { lines: string[]; follow?: boolean }) {
   const box = useRef<HTMLPreElement>(null);
-  // While it runs, the newest line stays in view, unless you scrolled up to read.
   useEffect(() => {
     const el = box.current;
     if (follow && el && el.scrollHeight - el.scrollTop - el.clientHeight < 60) el.scrollTop = el.scrollHeight;
@@ -190,22 +182,14 @@ function LogLines({ lines, follow }: { lines: string[]; follow?: boolean }) {
   );
 }
 
-// majorOf is a version's first number; isMajor an update to a new one, which can change how an app
-// works and so is worth a look before it goes in.
 const majorOf = (v?: string) => v?.replace(/^v/, '').match(/^(\d+)\./)?.[1];
 export const isMajor = (t: UpdateTarget) => t.kind !== 'git' && !!majorOf(t.installed) && !!majorOf(t.latest) && majorOf(t.installed) !== majorOf(t.latest);
 
-// A Batch is one Update all: what it was asked to update, and when. It is kept in this browser, so
-// the page still follows it after a reload; the updates themselves run on the server either way.
-// Each machine keeps its own, so an Update all on a server and one here never mix.
-// before is each target's newest run when the batch began, by the server's clock: a later run is
-// this batch's. started is this browser's clock and only stands in for a batch saved without it.
 interface Batch {
   started: number;
   ids: string[];
   before?: Record<string, number>;
 }
-// batchKey is where a machine's batch is kept; this machine's has the name it always had.
 export const batchKey = (machine: string) => (machine === 'local' ? 'nightjar.updateAll' : `nightjar.updateAll.${machine}`);
 const loadBatch = (key: string): Batch | null => {
   try {
@@ -218,15 +202,11 @@ const saveBatch = (key: string, b: Batch | null) => {
   try {
     if (b) localStorage.setItem(key, JSON.stringify(b));
     else localStorage.removeItem(key);
-  } catch {
-    // Only following it after a reload is lost.
-  }
+  } catch {}
 };
 
 type ItemState = 'waiting' | 'running' | 'updated' | 'failed' | 'skipped';
 
-// itemState is where one update of a batch is, from the target as the server reports it. A run
-// after since (a server time: its newest run when the batch began) is the batch's.
 export function itemState(t: UpdateTarget | undefined, since: number): ItemState {
   if (!t) return 'skipped';
   if (t.busy === 'updating') return 'running';
@@ -239,13 +219,10 @@ export function itemState(t: UpdateTarget | undefined, since: number): ItemState
 const ITEM_WORD: Record<ItemState, string> = { waiting: 'Waiting', running: 'Updating…', updated: 'Updated', failed: 'Failed', skipped: 'Nothing to install' };
 const ITEM_TONE: Record<ItemState, Tone> = { waiting: 'idle', running: 'busy', updated: 'good', failed: 'crit', skipped: 'idle' };
 
-// UpdateAllSheet lists what Update all would install, each ticked, a major version marked, before
-// anything starts.
 function UpdateAllSheet({ ready, onClose, onStart }: { ready: UpdateTarget[]; onClose: () => void; onStart: (ids: string[]) => void }) {
   const [picked, setPicked] = useState(() => new Set(ready.map((t) => t.id)));
   const chosen = ready.filter((t) => picked.has(t.id));
   const majors = chosen.filter(isMajor).length;
-  // Focus moves into the sheet and stays there until it closes, then goes back to Update all.
   const sheet = useRef<HTMLDivElement>(null);
   useDialog(sheet, true);
   useEffect(() => {
@@ -306,8 +283,6 @@ function UpdateAllSheet({ ready, onClose, onStart }: { ready: UpdateTarget[]; on
   );
 }
 
-// UpdateAllRun follows an Update all: how far it has got, the one running with its log as it goes,
-// those still waiting, and how each went, with its log.
 function UpdateAllRun({ batch, targets, onDismiss }: { batch: Batch; targets: UpdateTarget[]; onDismiss: () => void }) {
   const items = batch.ids.map((id) => {
     const t = targets.find((x) => x.id === id);
@@ -315,8 +290,6 @@ function UpdateAllRun({ batch, targets, onDismiss }: { batch: Batch; targets: Up
   });
   const finished = items.filter((i) => i.state === 'updated' || i.state === 'failed' || i.state === 'skipped').length;
   const done = finished === items.length;
-  // An item can sit waiting with nothing running (its update was refused, or the server forgot
-  // it), so the batch can be put away whenever nothing in it is actually under way.
   const idle = !items.some((i) => i.state === 'running');
   const updated = items.filter((i) => i.state === 'updated').length;
   const failed = items.filter((i) => i.state === 'failed').length;
@@ -361,13 +334,10 @@ function UpdateAllRun({ batch, targets, onDismiss }: { batch: Batch; targets: Up
   );
 }
 
-// LiveUpdate is the update under way: how long it has run, and what it is doing.
 function LiveUpdate({ t }: { t: UpdateTarget }) {
   const now = useNow(1000);
   const live = t.live!;
-  // How long it has run, on the machine's clock: what it said as it answered, and the time since this
-  // page heard it. Without its clock (an older agent), the browser's has to do.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- noted once per answer, as it arrives
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const heard = useMemo(() => Date.now() / 1000, [live.now]);
   const secs = Math.max(0, Math.round(live.now ? live.now - live.started + (now - heard) : now - live.started));
   return (
@@ -386,8 +356,6 @@ function TargetRow({ t, data, now, onEdit, followed, source, refresh }: On & { t
   const canEdit = useCanEdit();
   const [open, setOpen] = useState(false);
   const [tone, word] = verdict(t);
-  // wantAuto is the Auto switch as just flipped: it shows at once, ahead of the save and the reload
-  // after it (seconds, on a server), and goes back if the save is refused.
   const [wantAuto, setWantAuto] = useState<boolean>();
   useEffect(() => {
     if (wantAuto !== undefined && t.auto === wantAuto) setWantAuto(undefined);
@@ -429,7 +397,6 @@ function TargetRow({ t, data, now, onEdit, followed, source, refresh }: On & { t
           </svg>
         </button>
         <div className="upd-controls">
-          {/* A viewer still sees whether it updates on its own. */}
           <Switch
             text="Auto"
             on={wantAuto ?? t.auto}
@@ -447,19 +414,15 @@ function TargetRow({ t, data, now, onEdit, followed, source, refresh }: On & { t
           )}
         </div>
       </div>
-      {/* During Update all, its panel shows the log. */}
       {t.busy === 'updating' && t.live && !followed && <LiveUpdate t={t} />}
       {open && <Details t={t} data={data} now={now} onEdit={onEdit} source={source} refresh={refresh} />}
     </li>
   );
 }
 
-// tooOld is a server's answer that its agent predates updates on agents (the dashboard updates it
-// by itself, so this passes).
 const tooOld = (err: unknown) => err instanceof Error && /too old/i.test(err.message);
 
 const pad = (n: number) => String(n).padStart(2, '0');
-// An agent server's window is in minutes after its midnight; the time fields speak "HH:MM".
 const hhmm = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
 const toMinutes = (v: string) => {
   const [h, m] = v.split(':').map(Number);
@@ -467,17 +430,12 @@ const toMinutes = (v: string) => {
 };
 const settingsOf = (d: UpdatesResponse): UpdateSettings => ({ enabled: d.enabled, interval: d.interval, window: { start: d.window.start, end: d.window.end }, notify: d.notify ?? true });
 
-// HostSettings is an agent server's own update settings, which the Settings page (this machine's)
-// does not cover: whether it checks and how often, when it may update by itself (on its clock),
-// and whether its updates are announced.
 function HostSettings({ source, data, refresh }: On & { data: UpdatesResponse }) {
   const canEdit = useCanEdit();
   const notify = useToast();
   const current = settingsOf(data);
   const currentKey = JSON.stringify(current);
   const [draft, setDraft] = useState(current);
-  // from is the server's settings the draft began from: when a poll brings others (changed from
-  // another browser), an untouched draft takes them, and one being edited is left alone.
   const [from, setFrom] = useState(currentKey);
   if (from !== currentKey) {
     setFrom(currentKey);
@@ -502,7 +460,6 @@ function HostSettings({ source, data, refresh }: On & { data: UpdatesResponse })
       notify({ tone: 'ok', title: `Saved for ${source.name}` });
       refresh();
     } catch (err) {
-      // An agent too old for updates is the likely refusal here, so it is said plainly.
       setError(tooOld(err) ? `${source.name}'s agent is too old for these settings. It updates itself shortly; try again then.` : errorText(err));
     } finally {
       setSaving(false);
@@ -544,7 +501,6 @@ function HostSettings({ source, data, refresh }: On & { data: UpdatesResponse })
           <input type="checkbox" checked={draft.notify} disabled={!canEdit} onChange={(e) => set({ notify: e.target.checked })} /> Notify me
         </label>
       </div>
-      {/* The window is on the server's own clock, which may be neither this Nightjar's nor this browser's. */}
       <ServerTime from={start} to={end} tz={data.time_zone} />
       {canEdit && (dirty || error) && (
         <div className="form-actions">
@@ -569,13 +525,9 @@ function HostSettings({ source, data, refresh }: On & { data: UpdatesResponse })
   );
 }
 
-// waiting is how many updates wait to be installed: the nav badge's count.
 const waiting = (d: UpdatesResponse | undefined) => d?.targets.filter((t) => t.available && !t.paused).length ?? 0;
 const withCount = (name: string, n: number) => (n > 0 ? `${name} · ${n}` : name);
 
-// MachinePicker chooses whose updates the page shows: this machine, or a server with an agent,
-// each with how many updates wait there. The machine shown counts from what the page just loaded,
-// the others from the main Nightjar's last look at them.
 function MachinePicker({ value, hosts, shown, onPick }: { value: string; hosts: HostUpdatesSummary[]; shown?: UpdatesResponse; onPick: (v: string) => void }) {
   const { data: localData } = useUpdates();
   const count = (id: string, summary: number) => (id === value && shown ? waiting(shown) : summary);
@@ -593,14 +545,11 @@ function MachinePicker({ value, hosts, shown, onPick }: { value: string; hosts: 
   );
 }
 
-// UpdatesPage lists what is kept updated on this machine, or on a server through its agent
-// (?host=<id>, so a link or a reload stays on it), and installs, checks and tunes it there.
 export function UpdatesPage() {
   const [params, setParams] = useSearchParams();
   const picked = params.get('host') || 'local';
   const { hosts, loaded } = useHostUpdates();
   const hostName = hosts.find((h) => h.id === picked)?.name;
-  // One source per machine, kept while its name stays, since its load is what the page polls.
   const source = useMemo(() => (picked === 'local' ? localUpdates : hostName !== undefined ? hostUpdates({ id: picked, name: hostName }) : undefined), [picked, hostName]);
   const pick = (v: string) => setParams(v === 'local' ? {} : { host: v }, { replace: true });
   if (source) return <UpdatesView key={source.key} source={source} hosts={hosts} onPick={pick} />;
@@ -631,13 +580,11 @@ export function UpdatesPage() {
 function UpdatesView({ source, hosts, onPick }: { source: UpdatesSource; hosts: HostUpdatesSummary[]; onPick: (v: string) => void }) {
   const { data, loading, error, refresh: reload } = useUpdatesOf(source);
   const { refresh: reloadHosts } = useHostUpdates();
-  // A change on a server also moves its count in the picker and the nav badge.
   const refresh = () => {
     reload();
     if (source.host) reloadHosts();
   };
   const remote = !!source.host;
-  // When the server's own count moves (an update finished), the badge's summary is asked again.
   const count = data ? waiting(data) : undefined;
   useEffect(() => {
     if (remote && count !== undefined) reloadHosts();
@@ -650,7 +597,6 @@ function UpdatesView({ source, hosts, onPick }: { source: UpdatesSource; hosts: 
   const counts = { all: list.length, available: list.filter((t) => t.available).length, auto: list.filter((t) => t.auto).length };
   const shown = list.filter((t) => filter === 'all' || (filter === 'available' ? t.available : t.auto));
 
-  // Everything with an update that can install from here; the monitor itself goes last, since it restarts.
   const ready = list.filter((t) => t.available && t.can_update && !t.busy && !t.paused).sort((a, b) => Number(!!a.self) - Number(!!b.self));
   const [choosing, setChoosing] = useState(false);
   const key = batchKey(source.key);
@@ -670,10 +616,8 @@ function UpdatesView({ source, hosts, onPick }: { source: UpdatesSource; hosts: 
       }
     }
     if (failed.length) {
-      // One that never started would wait in the batch for ever, so it leaves it, and is named.
       const left = ids.filter((id) => !failed.some((f) => f.id === id));
       const next = left.length ? { ...b, ids: left } : null;
-      // Unless it was dismissed or replaced meanwhile (saving twice is harmless).
       setBatch((cur) => {
         if (cur !== b) return cur;
         saveBatch(key, next);
@@ -712,8 +656,6 @@ function UpdatesView({ source, hosts, onPick }: { source: UpdatesSource; hosts: 
   };
 
   const sub = data ? [data.checking ? 'checking now…' : `checked ${formatAgo(data.last_check || null, now)}`, `auto-updates ${data.window.label}`].join(' · ') : '';
-  // A server that cannot be asked (offline, or an agent too old for updates) says why, in place of
-  // its list; one that answered before keeps its last list under the reason.
   const unreachable = remote && error && (
     <p className="notice crit-notice" role="alert">
       {tooOld(error) ? (
@@ -735,7 +677,6 @@ function UpdatesView({ source, hosts, onPick }: { source: UpdatesSource; hosts: 
           <AppsTabs current="/updates" />
         </div>
         <div className="toolbar">
-          {/* Only when there is another machine to pick. */}
           {hosts.length > 0 && <MachinePicker value={source.key} hosts={hosts} shown={data} onPick={onPick} />}
           {data && (
             <Seg<Filter>

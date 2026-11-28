@@ -16,7 +16,6 @@ import (
 	"nightjar/internal/units"
 )
 
-// bodySender also keeps descriptions and fields, to check what an alert says.
 type bodySender struct {
 	fakeSender
 	mu     sync.Mutex
@@ -64,8 +63,8 @@ func TestDriveWarningsAreAnnouncedOnce(t *testing.T) {
 	if !strings.Contains(wh.bodies[0], "8 reallocated sectors (+8)") {
 		t.Fatalf("body %q", wh.bodies[0])
 	}
-	eval(monitor.Snapshot{Now: 1030}) // not due
-	eval(monitor.Snapshot{Now: 1100}) // due, nothing new
+	eval(monitor.Snapshot{Now: 1030})
+	eval(monitor.Snapshot{Now: 1100})
 	expectTitles(t, &wh.fakeSender, "Drive health warning")
 
 	mu.Lock()
@@ -77,7 +76,6 @@ func TestDriveWarningsAreAnnouncedOnce(t *testing.T) {
 		t.Fatalf("body %q", wh.bodies[1])
 	}
 
-	// A restarted monitor remembers what it already said.
 	again := testContext(&wh.fakeSender)
 	again.Webhook, again.Store, again.Drives = wh, store, smart.NewReader()
 	again.Drives.Run = reader.Run
@@ -114,7 +112,7 @@ func TestFailedServiceAlertCarriesItsLogs(t *testing.T) {
 	mu.Lock()
 	state = "failed"
 	mu.Unlock()
-	eval(monitor.Snapshot{Now: 110}) // not due yet
+	eval(monitor.Snapshot{Now: 110})
 	expectTitles(t, &wh.fakeSender)
 	eval(monitor.Snapshot{Now: 130})
 	expectTitles(t, &wh.fakeSender, "sonarr failed")
@@ -128,8 +126,6 @@ func TestFailedServiceAlertCarriesItsLogs(t *testing.T) {
 	expectTitles(t, &wh.fakeSender, "sonarr failed", "sonarr is running again")
 }
 
-// A drive that was read before and stops answering is announced once per outage: that is how a
-// dying disk often looks.
 func TestADriveThatStopsAnsweringIsAnnouncedOnce(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -170,7 +166,6 @@ func TestADriveThatStopsAnsweringIsAnnouncedOnce(t *testing.T) {
 	eval(monitor.Snapshot{Now: 1200})
 	expectTitles(t, &wh.fakeSender, "Drive not answering")
 
-	// Once it answers again, the next outage is news.
 	set(false)
 	eval(monitor.Snapshot{Now: 1300})
 	set(true)
@@ -178,8 +173,6 @@ func TestADriveThatStopsAnsweringIsAnnouncedOnce(t *testing.T) {
 	expectTitles(t, &wh.fakeSender, "Drive not answering", "Drive not answering")
 }
 
-// Drives behind a RAID controller share one device and differ by their slot; with no serial, each
-// still has its own name and baseline.
 func TestDrivesBehindARAIDControllerAreToldApart(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -205,6 +198,5 @@ func TestDrivesBehindARAIDControllerAreToldApart(t *testing.T) {
 	eval := evaluator(ctx)
 	eval(monitor.Snapshot{Now: 1000})
 	eval(monitor.Snapshot{Now: 1100})
-	// Sharing a baseline, the two would announce the counter going up and down on every read.
 	expectTitles(t, &wh.fakeSender, "Drive health warning: ST4000 (/dev/bus/0 megaraid,1)")
 }

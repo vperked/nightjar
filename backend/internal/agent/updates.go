@@ -1,11 +1,5 @@
 package agent
 
-// The agent keeps its machine's software up to date the way the dashboard keeps its own: the same
-// update manager (package updates), with its targets in a file in the agent's state folder and its
-// commands run outside the agent's sandbox (UnitRunner). The dashboard manages it through these
-// routes, which mirror its own /api/updates, and polls them to announce what it finds. They take
-// the token like readings do, and change things only over the HTTPS the token pins.
-
 import (
 	"context"
 	"encoding/json"
@@ -22,51 +16,38 @@ import (
 	"nightjar/internal/updates"
 )
 
-// UpdatesPath is where the dashboard manages updates.
 const UpdatesPath = "/v1/updates"
 
-// updatesFile keeps the targets, their state and the settings.
 const updatesFile = StateDir + "/updates.json"
 
-// UpdateSettings are the agent's update schedule, set from the dashboard (there is no settings page
-// on a server, nor a config file for it).
 type UpdateSettings struct {
-	Enabled bool `json:"enabled"`
-	// Interval is the seconds between checks.
+	Enabled  bool         `json:"enabled"`
 	Interval int          `json:"interval"`
 	Window   UpdateWindow `json:"window"`
-	// Notify has the dashboard announce updates that wait for it.
-	Notify bool `json:"notify"`
+	Notify   bool         `json:"notify"`
 }
 
-// UpdateWindow is when automatic updates may start, in minutes after the server's local midnight
-// (240 is 04:00); the same start and end means any time.
 type UpdateWindow struct {
 	Start int    `json:"start"`
 	End   int    `json:"end"`
 	Label string `json:"label,omitempty"`
 }
 
-// DefaultUpdateSettings check every 6 hours and install automatic updates from 04:00 to 06:00.
 func DefaultUpdateSettings() UpdateSettings {
 	return UpdateSettings{Enabled: true, Interval: 21600, Window: UpdateWindow{Start: 240, End: 360}, Notify: true}
 }
 
-// Limits on the settings: the dashboard's own for its checks, and a day's minutes.
 const (
 	minUpdateInterval = 300
 	maxUpdateInterval = 2592000
 	dayMinutes        = 24 * 60
 )
 
-// TimeZone is the server's clock, which the window runs on.
 type TimeZone struct {
 	Name   string `json:"name"`
-	Offset int    `json:"offset"` // seconds east of UTC, now
+	Offset int    `json:"offset"`
 }
 
-// UpdatesView is what GET UpdatesPath answers: the dashboard's own GET /api/updates, plus notify
-// and the time zone.
 type UpdatesView struct {
 	Enabled          bool             `json:"enabled"`
 	Interval         int              `json:"interval"`
@@ -80,14 +61,12 @@ type UpdatesView struct {
 	TimeZone         TimeZone         `json:"time_zone"`
 }
 
-// SettingsStore keeps targets and the settings with them: an updates.FileStore.
 type SettingsStore interface {
 	updates.Store
 	Settings() json.RawMessage
 	SaveSettings(json.RawMessage) error
 }
 
-// Updates is the agent's update manager with its settings.
 type Updates struct {
 	Manager *updates.Manager
 	store   SettingsStore
@@ -97,8 +76,6 @@ type Updates struct {
 	settings UpdateSettings
 }
 
-// NewUpdates starts the update manager on store; detect finds what to keep updated (never the
-// agent itself, which the dashboard updates). On its first start it keeps what detect finds.
 func NewUpdates(store SettingsStore, opt updates.Options, detect func() []updates.Spec) *Updates {
 	u := &Updates{store: store, settings: DefaultUpdateSettings()}
 	u.detect = func() []updates.Spec {
@@ -134,7 +111,6 @@ func (s UpdateSettings) window() updates.Window {
 	return updates.MinuteWindow(s.Window.Start, s.Window.End)
 }
 
-// UpdateSettingsChange is a new schedule from the dashboard; what it leaves out stays as it was.
 type UpdateSettingsChange struct {
 	Enabled  *bool    `json:"enabled,omitempty"`
 	Interval *float64 `json:"interval,omitempty"`
@@ -167,14 +143,12 @@ func (c UpdateSettingsChange) apply(st UpdateSettings) (UpdateSettings, error) {
 	return st, nil
 }
 
-// Settings are the update schedule now.
 func (u *Updates) Settings() UpdateSettings {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.settings
 }
 
-// SaveSettings validates and keeps a new schedule.
 func (u *Updates) SaveSettings(s UpdateSettings) error {
 	s.Window.Label = ""
 	if err := s.validate(); err != nil {
@@ -190,7 +164,6 @@ func (u *Updates) SaveSettings(s UpdateSettings) error {
 	return nil
 }
 
-// View is the agent's updates as GET UpdatesPath answers them.
 func (u *Updates) View(now time.Time) UpdatesView {
 	st := u.Settings()
 	st.Window.Label = st.window().String()
@@ -200,7 +173,6 @@ func (u *Updates) View(now time.Time) UpdatesView {
 		Checking: checking, LastCheck: last, Targets: u.Manager.Statuses(), Notify: st.Notify, TimeZone: TimeZone{Name: name, Offset: offset}}
 }
 
-// Tick hands the manager the clock, as the dashboard's monitoring loop does for its own.
 func (u *Updates) Tick(now time.Time) {
 	st := u.Settings()
 	if st.Enabled {
@@ -208,7 +180,6 @@ func (u *Updates) Tick(now time.Time) {
 	}
 }
 
-// Run ticks every minute until ctx ends.
 func (u *Updates) Run(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
@@ -223,8 +194,6 @@ func (u *Updates) Run(ctx context.Context) {
 	}
 }
 
-// Busy names the target being updated now, "" when none: the agent does not replace itself then,
-// which would cut the update off.
 func (u *Updates) Busy() string {
 	if u == nil {
 		return ""
@@ -239,11 +208,8 @@ func (u *Updates) Busy() string {
 	return id
 }
 
-// UseUpdates gives a sampler updates to manage, as Serve does; for tests.
 func (s *Sampler) UseUpdates(u *Updates) { s.updates = u }
 
-// DetectWait is how long finding what to keep updated may take; it runs a few dozen commands. The
-// dashboard waits as long for the answer.
 const DetectWait = 2 * time.Minute
 
 func updatesRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) bool, secure bool) {
@@ -281,7 +247,6 @@ func updatesRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request
 			writeJSON(w, http.StatusOK, s.updates.View(time.Now()))
 		}
 	})
-	// save adds a target (no id in the path) or replaces the one in it.
 	save := func(w http.ResponseWriter, r *http.Request) {
 		if !guard(w, r, true) {
 			return
@@ -296,7 +261,6 @@ func updatesRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request
 			fail(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		// The agent itself is updated by the dashboard, never as a target.
 		spec.Self = false
 		id := r.PathValue("target")
 		st, err := s.updates.Manager.Save(id, spec)
@@ -353,7 +317,6 @@ func updatesRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request
 		if !guard(w, r, true) {
 			return
 		}
-		// Detection runs a few dozen commands: longer than the server's write timeout.
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(DetectWait))
 		added := s.updates.Manager.AddDetected(s.updates.detect())
 		if added == nil {
@@ -378,7 +341,7 @@ func updatesRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request
 		if err := s.updates.SaveSettings(st); err != nil {
 			status := http.StatusBadRequest
 			if st.validate() == nil {
-				status = http.StatusInternalServerError // it was fine; keeping it failed
+				status = http.StatusInternalServerError
 			}
 			fail(w, status, err.Error())
 			return
@@ -394,8 +357,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// startUpdates opens the agent's update targets and starts its manager, whose commands run outside
-// the agent's sandbox. Detection runs in the agent itself: it only looks.
 func startUpdates() *Updates {
 	store, err := updates.OpenFileStore(updatesFile)
 	if err != nil {

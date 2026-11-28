@@ -160,17 +160,14 @@ describe('StatusPage', () => {
     render(<StatusPage />);
     await waitFor(() => expect(screen.getByText('Partial outage')).toBeInTheDocument());
     expect(screen.getByText('Acme status')).toBeInTheDocument();
-    // The title is set once the page has its data, which can come a moment after its text.
     await waitFor(() => expect(document.title).toBe('Partial outage · Acme status'));
     expect(screen.getByText('0 of 1 operational')).toBeInTheDocument();
-    // The headline names what is down.
     expect(screen.getByText('web is down. Everything else is running normally.')).toBeInTheDocument();
     expect(screen.getByText('99.21% uptime')).toBeInTheDocument();
     expect(screen.getByText('Updated just now')).toBeInTheDocument();
     const bars = screen.getByRole('img', { name: 'web, the last 90 days: 1 day with downtime' });
     expect(bars.querySelectorAll('.day')).toHaveLength(90);
     expect(bars.querySelectorAll('.day.none')).toHaveLength(10);
-    // Hovering today says how it went.
     fireEvent.pointerEnter(bars.querySelectorAll('.day')[89]);
     const tip = screen.getByRole('tooltip');
     expect(tip).toHaveTextContent('97.2% up');
@@ -185,9 +182,7 @@ describe('StatusPage', () => {
     const web = screen.getByText('99.90% uptime').parentElement!;
     expect(web).toHaveClass('status-row-uptime');
     expect(within(web).getByText('99.50% uptime')).toHaveClass('short');
-    // The same figure either way is written once.
     expect(screen.getAllByText('99.70% uptime')).toHaveLength(1);
-    // One scale under the list, not one per row.
     expect(container.querySelectorAll('.status-scale')).toHaveLength(1);
   });
 
@@ -228,7 +223,6 @@ describe('StatusPage', () => {
     const recent = screen.getByRole('heading', { name: 'Recent incidents' }).parentElement!;
     expect(within(recent).getByText('Disk full')).toBeInTheDocument();
     expect(within(recent).getByText('Resolved')).toBeInTheDocument();
-    // Nothing is down, but nothing is fully up either: the count stays quiet.
     expect(screen.getByText('0 of 1 operational')).toHaveClass('quiet');
   });
 
@@ -379,7 +373,6 @@ describe('api client', () => {
 
 describe('CheckForm', () => {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-  // The form also asks for the servers a check can belong to; these tests are about the check.
   const sent = (m: { mock: { calls: Parameters<typeof fetch>[] } }) => m.mock.calls.filter(([u]) => String(u) !== '/api/hosts');
   const fill = () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'web' } });
@@ -420,7 +413,6 @@ describe('CheckForm', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(sent(fetchMock).map(([u]) => u)).toEqual(['/api/checks/test', '/api/checks']);
 
-    // Changing the target makes the old result stale.
     fireEvent.change(screen.getByLabelText('Target'), { target: { value: 'https://example.org' } });
     expect(screen.queryByText('Not reachable')).not.toBeInTheDocument();
   });
@@ -463,7 +455,6 @@ describe('CheckForm', () => {
     const sent = JSON.parse(put[1]?.body as string);
     expect(sent.clear_password).toBe(true);
     expect(sent.password).toBeUndefined();
-    // The test before saving names the saved check, so the server can use its password.
     const test = fetchMock.mock.calls.find(([u]) => String(u) === '/api/checks/test')!;
     expect(JSON.parse(test[1]?.body as string).original).toBe('cache');
   });
@@ -496,7 +487,6 @@ describe('CheckForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'nightly at 3:00' }));
     expect(screen.getByLabelText('Schedule')).toHaveValue('0 3 * * *');
     fireEvent.click(screen.getByRole('button', { name: 'Restart a service' }));
-    // Without a list of services, the name is typed.
     fireEvent.change(await screen.findByLabelText('Service to restart'), { target: { value: 'backup.service' } });
     fireEvent.click(screen.getByText('Add check'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -600,7 +590,6 @@ describe('SettingsPage', () => {
 
 describe('demo data', () => {
   it('answers the API and keeps edits', async () => {
-    // At midday: from 03:00 to 03:30 the demo's nightly backup window puts nas-backup in maintenance.
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-05T12:00:00'));
     onTestFinished(() => {
@@ -701,7 +690,7 @@ describe('updates', () => {
     expect(itemState(t({ busy: 'updating' }), started)).toBe('running');
     expect(itemState(t({ runs: [{ at: 150, ok: true, auto: false }] }), started)).toBe('updated');
     expect(itemState(t({ available: true, runs: [{ at: 150, ok: false, auto: false }] }), started)).toBe('failed');
-    expect(itemState(t({ available: true, runs: [{ at: 50, ok: true, auto: false }] }), started)).toBe('waiting'); // an older run is not this one
+    expect(itemState(t({ available: true, runs: [{ at: 50, ok: true, auto: false }] }), started)).toBe('waiting');
     expect(itemState(t({ available: false }), started)).toBe('skipped');
     expect(itemState(undefined, started)).toBe('skipped');
     expect(isMajor(t({ installed: '2.3.7.5365', latest: '3.0.0.5737' }))).toBe(true);
@@ -740,12 +729,10 @@ describe('updates', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Update all (2)' }));
     const sheet = screen.getByRole('dialog', { name: 'Update all' });
-    // A major version is marked, and anything can be left out.
     expect(within(sheet).getByText('Major version')).toBeInTheDocument();
     fireEvent.click(within(sheet).getAllByRole('checkbox')[1]);
     fireEvent.click(within(sheet).getByRole('button', { name: 'Update 1 item' }));
     await waitFor(() => expect(applied).toEqual(['prowlarr']));
-    // The page follows it: how far it is, and the running one's log, shown once.
     const run = await screen.findByRole('region', { name: 'Update all' });
     expect(within(run).getByText(/Updating all · 0 of 1 done/)).toBeInTheDocument();
     expect(await within(run).findByText(/\(a major update\)/)).toBeInTheDocument();
@@ -787,11 +774,9 @@ describe('updates', () => {
         </ToastProvider>
       </MemoryRouter>,
     );
-    // While it runs, its log shows under it without opening anything, with how long it has taken.
     expect(await screen.findByText('Asking Sonarr to update itself to 4.0.15')).toBeInTheDocument();
     expect(screen.getByText('It stopped answering: restarting')).toBeInTheDocument();
     expect(screen.getByText(/1m 1\ds so far/)).toBeInTheDocument();
-    // A finished run keeps its log, which says why it failed.
     fireEvent.click(screen.getByText('OS packages (apt)'));
     fireEvent.click(await screen.findByText('Log'));
     expect(screen.getByText('E: Could not get lock /var/lib/dpkg/lock-frontend')).toBeInTheDocument();
@@ -819,7 +804,7 @@ describe('updates', () => {
     );
     expect(await screen.findByText('4.0.14 → 4.0.15')).toBeInTheDocument();
     expect(screen.getByText('Update available')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Update' })).toHaveLength(1); // qBittorrent is check-only
+    expect(screen.getAllByRole('button', { name: 'Update' })).toHaveLength(1);
     expect(screen.getByRole('switch', { name: 'Update qBittorrent automatically' })).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
@@ -829,7 +814,7 @@ describe('updates', () => {
     const put = fetchMock.mock.calls.find(([u, i]) => u === '/api/updates/sonarr' && i?.method === 'PUT')!;
     const sent = JSON.parse(put[1]?.body as string);
     expect(sent).toMatchObject({ id: 'sonarr', auto: true });
-    expect(sent).not.toHaveProperty('installed'); // only the definition is saved
+    expect(sent).not.toHaveProperty('installed');
   });
 
   it('demo data updates a target', async () => {
@@ -839,7 +824,6 @@ describe('updates', () => {
     const adguard = (await get()).targets.find((x) => x.id === 'adguard-home')!;
     expect(adguard.available).toBe(true);
     expect((await demoFetch('/api/updates/adguard-home/update', { method: 'POST', body: '{}' })).status).toBe(202);
-    // Its log fills a line at a time while it runs.
     await vi.advanceTimersByTimeAsync(1500);
     const midway = (await get()).targets.find((x) => x.id === 'adguard-home')!;
     expect(midway.busy).toBe('updating');
@@ -894,10 +878,8 @@ describe('qBittorrent', () => {
 
   it('sorts by ratio from the column header, turns the order round, and remembers it', async () => {
     localStorage.removeItem('nightjar.qbittorrent.sort');
-    // The saved order must not outlive this test, or the next one sees its list sorted by ratio.
     onTestFinished(() => localStorage.removeItem('nightjar.qbittorrent.sort'));
     const q = state({ torrents: [torrent({ hash: '1', name: 'mid.iso', ratio: 1.5 }), torrent({ hash: '2', name: 'low.iso', ratio: 0.2 }), torrent({ hash: '3', name: 'high.iso', ratio: 7.25 })] });
-    // A fresh reply each time: a Response's body can only be read once, and the page is opened twice.
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ enabled: true, qbittorrent: q }), { headers: { 'Content-Type': 'application/json' } }));
     const view = page();
     await screen.findByText('mid.iso');
@@ -916,7 +898,6 @@ describe('qBittorrent', () => {
     expect(names()).toEqual(['low.iso', 'mid.iso', 'high.iso']);
     expect(ratio().closest('th')).toHaveAttribute('aria-sort', 'ascending');
 
-    // Leaving and coming back keeps the order.
     view.unmount();
     page();
     await screen.findByText('mid.iso');
@@ -975,7 +956,7 @@ describe('qBittorrent', () => {
     fireEvent.click(await screen.findByLabelText('Select one.iso'));
     fireEvent.click(screen.getByLabelText('Select two.iso'));
     const all = screen.getByLabelText('Select all shown') as HTMLInputElement;
-    expect(all.indeterminate).toBe(true); // two of three: partly selected
+    expect(all.indeterminate).toBe(true);
     expect(all.checked).toBe(false);
     const bar = screen.getByRole('toolbar', { name: 'Selected torrents' });
     expect(bar).toHaveTextContent('2 selected');
@@ -987,7 +968,7 @@ describe('qBittorrent', () => {
   it('asks before deleting, and whether to keep the files', async () => {
     const posted = manage([torrent({ hash: h('a'), name: 'old.iso', state: 'stoppedup' })]);
     fireEvent.click(await screen.findByRole('button', { name: 'old.iso' }));
-    expect(screen.getByText(h('a'))).toBeInTheDocument(); // details show the hash
+    expect(screen.getByText(h('a'))).toBeInTheDocument();
     fireEvent.click(screen.getByText('Delete…'));
     expect(posted('/api/qbittorrent/action')).toEqual([]);
     expect(screen.getByText('Delete this torrent?')).toBeInTheDocument();
@@ -1073,7 +1054,6 @@ describe('easy configuration', () => {
     expect(screen.getByText(/applies at once/i)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'http://nas:32400' } });
     expect(screen.getByText(/restarts the monitor \(Server URL\)/i)).toBeInTheDocument();
-    // Put back as it was, the address is no change, so saving needs no restart.
     fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'http://localhost:32400' } });
     expect(screen.queryByRole('button', { name: 'Save and restart' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -1081,7 +1061,6 @@ describe('easy configuration', () => {
     const puts = fetchMock.mock.calls.filter(([, i]) => i?.method === 'PUT');
     expect(puts).toHaveLength(1);
     expect(Object.keys(JSON.parse(puts[0][1]?.body as string).values)).toEqual(['CPU_THRESHOLD']);
-    // The test button sends what is on screen, saved or not.
     fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'http://nas:32400' } });
     fetchMock.mockImplementation(async () => json({ ok: true, detail: 'Connected to nas (Plex 1.43)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
@@ -1124,7 +1103,6 @@ describe('easy configuration', () => {
     );
     expect(await screen.findByText(/Plex 1.43.5 is running here/)).toBeInTheDocument();
     expect(screen.getByLabelText('0 of 5 set up')).toBeInTheDocument();
-    // qBittorrent's detected port and user are filled in.
     expect(screen.getByDisplayValue('10914')).toBeInTheDocument();
     expect(screen.getByDisplayValue('media')).toBeInTheDocument();
 
@@ -1209,7 +1187,7 @@ describe('system services', () => {
 
     fireEvent.click(screen.getByText('nightjar'));
     await screen.findAllByText(/Recent log/);
-    expect(screen.queryByText('stop…')).not.toBeInTheDocument(); // the monitor cannot stop itself from here
+    expect(screen.queryByText('stop…')).not.toBeInTheDocument();
   });
 
   it('opens the service a link points at', async () => {
@@ -1255,7 +1233,6 @@ describe('Select', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(onChange).toHaveBeenLastCalledWith('WARNING');
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    // Typing a letter jumps without opening; Escape closes without choosing.
     fireEvent.keyDown(box, { key: 'c' });
     expect(onChange).toHaveBeenLastCalledWith('CRITICAL');
     fireEvent.click(box);
@@ -1265,7 +1242,6 @@ describe('Select', () => {
     fireEvent.click(box);
     fireEvent.mouseDown(screen.getByRole('option', { name: 'WARNING' }));
     expect(onChange).toHaveBeenLastCalledWith('WARNING');
-    // A click elsewhere closes it.
     fireEvent.click(box);
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
@@ -1312,7 +1288,6 @@ describe('easy to use', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/system?open=sonarr.service');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    // "/" opens it too; a setting opens Settings searched for it.
     fireEvent.keyDown(window, { key: '/' });
     fireEvent.change(await screen.findByRole('combobox', { name: /Find a page/ }), { target: { value: 'cpu' } });
     fireEvent.click(await screen.findByText('CPU'));
@@ -1343,7 +1318,6 @@ describe('easy to use', () => {
     expect(screen.getByLabelText('Token')).toHaveValue('');
     expect(sessionStorage.getItem('nightjar.settings.draft')).not.toContain('secret-value');
     expect(screen.getByRole('region', { name: 'Unsaved changes' })).toHaveTextContent('1 unsaved change');
-    // Put back as it was, it is no change, and there is nothing to save.
     fireEvent.change(screen.getByLabelText('CPU'), { target: { value: '80' } });
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument();
     sessionStorage.clear();
@@ -1447,11 +1421,10 @@ describe('network', () => {
         <NetworkPage />
       </MemoryRouter>,
     );
-    expect(await screen.findByText('100 Mbit/s')).toBeInTheDocument(); // 12.5 MB/s down
+    expect(await screen.findByText('100 Mbit/s')).toBeInTheDocument();
     expect(screen.getAllByText('10% of link')).toHaveLength(1);
     expect(screen.getByText(/via qBittorrent/)).toHaveAttribute('title', expect.stringContaining('uTP'));
     expect(screen.getByText('198.51.100.7')).toBeInTheDocument();
-    // The page also asks for the attack watch; the meter's own polls ask only for new samples.
     const meter = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/api/network'));
     await waitFor(() => expect(meter().length).toBeGreaterThan(1), { timeout: 2500 });
     expect(meter()[1]).toBe('/api/network?since=101');
@@ -1535,7 +1508,6 @@ describe('network', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (!String(input).startsWith('/api/network')) return new Response('{}', { headers: { 'Content-Type': 'application/json' } });
       calls++;
-      // Busiest first, as the monitor sends them: b overtakes a, and c goes quiet for a moment.
       const processes = calls === 1 ? [proc('a', 900), proc('b', 500), proc('c', 100)] : [proc('b', 950), proc('a', 800), proc('c', 0)];
       return new Response(
         JSON.stringify({ enabled: true, history: [], network: { interfaces: [nic], samples: { eth0: [{ ts: calls, rx: 1, tx: 1 }] }, processes, hosts: [], connections: 3, since: 90 } }),
@@ -1636,10 +1608,8 @@ describe('network', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('eth0', { selector: '.page-sub span' })).toBeInTheDocument();
-    // One dropped poll, then an answer: no alarm.
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(3), { timeout: 4000 });
     expect(screen.queryByText(/Can't reach the monitor/)).not.toBeInTheDocument();
-    // Three in a row: now it says so, and the last reading stays.
     expect(await screen.findByText(/Can't reach the monitor/, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(calls).toBeGreaterThanOrEqual(6);
     expect(screen.getByText('eth0', { selector: '.page-sub span' })).toBeInTheDocument();
@@ -1669,7 +1639,7 @@ describe('status page design', () => {
     expect(screen.getByRole('heading', { name: 'Media' })).toBeInTheDocument();
     expect(screen.getByText('Partial outage')).toBeInTheDocument();
     expect(screen.queryByText('30d')).not.toBeInTheDocument();
-    expect(screen.queryByRole('img')).not.toBeInTheDocument(); // no recent-check bar
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
   it('designs the page with a live preview and saves it', async () => {
@@ -1701,7 +1671,6 @@ describe('status page design', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Take website off the page' }));
     expect(within(preview).queryByText('Our website')).not.toBeInTheDocument();
 
-    // Code typed and deleted again leaves nothing to save.
     const unsaved = () => screen.queryByRole('region', { name: 'Unsaved changes' });
     const before = !!unsaved();
     fireEvent.change(screen.getByLabelText('CSS'), { target: { value: 'body { color: red }' } });
@@ -1733,8 +1702,6 @@ describe('status page design', () => {
       '@import url("https://fonts.example/a.css");\nbody { background: #111 }\n:root{--x:1}\n.status-row { color: red; content: "}" }\n@keyframes glow { to { opacity: 1 } }\n@media (max-width: 600px) { html .status-top { display: none } }',
       '.sd-frame',
     );
-    // An imported sheet would style the whole dashboard, so the preview goes without it; its own
-    // animations are renamed so they cannot replace the dashboard's.
     expect(css.startsWith('@keyframes nj-preview-glow')).toBe(true);
     expect(css).not.toContain('@import');
     expect(css).toContain('@scope (.sd-frame) {\n:scope { background: #111 }\n:scope{--x:1}\n.status-row { color: red; content: "}" }\n@media (max-width: 600px) { :scope .status-top');
@@ -1864,7 +1831,6 @@ describe('notifications', () => {
     expect(screen.getByText(/Quiet hours are on/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Search notifications'), { target: { value: 'bazarr' } });
-    // The list empties while the search loads, so wait until the rest has gone and the match is back.
     const result = await waitFor(() => {
       expect(screen.queryByText('Download Complete')).not.toBeInTheDocument();
       return screen.getByRole('button', { name: /bazarr failed/ });
@@ -1896,7 +1862,6 @@ describe('notifications', () => {
     fireEvent.click(await screen.findByRole('combobox', { name: 'qBittorrent on ntfy' }));
     fireEvent.mouseDown(screen.getByRole('option', { name: 'Off' }));
     fireEvent.click(screen.getByLabelText('Keep quiet'));
-    // 23:00, an hour back with the arrow keys, then 30 minutes from the panel.
     const start = screen.getByRole('button', { name: 'Quiet hours start' });
     for (let i = 0; i < 4; i++) fireEvent.keyDown(start, { key: 'ArrowDown' });
     fireEvent.click(start);
@@ -1922,7 +1887,6 @@ describe('notifications', () => {
     });
     wrap(<MuteButton subject="unit:sonarr.service" label="sonarr" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Mute sonarr' }));
-    // The menu lives outside the button, so pressing an item must not count as a click away.
     const item = screen.getByRole('menuitem', { name: '4 hours' });
     fireEvent.mouseDown(item);
     fireEvent.click(item);
@@ -1950,7 +1914,6 @@ describe('notifications', () => {
     fireEvent.click(button);
     const menu = screen.getByRole('menu', { name: 'Mute apt-daily for' });
     expect(menu.parentElement).toBe(document.body);
-    // Lined up with the button's left edge, since lining up its right edge would run off the window.
     expect(menu.style.left).toBe('20px');
     expect(menu.style.top).toBe('336px');
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '1 hour' }));
@@ -2064,7 +2027,6 @@ describe('admin account', () => {
     expect(await screen.findByText('kim')).toBeInTheDocument();
     const post = fetchMock.mock.calls.find(([, i]) => i?.method === 'POST')!;
     expect(JSON.parse(post[1]?.body as string)).toEqual({ username: 'kim', password: "kim's long password" });
-    // Removing takes a second click.
     const remove = screen.getAllByRole('button', { name: 'Remove' })[0];
     fireEvent.click(remove);
     expect(fetchMock.mock.calls.some(([, i]) => i?.method === 'DELETE')).toBe(false);
@@ -2155,7 +2117,6 @@ describe('monitor log', () => {
     expect(screen.getAllByText('203.0.113.9')).toHaveLength(2);
     expect(screen.getByText('nightjar.log')).toBeInTheDocument();
 
-    // Following asks only for what is newer.
     expect(await screen.findByText('Listener died', {}, { timeout: 3000 })).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('after=2'))).toBe(true);
 
@@ -2163,14 +2124,12 @@ describe('monitor log', () => {
     await waitFor(() => expect(screen.queryByText('Failed sign-in')).not.toBeInTheDocument());
     expect(screen.getByText('Listener died')).toBeInTheDocument();
 
-    // A line's actions: from a filtered view, the line can be seen among the lines around it.
     fireEvent.click(screen.getByText('Listener died'));
     expect(screen.getByRole('button', { name: 'Copy line' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show in context' }));
     expect(await screen.findByText('Failed sign-in')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
 
-    // A search marks what it matched.
     fireEvent.change(screen.getByLabelText('Search the log'), { target: { value: 'sign' } });
     await waitFor(() => expect(document.querySelector('mark.log-hit')).toHaveTextContent('sign'));
   });
@@ -2237,7 +2196,6 @@ describe('app store', () => {
     expect(await within(sheet).findByText('Lidarr is installed and running', {}, { timeout: 3000 })).toBeInTheDocument();
     expect(polls).toBeGreaterThan(0);
 
-    // Reopened later, the sheet manages the app instead of showing the finished install again.
     fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
     const installed = (await screen.findAllByRole('article')).find((a) => a.textContent?.includes('Lidarr'))!;
     fireEvent.click(await within(installed).findByRole('button', { name: 'Manage' }));
@@ -2309,13 +2267,11 @@ describe('servers', () => {
     expect(within(nas).getByText('84')).toBeInTheDocument();
     const backup = screen.getByRole('link', { name: 'backup: Offline' });
     expect(within(backup).getByText(/timed out/)).toBeInTheDocument();
-    // The offline chip would repeat the error right above it.
     expect(within(backup).queryByText(/^Offline:/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add a server' }));
     const sheet = screen.getByRole('dialog', { name: 'Add a server' });
     fireEvent.change(within(sheet).getByLabelText('Address'), { target: { value: '192.168.0.50:9200' } });
-    // The agent comes from the dashboard itself; it is dropped on the server and installed from there.
     expect(within(sheet).getByRole('link', { name: /Download nightjar-agent-linux-amd64/ })).toHaveAttribute('href', '/api/agent/download?arch=amd64');
     expect(within(sheet).queryByText(/\b(scp|ssh) /)).not.toBeInTheDocument();
     expect(await within(sheet).findByText(`chmod +x nightjar-agent-linux-amd64 && sudo ./nightjar-agent-linux-amd64 install -token ${'f'.repeat(48)} -listen :9200`)).toBeInTheDocument();
@@ -2325,7 +2281,6 @@ describe('servers', () => {
 
     fireEvent.click(within(sheet).getByRole('button', { name: 'Connect' }));
     expect(await within(sheet).findByText(/connection refused/)).toBeInTheDocument();
-    // An address without a scheme gets the one the agent serves: HTTPS unless that is turned off.
     expect(JSON.parse(fetchMock.mock.calls.find(([u, i]) => u === '/api/hosts' && i?.method === 'POST')![1]?.body as string)).toEqual({
       kind: 'agent',
       name: '',
@@ -2456,7 +2411,6 @@ describe('analytics', () => {
     expect(screen.getByText('88°C')).toBeInTheDocument();
     expect(screen.getByText('nas, 70°C on average')).toBeInTheDocument();
     expect(screen.getByText('full in ~9 days')).toBeInTheDocument();
-    // This server has no uptime of its own: nothing is recorded while it is down.
     const home = screen.getAllByRole('row').find((r) => r.textContent?.startsWith('home'))!;
     expect(within(home).getAllByText('—').length).toBeGreaterThan(0);
     expect(screen.getByText('down 21m 40s')).toBeInTheDocument();
@@ -2529,12 +2483,10 @@ describe('docs', () => {
     expect(ol.querySelector('pre code')?.textContent).toBe('make agent');
     expect(screen.getByRole('link', { name: 'web link' })).toHaveAttribute('target', '_blank');
     expect(screen.queryByRole('link', { name: 'bad link' })).not.toBeInTheDocument();
-    expect(screen.getByText(/a bad link/)).toBeInTheDocument(); // its text stays, as plain text
+    expect(screen.getByText(/a bad link/)).toBeInTheDocument();
     expect(container.querySelector('table td code')?.textContent).toBe('x');
-    // A quote that opens with **Tip:** becomes a tip, labelled and with its own icon.
     expect(container.querySelector('aside.doc-note.tip .doc-note-label')?.textContent).toBe('Tip');
     expect(container.querySelector('aside.doc-note.tip')).toHaveTextContent('a note.');
-    // Code blocks say their language and colour the command and its flags, as text.
     expect(container.querySelector('.doc-code-lang')?.textContent).toBe('Shell');
     expect(container.querySelector('.doc-code .tok-cmd')?.textContent).toBe('make');
     expect(container.querySelector('script')).toBeNull();
@@ -2650,7 +2602,6 @@ describe('incidents', () => {
     expect(await screen.findByText(/the kernel stopped rsync to free some/)).toBeInTheDocument();
     expect(screen.getByText('Ongoing')).toBeInTheDocument();
     expect(screen.getAllByText('Fixed by Nightjar').length).toBeGreaterThan(1);
-    // The newest incident's timeline is open, with its cause marked; the others open on request.
     expect(screen.getByText('the likely cause')).toBeInTheDocument();
     expect(screen.queryByText('Repair of nas-backup failed')).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: /Show the timeline/ })[0]);
@@ -2765,7 +2716,6 @@ describe('teaching and telling', () => {
 describe('media cleanup', () => {
   it('lists what nobody watched, says when it leaves, and keeps one on request', async () => {
     let view = { ...structuredClone(demoCleanup()), enabled: false };
-    // The monitor keeps what it was told: a later read lists Cats as kept too.
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       if (init?.method === 'PUT') view = { ...view, items: view.items.filter((i) => i.key !== 'k2'), kept: [...view.kept, { key: 'k2', title: 'Cats', at: 1 }] };
       return new Response(JSON.stringify(view), { headers: { 'Content-Type': 'application/json' } });
@@ -2791,8 +2741,6 @@ describe('media cleanup', () => {
     const before = { ...structuredClone(demoCleanup()), enabled: false };
     const after = { ...before, items: before.items.filter((i) => i.key !== 'k2'), kept: [...before.kept, { key: 'k2', title: 'Cats', at: 1 }] };
     const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
-    // The first read answers at once; the second (the 60 s poll) hangs until released, with the
-    // list from before the Keep; reads after that see the change.
     let gets = 0;
     let release: () => void = () => {};
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
@@ -2872,7 +2820,6 @@ describe('two-factor and backups', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Set it up' }));
     expect(await screen.findByText('JBSW Y3DP EHPK 3PXP')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Code from the app'), { target: { value: '654321' } });
-    // Turning it on asks for the password too.
     expect(screen.getByRole('button', { name: 'Turn on' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct horse battery' } });
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
@@ -2899,7 +2846,6 @@ describe('two-factor and backups', () => {
 });
 
 describe('appearance', () => {
-  // Look shows the look in force, as the rest of the dashboard sees it.
   const Look = () => {
     const a = useAppearance();
     return <output aria-label="look">{`${a.style} ${a.charts || 'own'} ${a.density}`}</output>;
@@ -2931,7 +2877,6 @@ describe('appearance', () => {
     expect(JSON.parse(init?.body as string)).toEqual({ style: 'cards', charts: '', density: 'compact', css: '.readout-value { font-weight: 300 }' });
     expect(await screen.findByText('Appearance saved')).toBeInTheDocument();
 
-    // Discarding goes back to the saved look; so does leaving Settings.
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.getByLabelText('look')).toHaveTextContent('matrix own comfortable');
     fireEvent.click(screen.getByRole('button', { name: 'Dots' }));
@@ -3112,10 +3057,8 @@ describe('SSH for a watched server', () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Set up SSH…' }));
-    // It asks whether the key is on the server; the host defaults to the server's own address.
     expect(await screen.findByText('Is nightjar on vps already?')).toBeInTheDocument();
     expect(screen.getByLabelText('Host')).toHaveAttribute('placeholder', 'vps.example.net');
-    // Adding it by hand shows the public line to add, and nothing else to run.
     expect(screen.queryByText('ssh-ed25519 AAAATEST nightjar@box')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'I’ll add it' }));
     expect(screen.getByText('ssh-ed25519 AAAATEST nightjar@box')).toBeInTheDocument();
@@ -3123,7 +3066,6 @@ describe('SSH for a watched server', () => {
     fireEvent.change(screen.getByLabelText('User'), { target: { value: 'admin' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save and test' }));
     await waitFor(() => expect(ssh).toEqual({ key: '/srv/nightjar/ssh/nightjar', user: 'admin', port: 22 }));
-    // Saved and tried at once: whether it logs in, when, and the host key it trusts.
     expect(await screen.findByText('admin@vps')).toBeInTheDocument();
     expect(screen.getByText(/Logs in as/)).toBeInTheDocument();
     expect(screen.getByText('worked 2m ago')).toBeInTheDocument();
@@ -3132,7 +3074,6 @@ describe('SSH for a watched server', () => {
     expect(screen.getByRole('button', { name: 'Restart agent' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Test again' }));
     await waitFor(() => expect(calls).toContain('POST /api/hosts/h1/ssh/test'));
-    // Rebooting asks first.
     fireEvent.click(screen.getByRole('button', { name: 'Reboot…' }));
     expect(screen.getByText('Reboot vps?')).toBeInTheDocument();
     expect(calls).not.toContain('POST /api/hosts/h1/ssh/reboot');
@@ -3164,12 +3105,10 @@ describe('SSH for a watched server', () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Set up SSH…' }));
-    // With no keys on the machine, bringing your own is the first choice.
     const box = await screen.findByLabelText('Private key');
     fireEvent.change(screen.getByLabelText('Name for the key'), { target: { value: 'laptop' } });
     fireEvent.change(box, { target: { value: '-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n-----END OPENSSH PRIVATE KEY-----' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
-    // A key just added is on no server yet, so the password is asked for to put it there.
     expect(await screen.findByLabelText('Password on the server')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add key, save and test' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'I’ll add it' }));
@@ -3239,7 +3178,6 @@ describe('SSH for a watched server', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('ssh -i /srv/nightjar/ssh/laptop -p 2222 root@203.0.113.40')).toBeInTheDocument();
-    // No agent: nothing to restart, and its login is all it has, so it cannot be forgotten.
     expect(screen.queryByRole('button', { name: 'Restart agent' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Forget…' })).not.toBeInTheDocument();
     expect(screen.queryByText('CPU and memory')).not.toBeInTheDocument();
@@ -3320,11 +3258,9 @@ describe('SSH for a watched server', () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Set up SSH…' }));
-    // One step: the password puts the key on, then the login is saved and tried.
     fireEvent.click(await screen.findByRole('button', { name: 'Add it with a password' }));
     const pw = screen.getByLabelText('Password on the server');
     expect(pw).toHaveAttribute('type', 'password');
-    // A refused password stops there, with nothing saved.
     fireEvent.change(pw, { target: { value: 'wrong' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add key, save and test' }));
     expect(await screen.findByText(/Could not add the key: the server turned the password down/)).toBeInTheDocument();
@@ -3377,7 +3313,6 @@ describe('SSH for a watched server', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add it with a password' }));
     fireEvent.change(screen.getByLabelText('Password on the server'), { target: { value: 'hunter2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add key, save and test' }));
-    // The key to compare on the server, and how to see it there; nothing is sent or saved yet.
     expect(await screen.findByText('ED25519 SHA256:abc')).toBeInTheDocument();
     expect(screen.getByText('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')).toBeInTheDocument();
     expect(sent).toEqual([]);
@@ -3420,14 +3355,12 @@ describe('acting on several servers', () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Select' }));
-    // While choosing, the cards are boxes to tick, not links.
     expect(screen.queryByRole('link', { name: /nas/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
     expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(3);
     const bar = screen.getByRole('toolbar', { name: 'Selected servers' });
     expect(within(bar).getByText('3')).toBeInTheDocument();
 
-    // pi has no SSH login, so a test leaves it out; each server's answer is listed.
     fireEvent.click(within(bar).getByRole('button', { name: 'Test SSH (2)' }));
     const results = await screen.findByRole('region', { name: 'Test SSH results' });
     await waitFor(() => expect(within(results).getByText('1 did not work')).toBeInTheDocument());
@@ -3437,13 +3370,11 @@ describe('acting on several servers', () => {
     expect(calls.filter((c) => c.includes('/ssh/'))).toEqual(expect.arrayContaining(['POST /api/hosts/a/ssh/test', 'POST /api/hosts/c/ssh/test']));
     expect(calls).not.toContain('POST /api/hosts/b/ssh/test');
 
-    // Rebooting asks first.
     fireEvent.click(within(bar).getByRole('button', { name: 'Reboot (2)…' }));
     expect(within(bar).getByText('Reboot 2 servers?')).toBeInTheDocument();
     fireEvent.click(within(bar).getByRole('button', { name: 'Keep running' }));
     expect(calls.some((c) => c.endsWith('/reboot'))).toBe(false);
 
-    // Removing them all asks too, then the selection is empty.
     fireEvent.click(within(bar).getByRole('button', { name: 'Remove…' }));
     fireEvent.click(within(bar).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(calls.filter((c) => c.startsWith('DELETE'))).toHaveLength(3));
@@ -3553,18 +3484,15 @@ describe('attack watch', () => {
     expect(screen.getByText('720 half-open connections')).toBeInTheDocument();
     expect(screen.getByText('14m more')).toBeInTheDocument();
     expect(screen.getByText('The line itself is full.')).toBeInTheDocument();
-    // The sources say who is blocked, and that whoever is on SSH never is.
     expect(screen.getByText(/logged in over SSH, never blocked/)).toBeInTheDocument();
     expect(screen.getByText(/^\s*blocked$/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Unblock' }));
     await waitFor(() => expect(unblocked).toEqual(['185.220.101.4']));
-    // Mid-attack, turning the defense off asks first: it lifts the blocks.
     fireEvent.click(screen.getByRole('button', { name: 'Turn off…' }));
     expect(toggled).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
     await waitFor(() => expect(toggled).toEqual([false]));
 
-    // An agent's view is read-only: no switch, no unblock.
     rerender(<AttackWatch now={2000} view={{ ...view, defense: { ...view.defense, on: false, active: false, measures: [], blocked: [] } }} />);
     expect(screen.getByText('Off: attacks are only watched')).toBeInTheDocument();
     expect(screen.getByText(/AGENT_DEFEND=off/)).toBeInTheDocument();
@@ -3573,8 +3501,6 @@ describe('attack watch', () => {
 });
 
 describe('firewall', () => {
-  // fakeFirewall is a machine's firewall that behaves like the real one: blocks before allows, the
-  // dashboard's own address refused, the default waiting to be kept.
   function fakeFirewall(over: Partial<FirewallStatus> = {}) {
     let st: FirewallStatus = {
       full: true,
@@ -3668,15 +3594,12 @@ describe('firewall', () => {
     );
     expect(await screen.findByText('45.142.120.0/24')).toBeInTheDocument();
     expect(screen.getByText('kept scanning SSH')).toBeInTheDocument();
-    // The limit rule shows its ports and its rate as two tags.
     const limit = screen.getByText('at most 6 a minute each').closest('li')!;
     expect(within(limit).getByText('tcp port 22')).toBeInTheDocument();
     expect(screen.getByText(/dropped 1,204/)).toBeInTheDocument();
     expect(screen.getByText('this machine only')).toBeInTheDocument();
-    // The outgoing rule waits on its own tab.
     expect(screen.queryByText('to')).not.toBeInTheDocument();
 
-    // A port's "Add rule" fills the form; the dashboard's own port is refused with the reason.
     const submit = () => fireEvent.click(screen.getByLabelText('Port').closest('form')!.querySelector('button[type=submit]')!);
     fireEvent.click(screen.getByRole('button', { name: '+ Add a rule' }));
     fireEvent.click(screen.getByRole('radio', { name: /^Block/ }));
@@ -3691,14 +3614,12 @@ describe('firewall', () => {
     await waitFor(() => expect(fw.calls).toContain('add block 198.51.100.0/24 51413 in'));
     expect(await screen.findByText('198.51.100.0/24')).toBeInTheDocument();
 
-    // A quick rule opens a port for everyone.
     fireEvent.click(await screen.findByRole('button', { name: '+ Add a rule' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Web' }));
     expect(screen.getByLabelText('Port')).toHaveValue('80,443');
     submit();
     await waitFor(() => expect(fw.calls).toContain('add allow  80,443 in'));
 
-    // Pausing keeps the rule, out of place; moving swaps it with its neighbour.
     const first = () => screen.getAllByRole('listitem').find((li) => li.classList.contains('fw-rule'))!;
     fireEvent.click(within(first()).getByRole('button', { name: 'Pause' }));
     await waitFor(() => expect(fw.calls).toContain('update r1 paused=true'));
@@ -3707,7 +3628,6 @@ describe('firewall', () => {
     await waitFor(() => expect(fw.calls.some((c) => c.startsWith('order r0,r1,'))).toBe(true));
     expect(screen.getByRole('button', { name: /Move up: Limit anyone/ })).toBeDisabled();
 
-    // Editing loads the rule into the form and saves it in place.
     fireEvent.click(within(screen.getByText('at most 6 a minute each').closest('li')!).getByRole('button', { name: 'Edit' }));
     expect(screen.getByText('Changing: Limit anyone on tcp port 22 to 6 a minute each')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('How many'), { target: { value: '10' } });
@@ -3715,14 +3635,12 @@ describe('firewall', () => {
     expect(await screen.findByText('at most 10 a minute each')).toBeInTheDocument();
     expect(fw.get().rules.find((r) => r.id === 'r0')?.rate).toBe('10/min');
 
-    // Remove asks first, in the rule's row.
     const doomed = screen.getByText('198.51.100.0/24').closest('li')!;
     fireEvent.click(within(doomed).getByRole('button', { name: 'Remove…' }));
     expect(within(doomed).getByText('Remove?')).toBeInTheDocument();
     fireEvent.click(within(doomed).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByText('198.51.100.0/24')).not.toBeInTheDocument());
 
-    // Outgoing: its own rules, and no limits.
     fireEvent.click(screen.getByRole('button', { name: /Outgoing/ }));
     expect(screen.getByText('tcp port 25')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '+ Add a rule' }));
@@ -3738,7 +3656,6 @@ describe('firewall', () => {
       </ToastProvider>,
     );
     fireEvent.click(await screen.findByRole('radio', { name: /Drop it/ }));
-    // qBittorrent's port is open and no rule lets anyone in: it is offered, ticked.
     const box = screen.getByRole('checkbox');
     expect(box).toBeChecked();
     expect(within(screen.getByRole('group', { name: 'Ports to keep open' })).getByText('51413/udp')).toBeInTheDocument();
@@ -3760,7 +3677,6 @@ describe('firewall', () => {
       </ToastProvider>,
     );
     expect(await screen.findByText('Dropped most')).toBeInTheDocument();
-    // 45.142.120.11 is in a blocked network; 198.51.100.9 is not, so it can be blocked from here.
     const top = screen.getByText('Dropped most').closest('.fw-top') as HTMLElement;
     expect(within(top).getByText('blocked')).toBeInTheDocument();
     expect(within(top).queryByRole('button', { name: 'Block 45.142.120.11' })).not.toBeInTheDocument();
@@ -3815,12 +3731,10 @@ describe('new builds', () => {
     await waitFor(() => expect(result.current).toBe(true));
     expect(fetched).toHaveBeenCalledWith('/', expect.objectContaining({ cache: 'no-store' }));
 
-    // Something typed: coming back to the tab does not throw it away.
     fireEvent.input(input, { target: { value: 'half a rule' } });
     document.dispatchEvent(new Event('visibilitychange'));
     expect(reload).not.toHaveBeenCalled();
 
-    // A page change leaves it behind anyway, so that loads the new build.
     rerender({ path: '/network' });
     expect(reload).toHaveBeenCalledTimes(1);
   });
@@ -3829,7 +3743,6 @@ describe('new builds', () => {
     const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<script type="module" src="/assets/index-same.js"></script>'));
     onTestFinished(() => fetched.mockRestore());
     const { result } = renderHook(() => useNewBuild('/'));
-    // No built script on the page (the dev server): nothing to compare, nothing fetched.
     expect(fetched).not.toHaveBeenCalled();
     expect(result.current).toBe(false);
   });

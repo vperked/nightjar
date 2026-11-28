@@ -14,14 +14,11 @@ import (
 	"nightjar/internal/firewall"
 )
 
-// service puts a process in a fake /proc running exe in a systemd service (none when unit is empty),
-// holding the sockets given.
 func service(t *testing.T, dir string, pid int, comm, exe, unit string, sockets ...int) {
 	t.Helper()
 	child(t, dir, pid, 1, comm, exe, unit, sockets...)
 }
 
-// child is service for a process another one (ppid) started.
 func child(t *testing.T, dir string, pid, ppid int, comm, exe, unit string, sockets ...int) {
 	t.Helper()
 	runAs(t, dir, pid, comm, comm, exe, 0, ppid, sockets...)
@@ -32,9 +29,6 @@ func child(t *testing.T, dir string, pid, ppid int, comm, exe, unit string, sock
 	os.WriteFile(filepath.Join(dir, fmt.Sprint(pid), "cgroup"), []byte(cg), 0o644)
 }
 
-// listen sets what listens on tcp in a fake /proc: "port=inode" for each on every address,
-// "lo:port=inode" on loopback alone and "lan:port=inode" on 10.0.0.5, plus the SSH listener and login
-// proc puts there.
 func listen(t *testing.T, dir string, socks ...string) {
 	t.Helper()
 	lines := []string{fmt.Sprintf("00000000:%04X 00000000:0000 0A 1", sshPort()), fmt.Sprintf("1100A8C0:%04X C86433C6:C350 01 4242", sshPort())}
@@ -85,11 +79,9 @@ func TestListeningPortsNameTheirServiceAndExecutable(t *testing.T) {
 	if pg.Program != "postgres" || pg.Exe != "/usr/lib/postgresql/16/bin/postgres" || pg.Unit != "postgresql@16-main.service" || pg.Name() != "postgresql@16-main" {
 		t.Errorf("postgres: %+v", pg)
 	}
-	// A scope is no service, and a program upgraded under itself is still the same program.
 	if py.Program != "python3" || py.Exe != "/usr/bin/python3.12" || py.Unit != "" || py.Name() != "python3" {
 		t.Errorf("python: %+v", py)
 	}
-	// The JSON a dashboard reads keeps "program" where it was.
 	b, _ := json.Marshal(pg)
 	if !strings.Contains(string(b), `"program":"postgres"`) || !strings.Contains(string(b), `"unit":"postgresql@16-main.service"`) {
 		t.Errorf("json: %s", b)
@@ -126,7 +118,6 @@ func TestAPortIsLockedToTheServiceOnIt(t *testing.T) {
 	if _, err := m.Lock(ctx, 5432, "tcp"); err == nil || !strings.Contains(err.Error(), "locked already") {
 		t.Errorf("twice: %v", err)
 	}
-	// Locking puts nothing in the firewall while the service holds its port.
 	if strings.Contains(f.v4, "5432") {
 		t.Errorf("held port dropped:\n%s", f.v4)
 	}
@@ -134,7 +125,6 @@ func TestAPortIsLockedToTheServiceOnIt(t *testing.T) {
 	if len(st.Locks) != 1 || st.Locks[0].ID != l.ID {
 		t.Errorf("status: %+v", st.Locks)
 	}
-	// The lock is kept, and comes back with the rules.
 	m2 := newManager(t, f, &saved)
 	if locks := m2.Status(ctx).Locks; len(locks) != 1 || locks[0].Port != 5432 || locks[0].Unit != "postgresql.service" {
 		t.Errorf("restored: %+v", locks)
@@ -149,7 +139,7 @@ func TestATakenPortIsDroppedUntilItsServiceHasItBack(t *testing.T) {
 	m.OnLock = h.on
 	dir := m.Proc
 	ctx := context.Background()
-	m.Status(ctx) // started
+	m.Status(ctx)
 	m.Add(ctx, firewall.Rule{Action: "allow", Port: "5432", Proto: "tcp", Note: "db"}, nil)
 	listen(t, dir, "5432=700")
 	service(t, dir, 300, "postgres", "/usr/lib/postgresql/16/bin/postgres", "postgresql.service", 700)
@@ -162,7 +152,6 @@ func TestATakenPortIsDroppedUntilItsServiceHasItBack(t *testing.T) {
 		t.Fatalf("held port: %d heard\n%s", h.count(), f.v4)
 	}
 
-	// Postgres stops: nothing listens, and nothing is dropped, so it can come back.
 	gone(dir, 300)
 	listen(t, dir)
 	m.CheckLocks(ctx)
@@ -170,7 +159,6 @@ func TestATakenPortIsDroppedUntilItsServiceHasItBack(t *testing.T) {
 		t.Fatalf("idle: %+v, %d heard\n%s", s, h.count(), f.v4)
 	}
 
-	// Something else takes the port: it is dropped ahead of the rule that allows it, and said.
 	listen(t, dir, "5432=900")
 	service(t, dir, 500, "nc", "/usr/bin/nc.openbsd", "", 900)
 	m.CheckLocks(ctx)
@@ -188,20 +176,17 @@ func TestATakenPortIsDroppedUntilItsServiceHasItBack(t *testing.T) {
 	if !strings.Contains(f.v6, "nj:"+l.ID) {
 		t.Errorf("IPv6 not dropped:\n%s", f.v6)
 	}
-	// It is said once, however many checks find it so.
 	for range 8 {
 		m.CheckLocks(ctx)
 	}
 	if h.count() != 1 {
 		t.Errorf("said %d times", h.count())
 	}
-	// Its drops are named after the lock.
 	f.journal = "1700000000.000 host kernel: NJ:" + l.ID[len(l.ID)-10:] + " IN=eth0 OUT= SRC=203.0.113.7 DST=10.0.0.2 PROTO=TCP SPT=5000 DPT=5432\n"
 	if d := m.Status(ctx).Drops; len(d) != 1 || d[0].Rule != l.ID {
 		t.Errorf("drops: %+v", d)
 	}
 
-	// Postgres is back: the drop is lifted, and that is said too.
 	gone(dir, 500)
 	listen(t, dir, "5432=1000")
 	service(t, dir, 301, "postgres", "/usr/lib/postgresql/16/bin/postgres", "postgresql.service", 1000)
@@ -242,7 +227,6 @@ func TestASocketHandedToAnotherProgramIsFoundTakenToo(t *testing.T) {
 	service(t, dir, 300, "app", "/opt/app/bin/app", "app.service", 700)
 	m.Lock(ctx, 8000, "tcp")
 	m.CheckLocks(ctx)
-	// The same socket, now held by a shell outside the service: one it ran over itself, moved off.
 	gone(dir, 300)
 	service(t, dir, 300, "sh", "/usr/bin/dash", "", 700)
 	for range 6 {
@@ -269,7 +253,7 @@ func TestPortsKeptOpenAreOnlyWatched(t *testing.T) {
 		t.Fatalf("%+v %v", l, err)
 	}
 	gone(dir, 200)
-	listen(t, dir) // the listener's inode 1 stays; now held by another program
+	listen(t, dir)
 	service(t, dir, 201, "dropbear", "/usr/sbin/dropbear", "", 1)
 	for range 6 {
 		m.CheckLocks(ctx)
@@ -280,7 +264,6 @@ func TestPortsKeptOpenAreOnlyWatched(t *testing.T) {
 	if h.count() != 1 || !h.last().WatchOnly {
 		t.Errorf("heard: %+v", h.states)
 	}
-	// The dashboard's port is kept open too: a mistake there would cut the dashboard off.
 	listen(t, dir, "8080=900")
 	service(t, dir, 300, "nightjar", "/usr/local/bin/nightjar", "nightjar.service", 900)
 	d, err := m.Lock(ctx, 8080, "tcp")
@@ -305,7 +288,6 @@ func TestRelockingTrustsTheNewProgramAndUnlockingLetsGo(t *testing.T) {
 	listen(t, dir, "8000=700")
 	service(t, dir, 300, "java", "/usr/lib/jvm/java-17/bin/java", "app.service", 700)
 	l, _ := m.Lock(ctx, 8000, "tcp")
-	// The app moved to a service of its own, rightly.
 	gone(dir, 300)
 	listen(t, dir, "8000=701")
 	service(t, dir, 301, "java", "/usr/lib/jvm/java-21/bin/java", "app-v2.service", 701)
@@ -321,7 +303,6 @@ func TestRelockingTrustsTheNewProgramAndUnlockingLetsGo(t *testing.T) {
 	if s := m.Locks()[0]; s.State != firewall.LockHeld {
 		t.Fatalf("after relock: %+v", s)
 	}
-	// Taken again, then unlocked: the drop goes with the lock.
 	gone(dir, 301)
 	listen(t, dir, "8000=702")
 	service(t, dir, 302, "nc", "/usr/bin/nc", "", 702)
@@ -392,7 +373,6 @@ func TestServersThatHandTheirSocketToHelpersKeepTheirPort(t *testing.T) {
 			m.OnLock = h.on
 			dir := m.Proc
 			ctx := context.Background()
-			// Postfix's master holds :25, and hands it to smtpd as mail comes in.
 			listen(t, dir, "25=700")
 			service(t, dir, 300, "master", "/usr/lib/postfix/sbin/master", unit, 700)
 			child(t, dir, 301, 300, "smtpd", "/usr/lib/postfix/sbin/smtpd", unit, 700)
@@ -406,7 +386,6 @@ func TestServersThatHandTheirSocketToHelpersKeepTheirPort(t *testing.T) {
 			if s := m.Locks()[0]; s.State != firewall.LockHeld || h.count() != 0 || strings.Contains(f.v4, "nj:"+l.ID) {
 				t.Fatalf("helper read as a takeover: %+v %+v\n%s", s, h.states, f.v4)
 			}
-			// A program outside the service holding the same socket still takes it.
 			service(t, dir, 400, "nc", "/usr/bin/nc", "", 700)
 			for range 6 {
 				m.CheckLocks(ctx)
@@ -424,7 +403,6 @@ func TestALoopbackListenerBesideTheServiceTakesNothing(t *testing.T) {
 	m := newManager(t, f, &saved)
 	dir := m.Proc
 	ctx := context.Background()
-	// Postgres on the LAN address, and a port-forward on loopback beside it.
 	listen(t, dir, "lan:5432=700", "lo:5432=701")
 	service(t, dir, 300, "postgres", "/usr/lib/postgresql/16/bin/postgres", "postgresql.service", 700)
 	service(t, dir, 400, "ssh", "/usr/bin/ssh", "", 701)
@@ -438,7 +416,6 @@ func TestALoopbackListenerBesideTheServiceTakesNothing(t *testing.T) {
 	if s := m.Locks()[0]; s.State != firewall.LockHeld || strings.Contains(f.v4, "nj:"+l.ID) {
 		t.Fatalf("loopback read as a takeover: %+v\n%s", s, f.v4)
 	}
-	// On every address, the network reaches it: a takeover.
 	listen(t, dir, "lan:5432=700", "5432=702")
 	service(t, dir, 401, "nc", "/usr/bin/nc", "", 702)
 	m.CheckLocks(ctx)
@@ -456,7 +433,6 @@ func TestAnUpgradeWithinTheServiceKeepsThePort(t *testing.T) {
 	listen(t, dir, "8443=700")
 	service(t, dir, 300, "app", "/snap/app/120/bin/app", "snap.app.daemon.service", 700)
 	l, _ := m.Lock(ctx, 8443, "tcp")
-	// snapd refreshed it: a new revision, so a new path, in the same unit.
 	gone(dir, 300)
 	listen(t, dir, "8443=701")
 	service(t, dir, 301, "app", "/snap/app/121/bin/app", "snap.app.daemon.service", 701)
@@ -475,7 +451,6 @@ func TestAProcessExitingTakesNothing(t *testing.T) {
 	listen(t, dir, "8000=700")
 	service(t, dir, 300, "app", "/opt/app/bin/app", "", 700)
 	m.Lock(ctx, 8000, "tcp")
-	// Caught exiting: its executable is gone, its sockets not yet.
 	os.Remove(filepath.Join(dir, "300", "exe"))
 	for range 6 {
 		m.CheckLocks(ctx)

@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// qBittorrent: torrent actions, adding torrents, and categories.
-
-// needQB answers 503 when qBittorrent monitoring is off.
 func (s *Server) needQB(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.ctx.QBittorrent == nil || s.ctx.QBittorrentBoard == nil {
@@ -29,8 +26,6 @@ func (s *Server) qbCategories(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"categories": cats})
 }
 
-// qbAction starts, stops, reannounces, rechecks or deletes torrents, then refreshes the list so
-// the dashboard shows the result at once.
 func (s *Server) qbAction(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action      string   `json:"action"`
@@ -72,7 +67,6 @@ func (s *Server) qbAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Info("Torrents added from the dashboard", "count", len(urls))
-	// qBittorrent fetches magnet metadata in the background; give it a moment to list them.
 	time.Sleep(500 * time.Millisecond)
 	s.refreshQB()
 	writeJSON(w, http.StatusCreated, map[string]any{"added": len(urls), "qbittorrent": s.ctx.QBittorrentBoard.View()})

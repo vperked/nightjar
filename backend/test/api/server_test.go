@@ -62,14 +62,12 @@ func TestProtectedEndpointsNeedToken(t *testing.T) {
 
 func TestRepeatedFailuresAreThrottled(t *testing.T) {
 	s, _ := newServer(t, "secret", false)
-	// Asking without credentials (a signed-out browser) does not count.
 	for range 20 {
 		get(t, s, "/api/stats", nil)
 	}
 	if rec, _ := get(t, s, "/api/stats", map[string]string{"X-Auth-Token": "secret"}); rec.Code != http.StatusOK {
 		t.Fatalf("requests without credentials should not lock the client out, got %d", rec.Code)
 	}
-	// Ten wrong tokens a minute lock the client out, even with the right one.
 	for range 10 {
 		get(t, s, "/api/stats", map[string]string{"X-Auth-Token": "guess"})
 	}
