@@ -1,3 +1,5 @@
+/* Pages */
+
 .page-title {
   display: flex;
   align-items: flex-end;
@@ -32,6 +34,7 @@
   margin-top: 4px;
   font-size: 12.5px;
 }
+/* Under a check's name: its state, then what it checks. */
 .title-meta {
   display: flex;
   align-items: center;
@@ -42,6 +45,7 @@
 .title-meta .svc-target {
   margin-top: 0;
 }
+/* A check's failures, one line per outage. */
 .outages {
   list-style: none;
   margin: 0;
@@ -50,6 +54,7 @@
 }
 .outages li {
   display: grid;
+  /* A fixed first column keeps the reasons lined up from row to row. */
   grid-template-columns: 15.5em minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 4px 16px;
@@ -80,6 +85,8 @@
   }
 }
 
+/* Stat strips as on the overview: one ruled band divided by hairlines, a mono label and number in
+   each. */
 .stats-row {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

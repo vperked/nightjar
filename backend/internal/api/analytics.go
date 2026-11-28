@@ -9,10 +9,12 @@ import (
 	"nightjar/internal/remote"
 )
 
+// Analytics: every server's minutes, this one's included, over an hour, a day, a week or a month.
+
 type hostAnalytics struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	Kind   string `json:"kind"`
+	Kind   string `json:"kind"` // local or agent
 	Status string `json:"status"`
 	analytics.History
 }
@@ -23,7 +25,7 @@ func (s *Server) hostsAnalytics(rng analytics.Range, now time.Time) []hostAnalyt
 	if s.ctx.Remote != nil {
 		for _, h := range s.ctx.Remote.List(0) {
 			if h.Kind == remote.KindSSH {
-				continue
+				continue // nothing is recorded for a server watched through its SSH login alone
 			}
 			a := hostAnalytics{ID: h.ID, Name: h.Name, Kind: h.Kind, Status: h.Status, History: analytics.Read(s.cfg.Store, h.ID, rng, now, true)}
 			if h.Status != "offline" && len(a.Incidents) > 0 {
@@ -35,6 +37,7 @@ func (s *Server) hostsAnalytics(rng analytics.Range, now time.Time) []hostAnalyt
 	return out
 }
 
+// analyticsAll is every server over ?range= (1h, 24h, 7d or 30d).
 func (s *Server) analyticsAll(w http.ResponseWriter, r *http.Request) {
 	rng := analytics.RangeNamed(r.URL.Query().Get("range"))
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -42,6 +45,7 @@ func (s *Server) analyticsAll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// analyticsHost is one server ("local" for this one) over ?range=.
 func (s *Server) analyticsHost(w http.ResponseWriter, r *http.Request) {
 	rng := analytics.RangeNamed(r.URL.Query().Get("range"))
 	for _, h := range s.hostsAnalytics(rng, time.Now()) {

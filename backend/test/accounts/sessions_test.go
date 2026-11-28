@@ -12,6 +12,8 @@ import (
 	"nightjar/internal/storage"
 )
 
+// Turning two-factor sign-in on or off signs out the admin's other browsers, as a password change
+// does; the browser that did it, and viewers, stay signed in.
 func TestTwoFactorChangesSignOutOtherBrowsers(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "a.db"))
 	t.Cleanup(db.Close)
@@ -54,6 +56,7 @@ func TestTwoFactorChangesSignOutOtherBrowsers(t *testing.T) {
 	}
 }
 
+// However often it is used, a session ends SessionMaxAge after it began.
 func TestSessionsEndAfterTheirMaxAge(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "a.db"))
 	t.Cleanup(db.Close)
@@ -83,6 +86,8 @@ func TestSessionsEndAfterTheirMaxAge(t *testing.T) {
 	}
 }
 
+// A device cookie is good only for the account it was given for, survives a restart, and is let go
+// when the account is reset.
 func TestDeviceCookies(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	db := storage.Open(path)
@@ -115,6 +120,8 @@ func TestDeviceCookies(t *testing.T) {
 	}
 }
 
+// After a reset, a new admin cannot take a viewer's name, and a viewer's device cookie is never
+// good for the admin's account, so the viewer's browser cannot guess the admin's password.
 func TestDeviceCookiesBelongToTheAccountNotTheName(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "a.db"))
 	t.Cleanup(db.Close)

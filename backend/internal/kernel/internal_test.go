@@ -22,6 +22,8 @@ func newTestMonitor(t *testing.T) *Monitor {
 	}
 }
 
+// A host without EDAC sysfs (most VMs, ARM boards) must read as no counts, whether the root is
+// missing, a file or empty, never a nil DirEntry dereference.
 func TestEdacCountsMissingOrOddRootDoesNotPanic(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "not-a-dir")
@@ -35,6 +37,8 @@ func TestEdacCountsMissingOrOddRootDoesNotPanic(t *testing.T) {
 	}
 }
 
+// A fake /sys/devices/system/edac/mc: only each controller's own totals count, keyed by controller,
+// never per-csrow/DIMM copies; unreadable or junk counters are left out.
 func TestEdacCountsFakeSysfs(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "edac", "mc")
 	put := func(rel, v string) {
@@ -50,7 +54,7 @@ func TestEdacCountsFakeSysfs(t *testing.T) {
 	put("mc0/dimm0/dimm_ce_count", "100\n")
 	put("mc1/ce_count", "3\n")
 	put("mc1/ue_count", "garbage\n")
-	put("power/ce_count", "999\n")
+	put("power/ce_count", "999\n") // not a controller
 	os.MkdirAll(filepath.Join(root, "mc2"), 0o755)
 
 	got := EdacCounts(root)
@@ -65,11 +69,13 @@ func TestEdacCountsFakeSysfs(t *testing.T) {
 	}
 }
 
+// load drops the old per-file-name EDAC keys (which collapsed every controller into one and caused
+// false alerts) and keeps per-controller ones and device state.
 func TestLoadMigratesLegacyEdacKeys(t *testing.T) {
 	m := newTestMonitor(t)
 	m.bootTime = 1_700_000_000
 	saved := tracking{
-		BootTime:       m.bootTime + 2,
+		BootTime:       m.bootTime + 2, // the same boot (under 10s apart)
 		LastIOErrors:   map[string]int64{"sda": 4},
 		LastAlertTime:  map[string]float64{"edac_ce_count": 1, "edac_mc0/ce_count": 2, "sda": 3},
 		LastEdacCounts: map[string]int64{"edac_ce_count": 120, "edac_ue_count": 1, "edac_mc0/ce_count": 120},
@@ -92,6 +98,8 @@ func TestLoadMigratesLegacyEdacKeys(t *testing.T) {
 	}
 }
 
+// A saved boot time 10s or more away is a reboot: it is queued, counters start over (OOM baseline
+// 0, so kills in the new boot count) and the tracking file is saved.
 func TestLoadQueuesRebootAndResetsCounters(t *testing.T) {
 	m := newTestMonitor(t)
 	m.bootTime = 1_700_000_000
@@ -110,6 +118,7 @@ func TestLoadQueuesRebootAndResetsCounters(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &onDisk) != nil || onDisk.BootTime != m.bootTime {
 		t.Errorf("the new boot was not saved: %s (%v)", raw, err)
 	}
+	// A corrupt tracking file starts fresh rather than failing.
 	m2 := newTestMonitor(t)
 	os.WriteFile(m2.persistence, []byte("{not json"), 0o600)
 	m2.load()
@@ -118,6 +127,8 @@ func TestLoadQueuesRebootAndResetsCounters(t *testing.T) {
 	}
 }
 
+// Syslog timestamps decide which kern.log lines are recent enough to alert on: RFC 3339, the
+// yearless form across New Year, and junk.
 func TestSyslogTimeParsingAndCutoff(t *testing.T) {
 	utc := time.UTC
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, utc)
@@ -131,8 +142,8 @@ func TestSyslogTimeParsingAndCutoff(t *testing.T) {
 		{"2026-11-05T01:40:00.123456+00:00 host kernel: BUG: unable to handle page fault", now, time.Date(2026, 11, 5, 1, 40, 0, 123456000, utc), true},
 		{"2026-11-09T13:00:00+01:00 host kernel: x", now, time.Date(2026, 11, 9, 12, 0, 0, 0, utc), true},
 		{"Nov  5 01:40:00 host kernel: [12345.678901] Kernel panic - not syncing", now, time.Date(2026, 11, 5, 1, 40, 0, 0, utc), true},
-		{"Nov 15 01:40:00 host kernel: x", now, time.Date(2025, 11, 15, 1, 40, 0, 0, utc), true},
-		{"Nov 10 01:40:00 host kernel: x", now, time.Date(2026, 11, 10, 1, 40, 0, 0, utc), true},
+		{"Nov 15 01:40:00 host kernel: x", now, time.Date(2025, 11, 15, 1, 40, 0, 0, utc), true}, // ahead of now: last year
+		{"Nov 10 01:40:00 host kernel: x", now, time.Date(2026, 11, 10, 1, 40, 0, 0, utc), true}, // within a day ahead: clock skew, this year
 		{"Dec 31 23:59:00 host kernel: x", newYear, time.Date(2026, 12, 31, 23, 59, 0, 0, utc), true},
 		{"Jan  1 00:05:00 host kernel: x", newYear, time.Date(2027, 1, 1, 0, 5, 0, 0, utc), true},
 		{"short", now, time.Time{}, false},
@@ -146,6 +157,7 @@ func TestSyslogTimeParsingAndCutoff(t *testing.T) {
 			t.Errorf("SyslogTime(%q) = %v %v, want %v %v", c.line, got, ok, c.want, c.ok)
 		}
 	}
+	// The cutoff: with a 30-minute look-back, a line from two hours ago is too old.
 	cutoff := now.Add(-30 * time.Minute)
 	if ts, ok := SyslogTime("Nov  9 10:00:00 host kernel: BUG: x", now); !ok || !ts.Before(cutoff) {
 		t.Error("a two-hour-old line should be before the cutoff")
@@ -155,6 +167,7 @@ func TestSyslogTimeParsingAndCutoff(t *testing.T) {
 	}
 }
 
+// Only the kernel's own crash lines from kern.log count, at a word start, never Nightjar's own.
 func TestKernelLogCrashRealLines(t *testing.T) {
 	cases := []struct {
 		line, kw string
@@ -163,11 +176,11 @@ func TestKernelLogCrashRealLines(t *testing.T) {
 		{"Nov  5 01:40:00 host kernel: [12345.678901] Kernel panic - not syncing: Fatal exception in interrupt", "kernel panic"},
 		{"Nov  5 01:40:00 host kernel: [ 1.0] general protection fault, probably for non-canonical address 0xdead000000000100: 0000 [#1] SMP PTI", "general protection fault"},
 		{"2026-11-05T01:40:00.000000+00:00 host kernel: Oops: 0002 [#1] PREEMPT SMP", "oops:"},
-		{"Nov  5 01:40:00 host myapp[123]: kernel panic simulated for testing", ""},
-		{"Nov  5 01:40:00 host kernel: usb 1-1: debug: descriptor read", ""},
-		{"Nov  5 01:40:00 host kernel: ollama_debug: something", ""},
-		{"Nov  5 01:40:00 host kernel: Command line: BOOT_IMAGE=/vmlinuz nopanic quiet", ""},
-		{"Nov  5 01:40:00 host kernel: nightjar: test of kernel panic detection", ""},
+		{"Nov  5 01:40:00 host myapp[123]: kernel panic simulated for testing", ""},          // not the kernel
+		{"Nov  5 01:40:00 host kernel: usb 1-1: debug: descriptor read", ""},                 // "bug:" inside "debug:"
+		{"Nov  5 01:40:00 host kernel: ollama_debug: something", ""},                         // nor in a word
+		{"Nov  5 01:40:00 host kernel: Command line: BOOT_IMAGE=/vmlinuz nopanic quiet", ""}, // "panic" inside "nopanic" (and not a keyword)
+		{"Nov  5 01:40:00 host kernel: nightjar: test of kernel panic detection", ""},        // ourselves
 		{"Nov  5 01:40:00 host kernel: [  2.1] EXT4-fs (sda1): mounted filesystem with ordered data", ""},
 	}
 	for _, c := range cases {
@@ -178,6 +191,8 @@ func TestKernelLogCrashRealLines(t *testing.T) {
 	}
 }
 
+// A crash seen in the journal, dmesg -T and kern.log is reported once, and again only after twice
+// the look-back.
 func TestCrashDedupeAcrossSources(t *testing.T) {
 	const msg = "BUG: kernel NULL pointer dereference, address: 0000000000000008"
 	journal := Event{Message: msg, Source: "journalctl"}
@@ -204,6 +219,8 @@ func TestCrashDedupeAcrossSources(t *testing.T) {
 	}
 }
 
+// Disk I/O error alerts fire on first sight, a counter reset, a 50% jump, or (after a day) growth
+// of at least max(100, 10%); a trickle within a day is quiet.
 func TestShouldAlertDeviceScoring(t *testing.T) {
 	m := newTestMonitor(t)
 	const day = 24 * 3600.0
@@ -230,6 +247,7 @@ func TestShouldAlertDeviceScoring(t *testing.T) {
 	}
 }
 
+// tailLines reads only the last maxBytes, drops the partial first line, and strips invalid UTF-8.
 func TestTailLinesDropsPartialLine(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "kern.log")
 	os.WriteFile(p, []byte("first line that is cut\nsecond \xff\xfeline\nthird line\n"), 0o644)
@@ -245,6 +263,7 @@ func TestTailLinesDropsPartialLine(t *testing.T) {
 	}
 }
 
+// The seen set bounds its memory: past maxDetected it starts over.
 func TestSeenIsBounded(t *testing.T) {
 	m := newTestMonitor(t)
 	if m.seen("a") || !m.seen("a") {
@@ -258,11 +277,14 @@ func TestSeenIsBounded(t *testing.T) {
 	}
 }
 
+// journalctl --output json writes a MESSAGE with non-UTF-8 or control bytes as an array of byte
+// values. Such a crash line must still read as text or its keywords never match.
 func TestJournalByteArrayMessage(t *testing.T) {
 	var e journalEntry
 	if err := json.Unmarshal([]byte(`{"MESSAGE":"BUG: unable to handle page fault","PRIORITY":"1"}`), &e); err != nil || e.message() != "BUG: unable to handle page fault" {
 		t.Fatalf("string MESSAGE = %q (%v)", e.message(), err)
 	}
+	// "BUG: x\xff" as journalctl encodes it.
 	var b journalEntry
 	if err := json.Unmarshal([]byte(`{"MESSAGE":[66,85,71,58,32,120,255],"PRIORITY":"1"}`), &b); err != nil {
 		t.Fatal(err)
@@ -272,6 +294,8 @@ func TestJournalByteArrayMessage(t *testing.T) {
 	}
 }
 
+// OOM scoring counts only kills since the last check: the first check is the baseline, and an old
+// kill never scores again. Reads the host's /proc counters; writes only to TempDir.
 func TestOOMKillsScoreOnlyNewKills(t *testing.T) {
 	n, ok := oomKills()
 	if !ok {
@@ -314,6 +338,9 @@ func TestOOMKillsScoreOnlyNewKills(t *testing.T) {
 	}
 }
 
+// How a journalctl read ended decides whether its span counts as read. One that cannot do the read
+// (no --grep, unopenable journal) must not count, or the span is skipped and crash detection
+// silently off.
 func TestJournalOutcome(t *testing.T) {
 	exit := func(code string) error {
 		return exec.Command("sh", "-c", "exit "+code).Run()

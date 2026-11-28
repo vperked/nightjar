@@ -13,6 +13,8 @@ import (
 	"nightjar/internal/ddos"
 )
 
+// frame builds an Ethernet frame carrying an IPv4 packet: proto 6 (TCP, with flags), 17 (UDP, from
+// srcPort to dstPort) or 1 (ICMP of type icmp). fragment sets the more-fragments bit.
 func frame(src [4]byte, proto byte, srcPort, dstPort uint16, flags, icmp byte, fragment bool) []byte {
 	f := make([]byte, 14+20+20)
 	binary.BigEndian.PutUint16(f[12:], 0x0800)
@@ -62,7 +64,7 @@ func TestTheExactKindOfFloodIsNamedFromItsPackets(t *testing.T) {
 	cases := []struct {
 		name string
 		add  func(p *ddos.Profile)
-		want string
+		want string // the first kind, with its detail
 	}{
 		{"SYN flood", func(p *ddos.Profile) {
 			for i := range 900 {
@@ -140,11 +142,13 @@ func TestQuietTrafficIsNotCalledAFlood(t *testing.T) {
 
 func TestOddFramesAreReadOrSkippedSafely(t *testing.T) {
 	ks := kindsOf(func(p *ddos.Profile) {
+		// A VLAN-tagged SYN.
 		f := frame([4]byte{1, 2, 3, 4}, 6, 1, 80, syn, 0, false)
 		tagged := append(append(append([]byte{}, f[:12]...), 0x81, 0x00, 0x00, 0x05), f[12:]...)
 		for range 600 {
 			p.Add(tagged)
 		}
+		// An IPv6 UDP packet from port 123.
 		v6 := make([]byte, 14+40+8)
 		binary.BigEndian.PutUint16(v6[12:], 0x86dd)
 		v6[14] = 0x60
@@ -153,6 +157,7 @@ func TestOddFramesAreReadOrSkippedSafely(t *testing.T) {
 		for range 600 {
 			p.Add(v6)
 		}
+		// Junk.
 		p.Add(nil)
 		p.Add([]byte{1, 2, 3})
 		p.Add(make([]byte, 20))
@@ -163,6 +168,7 @@ func TestOddFramesAreReadOrSkippedSafely(t *testing.T) {
 	}
 }
 
+// webLog builds an interval's web log: n requests from line(i).
 func webLog(t *testing.T, n int, line func(i int) string) *ddos.WebStats {
 	path := filepath.Join(t.TempDir(), "access.log")
 	os.WriteFile(path, nil, 0o644)

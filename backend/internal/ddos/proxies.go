@@ -9,15 +9,19 @@ import (
 	"time"
 )
 
+// defaultNginxDir is where nginx's settings are, when the defender is not told otherwise.
 const defaultNginxDir = "/etc/nginx"
 
+// proxiesEvery is how often nginx's settings are read again.
 const proxiesEvery = 5 * time.Minute
 
+// Limits on what is read, so a strange settings directory cannot slow the defender down.
 const (
 	maxNginxFiles    = 500
 	maxNginxFileSize = 1 << 20
 )
 
+// proxiesLocked are the networks nginx takes visitors' addresses from, read again now and then.
 func (d *Defender) proxiesLocked() []string {
 	now := d.now()
 	if d.proxiesRead.IsZero() || now.Sub(d.proxiesRead) >= proxiesEvery || now.Before(d.proxiesRead) {
@@ -30,6 +34,9 @@ func (d *Defender) proxiesLocked() []string {
 	return d.proxies
 }
 
+// RealIPFrom returns the addresses and networks in nginx's set_real_ip_from lines under dir ("-"
+// for none). Networks wide enough to cover much of the internet (such as 0.0.0.0/0) are skipped,
+// since trusting them would disable the defender.
 func RealIPFrom(dir string) []string {
 	if dir == "-" {
 		return nil
@@ -43,6 +50,7 @@ func RealIPFrom(dir string) []string {
 		if e.IsDir() {
 			return nil
 		}
+		// sites-enabled uses symlinks; Stat follows them.
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > maxNginxFileSize {
 			return nil
@@ -68,6 +76,8 @@ func RealIPFrom(dir string) []string {
 	return out
 }
 
+// narrowEnough reports whether a set_real_ip_from value is an address or a network no wider than an
+// IPv4 /8 or IPv6 /16.
 func narrowEnough(s string) bool {
 	if ip := net.ParseIP(s); ip != nil {
 		return true

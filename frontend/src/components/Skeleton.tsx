@@ -1,3 +1,5 @@
+// Placeholders shaped like the loading page, so layout doesn't jump when data arrives.
+
 type Kind = 'dashboard' | 'list' | 'form';
 
 const block = (w: string, h: number, key?: number) => <span key={key} className="sk" style={{ width: w, height: h }} />;
@@ -56,6 +58,7 @@ export function Skeleton({ kind = 'list', rows = 6 }: { kind?: Kind; rows?: numb
   );
 }
 
+// Working is a short message beside a spinner, for waits like a restart.
 export function Working({ text }: { text: string }) {
   return (
     <p className="working" role="status">

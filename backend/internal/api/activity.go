@@ -10,6 +10,10 @@ import (
 	"nightjar/internal/storage"
 )
 
+// The activity log: every change made through the dashboard or the API, each sign-in, each
+// Discord button pressed, and what Nightjar did on its own (repairs, cleanup removals).
+
+// who is whoever sent the request: the admin by name, or the API token.
 func (s *Server) who(r *http.Request) string {
 	if who := whoFrom(r); who.Username != "" {
 		return who.Username
@@ -27,6 +31,7 @@ func (s *Server) record(r *http.Request, action, kind, target, detail string) {
 	s.cfg.Store.AddActivity(storage.Activity{TS: nowSeconds(), Who: s.who(r), Kind: kind, Action: action, Target: target, Detail: detail})
 }
 
+// actions words each change by its route; {x} takes the request's path value.
 var actions = map[string][2]string{
 	"POST /api/checks":                             {"check", "Added a check"},
 	"PUT /api/checks/{name}":                       {"check", "Changed the check {name}"},
@@ -98,6 +103,8 @@ var actions = map[string][2]string{
 	"DELETE /api/auth/viewers/{name}":              {"account", "Removed the viewer {name}"},
 }
 
+// skipped changes record nothing: trying things out, and reads that use POST. They are routes, not
+// paths: a path ending in /test may be a check named "test" being changed or deleted.
 var skipped = map[string]bool{
 	"POST /api/checks/test":        true,
 	"POST /api/settings/test":      true,
@@ -109,7 +116,7 @@ var skipped = map[string]bool{
 	"POST /api/auth/logout":        true,
 	"POST /api/notifications/read": true,
 	"POST /api/updates/check":      true,
-	"POST /api/updates/{id}/check": true,
+	"POST /api/updates/{id}/check": true, // checking one update target changes nothing either
 	"POST /api/updates/detect":     true,
 	"POST /api/hosts/token":        true,
 }
@@ -126,6 +133,7 @@ func (w *statusWriter) WriteHeader(code int) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// logged records a change once it has worked.
 func (s *Server) logged(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}

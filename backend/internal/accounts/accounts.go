@@ -1,3 +1,6 @@
+// Package accounts keeps the admin account, the read-only viewers and who is signed in. Creating
+// the admin account needs a one-time setup code from the monitor's log, so whoever reaches a fresh
+// install first cannot claim it.
 package accounts
 
 import (
@@ -24,11 +27,16 @@ import (
 var log = logx.Component("Accounts")
 
 const (
-	adminKey      = "auth.admin"
-	iterations    = 600_000
-	SessionLife   = 30 * 24 * time.Hour
+	adminKey = "auth.admin"
+	// iterations follows OWASP's advice for PBKDF2-SHA256.
+	iterations = 600_000
+	// SessionLife is how long a browser stays signed in without being used.
+	SessionLife = 30 * 24 * time.Hour
+	// SessionMaxAge is how long a browser stays signed in at most, however often it is used, so a
+	// stolen cookie that is kept busy does not work for ever.
 	SessionMaxAge = 90 * 24 * time.Hour
-	MinPassword   = 10
+	// MinPassword is the shortest password accepted.
+	MinPassword = 10
 )
 
 var (
@@ -40,15 +48,20 @@ var (
 	usernameRE      = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 )
 
+// admin is the stored account. Hash is "pbkdf2-sha256$<iterations>$<salt>$<key>".
 type admin struct {
-	Username string   `json:"username"`
-	Hash     string   `json:"hash"`
-	Created  float64  `json:"created"`
+	Username string  `json:"username"`
+	Hash     string  `json:"hash"`
+	Created  float64 `json:"created"`
+	// TOTP is the base32 authenticator secret once two-factor sign-in is on. Recovery holds the
+	// hashes of unused recovery codes; LastStep is the last code's time step, so a code can't be
+	// used twice.
 	TOTP     string   `json:"totp,omitempty"`
 	Recovery []string `json:"recovery,omitempty"`
 	LastStep int64    `json:"last_step,omitempty"`
 }
 
+// Accounts is safe for concurrent use.
 type Accounts struct {
 	store *storage.Store
 	now   func() time.Time
@@ -57,11 +70,12 @@ type Accounts struct {
 	admin     *admin
 	viewers   []viewer
 	setupCode string
-	sessions  map[string]*storage.Session
-	pending   string
-	device    []byte
+	sessions  map[string]*storage.Session // by hash of the cookie value
+	pending   string                      // a TOTP secret offered, not yet confirmed
+	device    []byte                      // signs device cookies (see NewDevice), loaded when first needed
 }
 
+// New loads the admin account and sessions. Without an account it makes a setup code and logs it.
 func New(store *storage.Store) *Accounts {
 	a := &Accounts{store: store, now: time.Now, sessions: map[string]*storage.Session{}}
 	if raw := store.Meta(adminKey); raw != "" {
@@ -91,12 +105,14 @@ func newSetupCode() string {
 	return s[:5] + "-" + s[5:]
 }
 
+// Configured reports whether the admin account exists.
 func (a *Accounts) Configured() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.admin != nil
 }
 
+// Username is the admin's name ("" before the account exists).
 func (a *Accounts) Username() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -106,6 +122,7 @@ func (a *Accounts) Username() string {
 	return a.admin.Username
 }
 
+// SetupCode is the code that creating the admin account needs ("" once it exists).
 func (a *Accounts) SetupCode() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -126,6 +143,7 @@ func validate(username, password string) error {
 	return nil
 }
 
+// Create makes the admin account. It needs the setup code from the log.
 func (a *Accounts) Create(username, password, code string) error {
 	username = strings.TrimSpace(username)
 	if err := validate(username, password); err != nil {
@@ -141,6 +159,8 @@ func (a *Accounts) Create(username, password, code string) error {
 	if subtle.ConstantTimeCompare([]byte(given), []byte(a.setupCode)) != 1 {
 		return ErrSetupCode
 	}
+	// Viewers outlive a reset. A new admin taking a viewer's name would share its sign-in limits,
+	// and the viewer could guess the admin's password from its own browser.
 	if a.viewerIndexLocked(username) >= 0 {
 		return ErrViewerExists
 	}
@@ -161,6 +181,7 @@ func (a *Accounts) saveLocked(ad *admin) error {
 	return nil
 }
 
+// Verify checks the admin's username and password.
 func (a *Accounts) Verify(username, password string) error {
 	a.mu.Lock()
 	ad := a.admin
@@ -168,6 +189,7 @@ func (a *Accounts) Verify(username, password string) error {
 	if ad == nil {
 		return ErrNoAdmin
 	}
+	// The password is checked even for a wrong name, so timing does not reveal the username.
 	okPass := checkPassword(ad.Hash, password)
 	okName := subtle.ConstantTimeCompare([]byte(strings.ToLower(strings.TrimSpace(username))), []byte(strings.ToLower(ad.Username))) == 1
 	if !okPass || !okName {
@@ -176,6 +198,7 @@ func (a *Accounts) Verify(username, password string) error {
 	return nil
 }
 
+// ChangePassword replaces the password and signs out every other browser.
 func (a *Accounts) ChangePassword(current, next, keepToken string) error {
 	a.mu.Lock()
 	ad := a.admin
@@ -192,6 +215,9 @@ func (a *Accounts) ChangePassword(current, next, keepToken string) error {
 	hash := hashPassword(next)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// The account may have changed while the passwords were hashed (two-factor turned on, a
+	// recovery code used): the change goes onto its current state, unless the password itself
+	// changed.
 	if a.admin == nil || a.admin.Hash != ad.Hash {
 		return ErrWrongCurrent
 	}
@@ -205,6 +231,8 @@ func (a *Accounts) ChangePassword(current, next, keepToken string) error {
 	return nil
 }
 
+// Reset deletes the admin account and every session, for a forgotten password. Device cookies are
+// dropped too, so a new account of the same name does not trust the old one's browsers.
 func Reset(store *storage.Store) error {
 	if err := store.SetMeta(adminKey, ""); err != nil {
 		return err
@@ -215,15 +243,19 @@ func Reset(store *storage.Store) error {
 	return store.DeleteSessions()
 }
 
+// endOthersLocked signs out the admin's other browsers, keeping the one with keepToken. Viewers'
+// sessions stay.
 func (a *Accounts) endOthersLocked(keepToken string) {
 	keep := tokenHash(keepToken)
 	a.endSessionsLocked(func(h, user string) bool { return h != keep && user == "" })
 }
 
+// NewSession signs a browser in as the admin and returns its cookie value.
 func (a *Accounts) NewSession(agent string) (string, error) {
 	return a.NewSessionFor(Who{Role: RoleAdmin}, agent)
 }
 
+// NewSessionFor signs a browser in as who and returns its cookie value.
 func (a *Accounts) NewSessionFor(who Who, agent string) (string, error) {
 	user := ""
 	if !who.Admin() {
@@ -244,10 +276,14 @@ func (a *Accounts) NewSessionFor(who Who, agent string) (string, error) {
 	return token, nil
 }
 
+// expired reports whether a session has been unused for longer than SessionLife, or is older than
+// SessionMaxAge.
 func expired(s *storage.Session, now float64) bool {
 	return now-s.Seen > SessionLife.Seconds() || (s.Created > 0 && now-s.Created > SessionMaxAge.Seconds())
 }
 
+// pruneLocked forgets expired sessions. Valid forgets one when its cookie returns; this catches
+// browsers that never do.
 func (a *Accounts) pruneLocked() {
 	now := float64(a.now().Unix())
 	var gone []string
@@ -262,11 +298,14 @@ func (a *Accounts) pruneLocked() {
 	}
 }
 
+// Valid reports whether a cookie value is a live session, the admin's or a viewer's, and keeps it
+// alive.
 func (a *Accounts) Valid(token string) bool {
 	_, ok := a.SessionWho(token)
 	return ok
 }
 
+// valid is the user of a live session ("" for the admin), keeping it alive.
 func (a *Accounts) valid(token string) (string, bool) {
 	if token == "" {
 		return "", false
@@ -285,6 +324,8 @@ func (a *Accounts) valid(token string) (string, bool) {
 		a.store.DeleteSessions(h)
 		return "", false
 	}
+	// Written back at most hourly, not on every request, and holding the lock so a concurrent
+	// sign-out or password change can't be undone by the write.
 	if now-s.Seen > 3600 {
 		s.Seen = now
 		a.store.SaveSession(*s)
@@ -294,6 +335,7 @@ func (a *Accounts) valid(token string) (string, bool) {
 	return user, true
 }
 
+// EndSession signs a browser out.
 func (a *Accounts) EndSession(token string) {
 	if token == "" {
 		return

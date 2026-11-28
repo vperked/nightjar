@@ -1,8 +1,12 @@
 import { Fragment, type ReactNode } from 'react';
 import type { Finding } from '../api/types';
 
+// Findings read from the logs: what happened, what it means and what to do. The first is the
+// likely cause.
+
 const MARK: Record<Finding['severity'], string> = { critical: 'M8 8l8 8M16 8l-8 8', warning: 'M12 7v6M12 16.5v.5' };
 
+// withCode renders `backticked` parts as inline code.
 function withCode(text: string): ReactNode {
   return text.split(/(`[^`]+`)/).map((part, i) => (part.startsWith('`') && part.endsWith('`') && part.length > 2 ? <code key={i}>{part.slice(1, -1)}</code> : <Fragment key={i}>{part}</Fragment>));
 }
@@ -53,6 +57,7 @@ export function Diagnosis({ findings, label = 'What went wrong' }: { findings: F
   );
 }
 
+// CauseLine is a finding in one line.
 export function CauseLine({ cause }: { cause: Finding }) {
   return (
     <span className={`dx-cause ${cause.severity}`} title={cause.explain}>

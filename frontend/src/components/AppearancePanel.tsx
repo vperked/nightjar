@@ -9,6 +9,9 @@ import { SettingsGroup } from './SettingsGroup';
 import { useToast } from './Toasts';
 import { Seg } from './ui';
 
+// Appearance is the Settings panel for style, chart rendering, density and custom CSS.
+// Changes preview live and revert unless saved.
+
 const MAX_CSS = 50000;
 
 const STYLES: { value: Appearance['style']; name: string; hint: string }[] = [
@@ -42,8 +45,10 @@ export function AppearancePanel() {
   const [error, setError] = useState('');
   const current = draft ?? saved;
   const dirty = draft !== undefined && !same(draft, saved);
+  // The draft lives outside a form, so say so to keep a new build from reloading it away.
   useUnsaved(dirty);
 
+  // The draft shows while it differs from the saved look.
   useEffect(() => previewAppearance(dirty ? current : null), [dirty, current]);
   useEffect(() => () => previewAppearance(null), []);
 

@@ -1,3 +1,5 @@
+/* System services and drives */
+
 .subtabs {
   display: flex;
   gap: 18px;
@@ -20,6 +22,8 @@
   font-weight: 500;
   border-bottom-color: var(--ink);
 }
+/* Service list: the shared .upd row with columns placed by hand, so a muted tag never pushes the
+   others out of line. */
 .unit .upd-toggle {
   grid-template-columns: 144px minmax(0, 1fr) auto minmax(0, auto) 16px;
 }
@@ -51,6 +55,7 @@
   padding: 6px 13px;
   font-size: 13px;
 }
+/* On a phone: name and description, then state and how long, with the button beside them. */
 @media (max-width: 760px) {
   .unit .upd-row {
     flex-wrap: nowrap;
@@ -66,6 +71,7 @@
     grid-column: 1 / -1;
     grid-row: 1;
   }
+  /* The whole row opens it; the button sits where the chevron would. */
   .unit .chev {
     display: none;
   }
@@ -91,6 +97,8 @@
     display: none;
   }
 }
+/* Service facts: one strip of cells split by hairlines (the 1px gap shows the rule colour), two by
+   two on a narrow screen. */
 .unit-facts {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
@@ -141,6 +149,7 @@
   color: var(--ink-3);
   font-size: 13px;
 }
+/* Mute and stop, under a rule; an ignored service says why it never alerts instead. */
 .unit-foot {
   align-items: center;
   padding-top: 12px;
@@ -181,6 +190,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Services needing attention: a band with a red rule along its left, one tag per service. */
 .attention {
   margin-top: 20px;
   padding: 12px 16px 14px;

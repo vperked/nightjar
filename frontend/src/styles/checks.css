@@ -1,3 +1,5 @@
+/* Uptime checks: the form's test result and the list's edit button */
+
 .test-result {
   --tone: var(--good);
   display: flex;
@@ -29,6 +31,8 @@
 .test-result.fail {
   --tone: var(--crit);
 }
+/* Mark red with the page's own ground for text, as on the bell's badge: white on the night theme's
+   lighter red is too faint. */
 .btn.btn-warn {
   background: var(--crit-mark);
   color: var(--bg);

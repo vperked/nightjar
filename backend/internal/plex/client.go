@@ -1,3 +1,4 @@
+// Package plex polls a Plex Media Server: reachability, active streams, libraries and updates.
 package plex
 
 import (
@@ -14,6 +15,7 @@ import (
 	"time"
 )
 
+// Client talks to the PMS HTTP API. The token goes in a header, never the URL, so errors can't leak it.
 type Client struct {
 	base  *url.URL
 	token string
@@ -32,10 +34,13 @@ func New(baseURL, token string, verifyTLS bool, timeout time.Duration) (*Client,
 	return &Client{base: u, token: token, http: &http.Client{Timeout: timeout, Transport: tr}}, nil
 }
 
+// URL is the server address, for alerts and the dashboard.
 func (c *Client) URL() string { return c.base.String() }
 
+// ErrUnauthorized means the server answered but rejected the token.
 var ErrUnauthorized = errors.New("unauthorized (check PLEX_TOKEN)")
 
+// request sends a GET with the token in a header; the caller closes the body.
 func (c *Client) request(path string, query url.Values) (*http.Response, error) {
 	u := *c.base
 	u.Path += path
@@ -61,6 +66,8 @@ func (c *Client) request(path string, query url.Values) (*http.Response, error) 
 	return resp, nil
 }
 
+// maxBody is the most bytes read from one answer; longer ones are refused, not parsed truncated.
+// Long lists (libraries, watch history) are read in pages.
 const maxBody = 8 << 20
 
 func (c *Client) get(path string, query url.Values, v any) error {
@@ -88,6 +95,7 @@ func (c *Client) get(path string, query url.Values, v any) error {
 	return nil
 }
 
+// num and flag accept Plex attributes whether they arrive as JSON numbers, booleans or strings.
 type num float64
 
 func (n *num) UnmarshalJSON(b []byte) error {
@@ -112,6 +120,7 @@ func (f *flag) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// Server is the identity and version of the PMS.
 type Server struct {
 	Name            string `json:"name"`
 	Version         string `json:"version"`
@@ -136,6 +145,7 @@ func (c *Client) Server() (Server, error) {
 	return Server{Name: m.FriendlyName, Version: m.Version, Platform: m.Platform, PlatformVersion: m.PlatformVersion}, nil
 }
 
+// AvailableUpdate returns the version of a pending server update, or "" when there is none.
 func (c *Client) AvailableUpdate(current string) string {
 	var r struct {
 		MediaContainer struct {
@@ -156,44 +166,54 @@ func (c *Client) AvailableUpdate(current string) string {
 	return ""
 }
 
+// Stream is one active playback session.
 type Stream struct {
-	ID               string  `json:"id"`
-	User             string  `json:"user"`
-	Kind             string  `json:"kind"`
-	Title            string  `json:"title"`
-	Subtitle         string  `json:"subtitle"`
-	Player           string  `json:"player"`
-	Product          string  `json:"product"`
-	Platform         string  `json:"platform"`
-	State            string  `json:"state"`
-	Local            bool    `json:"local"`
-	Decision         string  `json:"decision"`
-	VideoDecision    string  `json:"video_decision,omitempty"`
-	AudioDecision    string  `json:"audio_decision,omitempty"`
-	HWTranscode      bool    `json:"hw_transcode"`
-	Throttled        bool    `json:"throttled"`
-	Speed            float64 `json:"speed,omitempty"`
-	Quality          string  `json:"quality"`
-	BitrateKbps      int     `json:"bitrate_kbps"`
-	BandwidthKbps    int     `json:"bandwidth_kbps"`
-	DurationMS       int64   `json:"duration_ms"`
-	OffsetMS         int64   `json:"offset_ms"`
-	Progress         float64 `json:"progress"`
-	StartedAt        float64 `json:"started_at"`
-	Reason           string  `json:"reason,omitempty"`
-	Fix              string  `json:"fix,omitempty"`
-	Address          string  `json:"address,omitempty"`
-	SessionID        string  `json:"-"`
-	Source           *Format `json:"source,omitempty"`
-	Output           *Format `json:"output,omitempty"`
-	AudioTrack       string  `json:"audio_track,omitempty"`
-	SubtitleTrack    string  `json:"subtitle_track,omitempty"`
-	SubtitleDecision string  `json:"subtitle_decision,omitempty"`
-	HWDecode         string  `json:"hw_decode,omitempty"`
-	HWEncode         string  `json:"hw_encode,omitempty"`
-	PeakKbps         int     `json:"peak_kbps,omitempty"`
+	ID            string  `json:"id"`
+	User          string  `json:"user"`
+	Kind          string  `json:"kind"`
+	Title         string  `json:"title"`
+	Subtitle      string  `json:"subtitle"`
+	Player        string  `json:"player"`
+	Product       string  `json:"product"`
+	Platform      string  `json:"platform"`
+	State         string  `json:"state"`
+	Local         bool    `json:"local"`
+	Decision      string  `json:"decision"`
+	VideoDecision string  `json:"video_decision,omitempty"`
+	AudioDecision string  `json:"audio_decision,omitempty"`
+	HWTranscode   bool    `json:"hw_transcode"`
+	Throttled     bool    `json:"throttled"`
+	Speed         float64 `json:"speed,omitempty"`
+	Quality       string  `json:"quality"`
+	BitrateKbps   int     `json:"bitrate_kbps"`
+	BandwidthKbps int     `json:"bandwidth_kbps"`
+	DurationMS    int64   `json:"duration_ms"`
+	OffsetMS      int64   `json:"offset_ms"`
+	Progress      float64 `json:"progress"`
+	StartedAt     float64 `json:"started_at"`
+	// Reason is why Plex converts the stream, and Fix what would let it play as it is.
+	Reason string `json:"reason,omitempty"`
+	Fix    string `json:"fix,omitempty"`
+	// Address is the player's IP address, as Plex sees it.
+	Address string `json:"address,omitempty"`
+	// SessionID is Plex's id for the session, needed to stop it; the dashboard names streams by it.
+	SessionID string `json:"-"`
+	// Source is the file as it is; Output is what the player is sent, when Plex converts or repackages it.
+	Source *Format `json:"source,omitempty"`
+	Output *Format `json:"output,omitempty"`
+	// The audio and subtitle tracks playing, as Plex names them: "English (TrueHD 7.1)".
+	AudioTrack    string `json:"audio_track,omitempty"`
+	SubtitleTrack string `json:"subtitle_track,omitempty"`
+	// SubtitleDecision is what Plex does with the subtitles: burn, transcode or copy.
+	SubtitleDecision string `json:"subtitle_decision,omitempty"`
+	// HWDecode and HWEncode name the hardware doing each half of a transcode; "" is the CPU.
+	HWDecode string `json:"hw_decode,omitempty"`
+	HWEncode string `json:"hw_encode,omitempty"`
+	// PeakKbps is the most bandwidth the stream has used so far.
+	PeakKbps int `json:"peak_kbps,omitempty"`
 }
 
+// Format is a stream's video, audio and container as displayed: "HEVC", "Dolby TrueHD 7.1", "MKV".
 type Format struct {
 	Video      string `json:"video,omitempty"`
 	Audio      string `json:"audio,omitempty"`
@@ -222,12 +242,13 @@ type rawSession struct {
 		Title string `json:"title"`
 	}
 	Player struct {
-		Title             string `json:"title"`
-		Product           string `json:"product"`
-		Platform          string `json:"platform"`
-		State             string `json:"state"`
-		Local             flag   `json:"local"`
-		Address           string `json:"address"`
+		Title    string `json:"title"`
+		Product  string `json:"product"`
+		Platform string `json:"platform"`
+		State    string `json:"state"`
+		Local    flag   `json:"local"`
+		Address  string `json:"address"`
+		// MachineIdentifier names the player device; one player plays one thing at a time.
 		MachineIdentifier string `json:"machineIdentifier"`
 	}
 	Session struct {
@@ -309,6 +330,7 @@ func (r rawSession) stream() Stream {
 		s.Source = &Format{Video: codecOr(m.VideoCodec), Audio: audio(m.AudioCodec, int(m.AudioChannels)), Container: upper(m.Container), Resolution: s.Quality}
 		for _, p := range m.Part {
 			for _, st := range p.Stream {
+				// Plex lists the tracks playing, and marks the chosen one when there are several.
 				switch {
 				case st.StreamType == 2 && (bool(st.Selected) || s.AudioTrack == ""):
 					s.AudioTrack = st.DisplayTitle
@@ -331,6 +353,7 @@ func (r rawSession) stream() Stream {
 		if s.Source == nil {
 			s.Source = &Format{}
 		}
+		// The transcoder's own word on the source is the surer one.
 		if t.SourceVideoCodec != "" {
 			s.Source.Video = codec(t.SourceVideoCodec)
 		}
@@ -373,11 +396,13 @@ func (r rawSession) stream() Stream {
 	return s
 }
 
+// codecName is how a codec reads.
 var codecName = map[string]string{"hevc": "HEVC", "h265": "HEVC", "av1": "AV1", "vc1": "VC-1", "mpeg2video": "MPEG-2", "h264": "H.264", "vp9": "VP9",
 	"truehd": "Dolby TrueHD", "dca": "DTS", "dts": "DTS", "eac3": "Dolby Digital Plus", "ac3": "Dolby Digital", "flac": "FLAC", "aac": "AAC", "opus": "Opus", "mp3": "MP3"}
 
 func codec(c string) string { return cmp.Or(codecName[strings.ToLower(c)], strings.ToUpper(c)) }
 
+// codecOr is a codec's name, or "" for none.
 func codecOr(c string) string {
 	if c == "" {
 		return ""
@@ -387,6 +412,7 @@ func codecOr(c string) string {
 
 func upper(s string) string { return strings.ToUpper(s) }
 
+// audio is a codec with its channels: "Dolby TrueHD 7.1", "AAC stereo".
 func audio(c string, channels int) string {
 	name := codecOr(c)
 	if name == "" {
@@ -403,6 +429,8 @@ func audio(c string, channels int) string {
 	return name
 }
 
+// size names a picture size by Plex's resolutions, by width first so wide films (1920×800) count
+// as 1080p.
 func size(w, h int) string {
 	switch {
 	case w >= 3200 || h >= 2000:
@@ -417,6 +445,7 @@ func size(w, h int) string {
 	return ""
 }
 
+// hwName is how the hardware APIs Plex names read, when it gives no title of its own.
 var hwName = map[string]string{"vaapi": "VA-API", "qsv": "Intel Quick Sync", "nvdec": "NVIDIA", "nvenc": "NVIDIA", "cuda": "NVIDIA",
 	"videotoolbox": "VideoToolbox", "mediacodec": "MediaCodec", "dxva2": "DirectX", "d3d11va": "DirectX", "mf": "Media Foundation"}
 
@@ -430,6 +459,8 @@ func hardware(title, api string) string {
 	return cmp.Or(hwName[strings.ToLower(api)], api)
 }
 
+// why says why Plex is converting a stream and what would let it play as is. Plex doesn't say
+// outright, so this infers it from its decisions.
 func why(subtitle, video, audio, srcVideo, dstVideo, srcAudio, srcContainer, dstContainer string, srcHeight, dstHeight int, local bool) (string, string) {
 	switch {
 	case subtitle == "burn":
@@ -453,6 +484,7 @@ func why(subtitle, video, audio, srcVideo, dstVideo, srcAudio, srcContainer, dst
 	return "", ""
 }
 
+// resolution turns Plex's "1080" / "4k" / "sd" into "1080p" / "4K" / "SD".
 func resolution(raw string) string {
 	if _, err := strconv.Atoi(raw); err == nil {
 		return raw + "p"
@@ -470,6 +502,8 @@ func (c *Client) Sessions() ([]Stream, error) {
 		return nil, err
 	}
 	out := make([]Stream, 0, len(r.MediaContainer.Metadata))
+	// Plex lists a player's old session for a few minutes after it restarts playback (seek, quality
+	// change), so keep only the newest session per player.
 	byPlayer := map[string]int{}
 	for _, m := range r.MediaContainer.Metadata {
 		s := m.stream()
@@ -490,20 +524,24 @@ func (c *Client) Sessions() ([]Stream, error) {
 	return out, nil
 }
 
+// newerSession reports whether session key a came after b; Plex numbers sessions in order.
 func newerSession(a, b string) bool {
 	x, errA := strconv.Atoi(a)
 	y, errB := strconv.Atoi(b)
 	if errA != nil || errB != nil {
-		return true
+		return true // unnumbered: Plex lists sessions oldest first
 	}
 	return x > y
 }
 
 var (
-	ErrNoStream    = errors.New("that stream has already ended")
+	// ErrNoStream means the stream to stop is no longer playing.
+	ErrNoStream = errors.New("that stream has already ended")
+	// ErrStopRefused means Plex refused to stop the stream; this needs Plex Pass and the owner's token.
 	ErrStopRefused = errors.New("Plex refused to stop the stream: that takes Plex Pass on the server owner's account, and the owner's token in PLEX_TOKEN")
 )
 
+// Terminate stops a playback session; the player shows reason to whoever was watching.
 func (c *Client) Terminate(sessionID, reason string) error {
 	resp, err := c.request("/status/sessions/terminate", url.Values{"sessionId": {sessionID}, "reason": {reason}})
 	if err != nil {
@@ -522,6 +560,7 @@ func (c *Client) Terminate(sessionID, reason string) error {
 	return fmt.Errorf("HTTP %d", resp.StatusCode)
 }
 
+// Library is one library section with its item counts.
 type Library struct {
 	Key        string `json:"key"`
 	Title      string `json:"title"`
@@ -532,6 +571,7 @@ type Library struct {
 	Refreshing bool   `json:"refreshing"`
 }
 
+// Plex metadata type numbers for counting the children of show and music libraries.
 var childTypes = map[string]struct {
 	typ   string
 	label string
@@ -581,6 +621,8 @@ func (c *Client) Libraries() ([]Library, error) {
 	return out, nil
 }
 
+// History reads Plex's watch history since a time, newest first, at most 2000 entries, with each
+// entry's account by name.
 func (c *Client) History(since float64) ([]Viewed, error) {
 	var r struct {
 		MediaContainer struct {
@@ -612,6 +654,7 @@ func (c *Client) History(since float64) ([]Viewed, error) {
 	return out, nil
 }
 
+// accounts is the server's accounts by id; the owner is account 1.
 func (c *Client) accounts() map[int]string {
 	var r struct {
 		MediaContainer struct {
@@ -632,21 +675,27 @@ func (c *Client) accounts() map[int]string {
 	return out
 }
 
+// Item is a movie or show in a library, as the media cleanup weighs it.
 type Item struct {
-	Key     string   `json:"key"`
-	Kind    string   `json:"kind"`
+	Key     string   `json:"key"`  // Plex's ratingKey
+	Kind    string   `json:"kind"` // movie or show
 	Title   string   `json:"title"`
 	Year    int      `json:"year,omitempty"`
 	Library string   `json:"library"`
 	Added   float64  `json:"added"`
-	Size    int64    `json:"size"`
-	Files   []string `json:"files"`
-	Watched bool     `json:"watched"`
-	Guids   []string `json:"guids"`
+	Size    int64    `json:"size"`  // a movie's files; 0 for a show, whose episodes are not listed here
+	Files   []string `json:"files"` // a movie's files
+	// Watched reports the owner's own view count or progress, or (for a show) any episode watched.
+	Watched bool `json:"watched"`
+	// Guids are the item's ids elsewhere: tmdb://603, tvdb://81189, imdb://tt0133093.
+	Guids []string `json:"guids"`
 }
 
+// itemsPage is how many items Items asks for at once; a large library won't fit in one answer.
 const itemsPage = 500
 
+// Items lists a movie or show library a page at a time. A library that changes while being read
+// is an error rather than a list that may miss an item.
 func (c *Client) Items(lib Library) ([]Item, error) {
 	out := []Item{}
 	seen := map[string]bool{}
@@ -669,6 +718,8 @@ func (c *Client) Items(lib Library) ([]Item, error) {
 				added++
 			}
 		}
+		// A server that ignores paging resends the whole library: a page with nothing new, or reaching the
+		// total, ends the read.
 		if len(page) < itemsPage || added == 0 || (total > 0 && start+len(page) >= total) {
 			break
 		}
@@ -679,6 +730,8 @@ func (c *Client) Items(lib Library) ([]Item, error) {
 	return out, nil
 }
 
+// itemsFrom is one page of a library from start, and how many items Plex says it has in all
+// (0 when it does not say).
 func (c *Client) itemsFrom(lib Library, start int) ([]Item, int, error) {
 	var r struct {
 		MediaContainer struct {
@@ -722,6 +775,8 @@ func (c *Client) itemsFrom(lib Library, start int) ([]Item, int, error) {
 	return out, int(r.MediaContainer.TotalSize), nil
 }
 
+// guids is an item's ids elsewhere (tmdb://603, imdb://tt0133093) from its "Guid" list. Plex also
+// sends "guid" as a plex:// string, which Go's case-insensitive key match lands here; it is skipped.
 type guids []string
 
 func (g *guids) UnmarshalJSON(b []byte) error {
@@ -742,6 +797,7 @@ func (g *guids) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// Sections lists the libraries without counting them.
 func (c *Client) Sections() ([]Library, error) {
 	var r struct {
 		MediaContainer struct {
@@ -762,8 +818,12 @@ func (c *Client) Sections() ([]Library, error) {
 	return out, nil
 }
 
+// maxWatchHistory is the most watch history entries EverWatched reads.
 const maxWatchHistory = 2_000_000
 
+// EverWatched is every item anyone has watched, by ratingKey, from the whole watch history: movies,
+// episodes, and their seasons and shows. History that can't be read in full is an error, never a
+// shorter map, as the media cleanup treats missing items as never watched.
 func (c *Client) EverWatched() (map[string]bool, error) {
 	seen := map[string]bool{}
 	const page = 1000
@@ -801,12 +861,15 @@ func (c *Client) EverWatched() (map[string]bool, error) {
 			break
 		}
 	}
+	// Entries deleted while it was read shift the pages, so some may have been skipped.
 	if read < total {
 		return nil, fmt.Errorf("the watch history changed while it was read: %d of its %d entries were read", read, total)
 	}
 	return seen, nil
 }
 
+// DeleteItem deletes an item and its files from Plex, which needs "Allow media deletion" on in
+// the server's settings.
 func (c *Client) DeleteItem(key string) error {
 	u := *c.base
 	u.Path += "/library/metadata/" + url.PathEscape(key)

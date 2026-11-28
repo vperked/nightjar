@@ -9,10 +9,15 @@ import { Pager, usePaged } from './Pager';
 import { useToast } from './Toasts';
 import { Section, Seg } from './ui';
 
+// Firewall management for this machine or a server through its agent: the default policy, ordered
+// rules (first match decides), hit counters, open ports and the machine's own rules.
+
+// TOOL names the firewall the machine runs.
 export const TOOL: Record<FirewallStatus['tool'], string> = { ufw: 'ufw', firewalld: 'firewalld', iptables: 'plain iptables' };
 
 const ACTION: Record<FirewallRule['action'], string> = { allow: 'Allow', block: 'Block', limit: 'Limit' };
 
+// ActionIcon marks a rule's action: a check allows, a bar blocks, a gauge limits.
 const ACTION_PATH: Record<FirewallRule['action'], string> = {
   allow: 'M5 12.5l4.5 4.5L19 7.5',
   block: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
@@ -24,30 +29,41 @@ const ActionIcon = ({ action }: { action: FirewallRule['action'] }) => (
   </svg>
 );
 
+// caught is how many packets a rule (or "default") has caught.
 const caught = (hits: FirewallStatus['hits'], id: string) => hits?.[id]?.packets ?? 0;
 
+// UNIT spells out a rate's unit: "6/min" is "6 a minute".
 const UNIT: Record<string, string> = { sec: 'a second', min: 'a minute', hour: 'an hour' };
 const rateWords = (rate?: string) => {
   const [n, unit] = (rate ?? '').split('/');
   return `${n} ${UNIT[unit] ?? unit}`;
 };
 
+// portWords describes a rule's ports: "tcp port 22", "ports 80, 443", "port 8000–8100", "every
+// port".
 const portWords = (r: Pick<FirewallRule, 'port' | 'proto'>) => {
   if (!r.port) return 'every port';
   const list = r.port.replaceAll(':', '–').replaceAll(',', ', ');
   return `${r.proto ? `${r.proto} ` : ''}${r.port.includes(',') ? 'ports' : 'port'} ${list}`;
 };
 
+// sourceWords names who a rule is for: "Nightjar" for the address Nightjar reaches a server from.
 const sourceWords = (source: string, dashboard?: string) => (source && source === dashboard ? 'Nightjar' : source || 'anyone');
 
+// serviceName names what holds a port: its systemd service ("postgresql"), else its program.
 export const serviceName = (s: { program?: string; exe?: string; unit?: string }) => (s.unit ? s.unit.replace(/\.service$/, '') : s.program || s.exe?.split('/').pop() || 'another program');
 
+// serviceTitle is everything known about what holds a port, for a tooltip.
 const serviceTitle = (s: { program?: string; exe?: string; unit?: string }) => [s.program, s.exe, s.unit].filter(Boolean).join(' · ');
 
+// holderName names the program holding a locked port instead of its service; inside the service's
+// own unit it is still not the service.
 const holderName = (h: NonNullable<FirewallLock['holder']>) => h.program || h.exe?.split('/').pop() || 'another program';
 
+// lockFor is the lock on a port, if there is one.
 const lockFor = (st: FirewallStatus, p: Pick<FirewallPort, 'port' | 'proto'>) => st.locks?.find((l) => l.port === p.port && l.proto === p.proto);
 
+// LockIcon marks a port locked to its service.
 const LockIcon = () => (
   <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="5" y="11" width="14" height="10" rx="2" />
@@ -55,11 +71,16 @@ const LockIcon = () => (
   </svg>
 );
 
+// describeRule puts a rule in words: "Block 203.0.113.7 on every port", "Limit anyone on tcp port
+// 22
+// to 6 a minute each".
 export function describeRule(r: Pick<FirewallRule, 'action' | 'source' | 'port' | 'proto' | 'rate' | 'direction'>): string {
   const who = r.direction === 'out' ? (r.source ? `outgoing to ${r.source}` : 'outgoing connections') : r.source || 'anyone';
   return `${ACTION[r.action]} ${who} on ${portWords(r)}${r.action === 'limit' ? ` to ${rateWords(r.rate)} each` : ''}`;
 }
 
+// within reports whether an address is the network or the address itself. IPv6 networks only match
+// their own address.
 export function within(addr: string, net: string): boolean {
   if (addr === net) return true;
   const ip4 = (s: string) => {
@@ -74,6 +95,8 @@ export function within(addr: string, net: string): boolean {
   return (a & mask) >>> 0 === (b & mask) >>> 0;
 }
 
+// FirewallTarget is the machine a firewall belongs to: this one, or a server through its agent.
+// Each call resolves with the firewall after the change.
 export interface FirewallTarget {
   key: string;
   name: string;
@@ -84,12 +107,19 @@ export interface FirewallTarget {
   order: (ids: string[]) => Promise<FirewallStatus | undefined>;
   setDefault: (def: '' | 'drop') => Promise<FirewallStatus | undefined>;
   keep: (keep: boolean) => Promise<FirewallStatus | undefined>;
+  // Locks pin a port to its current service (lock), trust its current program (relock) or release
+  // it
+  // (unlock). A target without them (as in tests) offers no locking.
   lock?: (port: number, proto: string) => Promise<FirewallStatus | undefined>;
   relock?: (id: string) => Promise<FirewallStatus | undefined>;
   unlock?: (id: string) => Promise<FirewallStatus | undefined>;
+  // ssh is how the machine lets people log in over SSH, for Block SSH's key path. Without it only
+  // the address path is offered.
   ssh?: SSHTarget;
 }
 
+// SSHTarget is a machine's SSH logins: add a key to an account, turn passwords off (they revert
+// unless kept) or on again. Each call resolves with the logins after the change.
 export interface SSHTarget {
   load: () => Promise<SSHAccess>;
   addKey: (user: string, key: string) => Promise<SSHAccess>;
@@ -113,6 +143,8 @@ export const localFirewall: FirewallTarget = {
   ssh: { load: api.sshd, addKey: api.addSSHDKey, keysOnly: api.setKeysOnly, keep: api.keepKeysOnly },
 };
 
+// withDashboard puts the address the agent saw Nightjar ask from onto its firewall, for the form's
+// "Nightjar" choice.
 const withDashboard = (v: AgentFirewall): FirewallStatus => (v.dashboard ? { ...v.firewall, dashboard: v.dashboard } : v.firewall);
 
 export const hostFirewall = (h: { id: string; name: string }): FirewallTarget => ({
@@ -137,20 +169,26 @@ export const hostFirewall = (h: { id: string; name: string }): FirewallTarget =>
 });
 
 interface Draft {
+  // action is '' until picked, so nothing is chosen for the user.
   action: FirewallRule['action'] | '';
+  // who and ports say whether the rule is for anyone or every port, or for what is typed in source
+  // and port.
   who: 'any' | 'some';
   source: string;
   ports: 'all' | 'some';
   port: string;
   proto: '' | 'tcp' | 'udp';
+  // count and unit are a limit's rate for each address.
   count: string;
   unit: 'sec' | 'min' | 'hour';
   note: string;
+  // alone also blocks everyone else on the port, for a new allow from one address.
   alone: boolean;
 }
 
 const EMPTY: Draft = { action: '', who: 'any', source: '', ports: 'all', port: '', proto: '', count: '6', unit: 'min', note: '', alone: false };
 
+// startDraft is a new rule's form filled with what is known: an address, a port, an action.
 const startDraft = (d: Partial<Draft>): Draft => ({ ...EMPTY, ...d, who: d.source ? 'some' : 'any', ports: d.port ? 'some' : 'all' });
 
 const draftOf = (r: FirewallRule): Draft => {
@@ -169,9 +207,12 @@ const draftOf = (r: FirewallRule): Draft => {
   };
 };
 
+// keepsOthersOut reports whether a draft can also block everyone else: a new incoming allow from
+// one address or network, to given ports.
 const keepsOthersOut = (draft: Draft, dir: 'in' | 'out', editing: boolean) =>
   !editing && dir === 'in' && draft.action === 'allow' && draft.who === 'some' && !!draft.source.trim() && draft.ports === 'some' && !!draft.port.trim();
 
+// ruleOf is the rule a draft makes, as the API takes it.
 const ruleOf = (draft: Draft, dir: 'in' | 'out'): Partial<FirewallRule> => {
   const source = draft.who === 'some' ? draft.source.trim() : '';
   const port = draft.ports === 'some' ? draft.port.trim() : '';
@@ -180,12 +221,14 @@ const ruleOf = (draft: Draft, dir: 'in' | 'out'): Partial<FirewallRule> => {
     direction: dir === 'out' ? 'out' : undefined,
     source,
     port,
+    // The protocol goes only with a port; a protocol alone is refused.
     proto: (port && draft.proto) || undefined,
     rate: draft.action === 'limit' ? `${draft.count.trim()}/${draft.unit}` : undefined,
     note: draft.note.trim(),
   };
 };
 
+// missing says what still keeps a draft from being a rule, or '' when it is ready.
 const missing = (draft: Draft, dir: 'in' | 'out'): string => {
   if (!draft.action) return 'Pick what the rule does.';
   if (draft.who === 'some' && !draft.source.trim()) return `Type ${dir === 'out' ? 'where to' : 'who'}: an address such as 203.0.113.7, or a network such as 198.51.100.0/24.`;
@@ -199,6 +242,7 @@ const missing = (draft: Draft, dir: 'in' | 'out'): string => {
   return '';
 };
 
+// Shortcuts for opening what a home server usually runs.
 interface Preset {
   label: string;
   port: string;
@@ -217,6 +261,7 @@ function presets(st: FirewallStatus): Preset[] {
   ];
 }
 
+// hitWords says what a rule caught: "dropped 1,204 · 82 KB", "let in 30" ("let out" for outgoing).
 function hitWords(r: FirewallRule, hits: FirewallStatus['hits']): string {
   const h = hits?.[r.id];
   if (!h || !h.packets) return 'nothing caught yet';
@@ -224,12 +269,17 @@ function hitWords(r: FirewallRule, hits: FirewallStatus['hits']): string {
   return r.action === 'allow' ? `let ${r.direction === 'out' ? 'out' : 'in'} ${n}` : r.action === 'limit' ? `dropped ${n} over the limit` : `dropped ${n}`;
 }
 
+// withLists fills in open ports when an answer has none (an old agent, or one that could read
+// nothing from /proc/net, sends null) and notes the machine's clock offset from the browser's.
 const withLists = (s: FirewallStatus | undefined): FirewallStatus | undefined => s && { ...s, listening: s.listening ?? [], skew: s.now ? s.now - Date.now() / 1000 : 0 };
 
+// browserTime converts a time on the machine's clock to the browser's.
 const browserTime = (st: Pick<FirewallStatus, 'skew'>, t: number) => t - (st.skew ?? 0);
 
+// FirewallManager is a machine's whole firewall; it refreshes every 15 seconds while shown.
 export function FirewallManager({ target }: { target: FirewallTarget }) {
   const notify = useToast();
+  // A viewer sees the rules without the controls to change them.
   const canEdit = useCanEdit();
   const [st, setSt] = useState<FirewallStatus>();
   const [off, setOff] = useState(false);
@@ -239,14 +289,22 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [editing, setEditing] = useState<FirewallRule>();
   const [formError, setFormError] = useState('');
+  // adding is whether the rule form is open.
   const [adding, setAdding] = useState(false);
   const [asking, setAsking] = useState(false);
+  // blocking is whether the Block SSH panel is open; it and the rule form take turns.
   const [blocking, setBlocking] = useState(false);
+  // securing is which Secure preset's box is open (email, web); it takes the form's place.
   const [securing, setSecuring] = useState<SecureKind>();
+  // SSH logins are admin-only; the server refuses them for viewers.
   const ssh = useSSHAccess(canEdit ? target.ssh : undefined, target.name);
+  // removing is the rule awaiting confirmation.
   const [removing, setRemoving] = useState('');
   const busyRef = useRef('');
   busyRef.current = busy;
+  // epoch changes when a change starts or ends, and per machine. A read that started before may
+  // predate the change and would bring back the old firewall (dropping the Keep/Undo banner), so
+  // its reply is discarded.
   const epoch = useRef(0);
 
   const refresh = useCallback(() => {
@@ -280,6 +338,7 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
     return () => window.clearInterval(t);
   }, [refresh]);
 
+  // run makes a change, shows the firewall after it, and reports the outcome.
   const run = async (key: string, change: () => Promise<FirewallStatus | undefined>, ok?: { title: string; body?: string }) => {
     setBusy(key);
     epoch.current++;
@@ -302,6 +361,9 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
 
   const form = useRef<HTMLFormElement>(null);
   const toForm = () => form.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  // ruleFor opens the form on a new rule: empty, from an open port, or blocking a repeatedly
+  // dropped
+  // address.
   const ruleFor = (d: Partial<Draft>, direction: 'in' | 'out' = 'in') => {
     setBlocking(false);
     setSecuring(undefined);
@@ -343,6 +405,9 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
         setError('');
       }
       if (alone) {
+        // The block for everyone else goes in after the allow, so the allow is the only way in. If
+        // the
+        // block is refused, the allow stays.
         const rest: Partial<FirewallRule> = { action: 'block', port: rule.port, proto: rule.proto, note: `everyone but ${sourceWords(rule.source ?? '', st?.dashboard)}` };
         try {
           s = await target.add(rest);
@@ -370,6 +435,7 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
     }
   };
 
+  // addForSSH adds one of Block SSH's rules like run, but leaves a refusal for the panel to show.
   const addForSSH = async (rule: Partial<FirewallRule>) => {
     setBusy('ssh');
     epoch.current++;
@@ -400,6 +466,7 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
   const rules = st?.rules ?? [];
   const shown = rules.filter((r) => (dir === 'out') === (r.direction === 'out'));
   const rulePages = usePaged(shown, 10, dir);
+  // move swaps a rule with its neighbour in the same direction.
   const move = (r: FirewallRule, by: -1 | 1) => {
     const i = shown.indexOf(r);
     const other = shown[i + by];
@@ -411,6 +478,8 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
     run(r.id, () => target.order(ids));
   };
 
+  // A failed first read is all there is to show; after a successful one the last firewall stays
+  // under a note that it could not be read.
   if (error && !st)
     return (
       <Section label="Firewall">
@@ -438,6 +507,7 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
   const inCount = rules.filter((r) => r.direction !== 'out').length;
   const outCount = rules.length - inCount;
 
+  // Hit bars are on a log scale: allow rules count tens of thousands where blocks count hundreds.
   const busiest = Math.log1p(Math.max(1, ...shown.map((r) => caught(st.hits, r.id))));
   return (
     <>
@@ -658,8 +728,10 @@ export function FirewallManager({ target }: { target: FirewallTarget }) {
   );
 }
 
+// Secure presets are a few rules that set a machine up safely for one job.
 export interface SecurePreset {
   title: string;
+  // done is the toast's title once its rules are in: "Email secured".
   done: string;
   intro: string;
   rules: { rule: Partial<FirewallRule>; why: string }[];
@@ -668,6 +740,9 @@ export interface SecurePreset {
 export type SecureKind = 'email' | 'web';
 
 export const SECURE: Record<SecureKind, SecurePreset> = {
+  // Email: mail from other servers arrives on 25, open and unlimited since senders retry. Sending
+  // (465, 587) and reading (993) are rate-limited per address to curb password guessing. Plain-text
+  // POP3 and IMAP (110, 143) are blocked so passwords never cross the network unencrypted.
   email: {
     title: 'Secure email',
     done: 'Email secured',
@@ -685,6 +760,8 @@ export const SECURE: Record<SecureKind, SecurePreset> = {
     ],
     note: 'Webmail, if you run it, is separate: Secure web opens it.',
   },
+  // Web: 80 and 443 (TCP and UDP for HTTP/3) open to everyone; databases and caches shut to the
+  // internet. Not rate-limited, as browsers open many connections and visitors share addresses.
   web: {
     title: 'Secure web',
     done: 'Web secured',
@@ -704,6 +781,8 @@ export const SECURE: Record<SecureKind, SecurePreset> = {
   },
 };
 
+// SecureRules says what a preset adds and adds it a rule at a time. Existing rules are fine; a
+// refusal stops it, reports how far it got and leaves earlier rules in place.
 function SecureRules({ kind, name, add, busy, onClose }: { kind: SecureKind; name: string; add: (rule: Partial<FirewallRule>) => Promise<void>; busy: boolean; onClose: () => void }) {
   const preset = SECURE[kind];
   const notify = useToast();
@@ -753,6 +832,8 @@ function SecureRules({ kind, name, add, busy, onClose }: { kind: SecureKind; nam
   );
 }
 
+// RuleForm adds or changes one rule, a question at a time, and states the rule in words with
+// what is still missing so the button is never disabled without a reason.
 function RuleForm({
   formRef,
   st,
@@ -783,11 +864,14 @@ function RuleForm({
   error: string;
   onSubmit: (e: React.FormEvent) => void;
   onCancel: () => void;
+  // onSecureSSH opens Block SSH in the form's place, from the quick row's "Secure: SSH…".
   onSecureSSH?: () => void;
+  // onSecure opens a Secure preset (email, web) in the form's place.
   onSecure?: (kind: SecureKind) => void;
 }) {
   const set = (d: Partial<Draft>) => setDraft({ ...draft, ...d });
   const out = dir === 'out';
+  // nightjar is the address a server's firewall sees Nightjar ask from (none for this machine).
   const nightjar = out ? undefined : st.dashboard;
   const fromNightjar = !!nightjar && draft.who === 'some' && draft.source.trim() === nightjar;
   const gap = missing(draft, dir);
@@ -803,6 +887,7 @@ function RuleForm({
         { value: 'limit', title: 'Limit', body: 'Let each address make only so many new connections, and drop the rest. Stops password guessing.' },
       ];
   const quick = full && !out && !editing ? presets(st) : [];
+  // The agent's port on a server, which only Nightjar needs to reach.
   const agentPort = nightjar ? st.open?.find((o) => /agent/i.test(o.what))?.port : undefined;
   const secure = !out && !editing && (onSecureSSH || onSecure || agentPort);
 
@@ -899,6 +984,9 @@ function RuleForm({
             {out ? 'Anywhere' : 'Anyone'}
           </label>
           {nightjar && (
+            // A server's firewall: Nightjar itself, by the address that server sees it ask from.
+            // This also
+            // ticks "keep everyone else out".
             <label className="fw-radio" title={`The address this server sees Nightjar ask from: ${nightjar}`}>
               <input type="radio" name="fw-who" checked={fromNightjar} onChange={() => set({ who: 'some', source: nightjar, alone: true })} />
               Nightjar <span className="mono small ink-3">{nightjar}</span>
@@ -1010,6 +1098,7 @@ function RuleForm({
   );
 }
 
+// Glance is the firewall in four figures: default policy, rule count, drops and reachable ports.
 function Glance({ st, rules, tool }: { st: FirewallStatus; rules: FirewallRule[]; tool: string }) {
   const dropping = st.default === 'drop' || (!st.default && st.policy === 'DROP');
   const live = rules.filter((r) => !r.paused);
@@ -1018,6 +1107,7 @@ function Glance({ st, rules, tool }: { st: FirewallStatus; rules: FirewallRule[]
   const stopped = rules.filter((r) => r.action !== 'allow');
   const dropped = caught(st.hits, 'default') + stopped.reduce((n, r) => n + caught(st.hits, r.id), 0);
   const droppedBytes = (st.hits?.default?.bytes ?? 0) + stopped.reduce((n, r) => n + (st.hits?.[r.id]?.bytes ?? 0), 0);
+  // With the machine's firewall dropping, only ports a rule allows (or one kept open) get through.
   const reachable = st.listening.filter((p) => !p.local && (p.allowed || !dropping));
   return (
     <div className="stats-row fw-glance">
@@ -1053,11 +1143,14 @@ function Glance({ st, rules, tool }: { st: FirewallStatus; rules: FirewallRule[]
   );
 }
 
+// SecondsLeft counts down to until (browser clock) so the surrounding panel needn't redraw.
 function SecondsLeft({ until }: { until: number }) {
   const now = useNow(1000);
   return <span className="num">{Math.max(0, Math.round(until - now))}s</span>;
 }
 
+// DefaultChoice shows and changes the policy for unmatched incoming traffic. Dropping first asks
+// which open ports to keep, then reverts within a minute unless kept.
 function DefaultChoice({
   st,
   target,
@@ -1084,7 +1177,6 @@ function DefaultChoice({
   const key = (p: FirewallPort) => `${p.port}/${p.proto}`;
   useEffect(() => {
     if (asking) setKeepOpen(new Set(closing.map(key)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asking]);
   const open = st.open ?? [];
   const openWords = useMemo(() => {
@@ -1109,6 +1201,7 @@ function DefaultChoice({
     await run('default', () => target.setDefault(next));
   };
 
+  // A viewer still sees the setting; the choices are greyed out.
   const viewerTitle = canEdit ? undefined : "Viewers can't change this";
   return (
     <div className="fw-default">
@@ -1203,6 +1296,8 @@ function DefaultChoice({
   );
 }
 
+// OpenPorts lists listening ports with their service, network reachability, and shortcuts to a
+// rule or a lock to the service.
 function OpenPorts({ st, canChange, busy, ruleFor, lock }: { st: FirewallStatus; canChange: boolean; busy: boolean; ruleFor: (p: FirewallPort) => void; lock?: (p: FirewallPort) => void }) {
   const dropping = st.default === 'drop';
   const paged = usePaged(st.listening, 12);
@@ -1211,6 +1306,8 @@ function OpenPorts({ st, canChange, busy, ruleFor, lock }: { st: FirewallStatus;
       <span className="label">Open ports</span>
       <ul>
         {paged.items.map((p) => {
+          // How the network sees the port. Rules decide before anything kept open, so a block wins
+          // over that.
           const only = (p.only ?? []).map((a) => sourceWords(a, st.dashboard));
           const state = p.local ? 'local' : p.allowed ? 'open' : p.blocked ? (only.length ? 'some' : 'closed') : dropping ? 'closed' : 'tool';
           const words = {
@@ -1262,6 +1359,9 @@ function OpenPorts({ st, canChange, busy, ruleFor, lock }: { st: FirewallStatus;
   );
 }
 
+// PortLocks lists ports locked to a service and how each stands: held, nothing listening, or taken
+// by another program (its traffic is dropped). The program can be trusted instead, or the lock
+// released.
 function PortLocks({
   st,
   target,
@@ -1343,6 +1443,7 @@ function PortLocks({
   );
 }
 
+// Dropped shows the latest dropped packets and who was dropped most, with a shortcut to block them.
 function Dropped({ st, rules, canChange, block }: { st: FirewallStatus; rules: FirewallRule[]; canChange: boolean; block: (source: string) => void }) {
   const now = useNow(30000);
   const drops = st.drops ?? [];

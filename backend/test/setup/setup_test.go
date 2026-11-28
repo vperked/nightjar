@@ -10,6 +10,7 @@ import (
 	"nightjar/internal/setup"
 )
 
+// fakeMachine has a Plex token, a qBittorrent.conf and a Sonarr config in a temporary home.
 func fakeMachine(t *testing.T, open ...int) string {
 	t.Helper()
 	root := t.TempDir()
@@ -84,6 +85,8 @@ func TestDetectsQBittorrentAndSuggestsChecks(t *testing.T) {
 	}
 }
 
+// A config without a port means qBittorrent's default 8080, where another program (often this
+// monitor) may answer: the user whose Web UI really is qBittorrent wins.
 func TestPrefersTheConfigWhoseWebUIIsQBittorrent(t *testing.T) {
 	root := fakeMachine(t, 10914, 8080)
 	stale := filepath.Join(root, "home", "nobody", ".config/qBittorrent/qBittorrent.conf")
@@ -109,6 +112,7 @@ func TestNothingFound(t *testing.T) {
 	}
 }
 
+// A *arr app bound to one address listens only there, so its check goes to that address.
 func TestSuggestsAnArrAppAtTheAddressItIsBoundTo(t *testing.T) {
 	root := fakeMachine(t, 7878)
 	cfg := filepath.Join(root, "home", "media", ".config/Radarr/config.xml")

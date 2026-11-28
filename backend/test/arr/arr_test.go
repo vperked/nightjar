@@ -61,6 +61,8 @@ func TestDiscoverAndReplace(t *testing.T) {
 	}
 }
 
+// Only a plain config.xml owned by root, Nightjar's account or the app's account is believed; one
+// anyone else wrote could point the cleanup at a fake Sonarr. A FIFO must not hang the search.
 func TestDiscoverTrustsOnlyTheAppsOwnConfig(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root to give files to other accounts")
@@ -104,6 +106,7 @@ func TestDiscoverTrustsOnlyTheAppsOwnConfig(t *testing.T) {
 	}
 }
 
+// An answer bigger than the most read says so, rather than failing as broken JSON.
 func TestTooLargeAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `[{"id":1,"title":"`+strings.Repeat("x", 2000)+`"}]`)

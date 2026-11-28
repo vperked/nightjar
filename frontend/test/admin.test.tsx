@@ -15,9 +15,12 @@ import { SetupPage } from '../src/pages/Setup';
 import { SystemServicesPage } from '../src/pages/SystemServices';
 import { UpdatesPage, itemState } from '../src/pages/Updates';
 
+// Regression tests for the admin pages: what they send, and what they show after a change.
+
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const sent = (init?: RequestInit) => JSON.parse(String(init?.body));
 
+// later is a promise resolved by hand, for a reply that comes back while the user goes on.
 function later<T>() {
   let resolve!: (v: T) => void;
   const promise = new Promise<T>((r) => (resolve = r));
@@ -68,6 +71,7 @@ describe('setup', () => {
     const test = fetchMock.mock.calls.find(([u]) => u === '/api/settings/test')!;
     expect(sent(test[1])).toEqual({ target: 'plex', values: { PLEX_URL: 'http://nas:32400' } });
     const save = fetchMock.mock.calls.find(([, i]) => i?.method === 'PUT')!;
+    // An empty PLEX_TOKEN would delete the saved one.
     expect(sent(save[1])).toEqual({ values: { PLEX_URL: 'http://nas:32400', PLEX_MONITOR: 'true' } });
   });
 
@@ -182,6 +186,7 @@ describe('update all', () => {
   });
 
   it('follows a batch by the server’s clock, whatever this browser’s says', async () => {
+    // This browser runs an hour ahead of the server.
     localStorage.setItem('nightjar.updateAll', JSON.stringify({ started: Date.now() / 1000 + 3600, ids: ['sonarr', 'radarr'], before: { sonarr: 100, radarr: 0 } }));
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       json(
@@ -421,6 +426,7 @@ describe('system services', () => {
     expect(posts()).toEqual(['/api/units/sonarr.service/restart', '/api/units/docker.service/restart']);
   });
 
+  // restartSelf restarts the monitor's own row with the given answer to the POST.
   const restartSelf = async (answer: () => Response) => {
     const reload = vi.fn();
     const real = window.location;
@@ -447,6 +453,7 @@ describe('system services', () => {
   };
 
   it('waits for the monitor to come back when its own restart cuts the answer short', async () => {
+    // The restart kills the systemctl the monitor ran, which still gets its error out.
     const reload = await restartSelf(() => json({ error: 'systemctl restart: signal: terminated' }, 422));
     expect(await screen.findByText('Restarting nightjar')).toBeInTheDocument();
     expect(screen.queryByText('Could not restart nightjar')).not.toBeInTheDocument();

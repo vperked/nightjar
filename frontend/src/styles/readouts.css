@@ -1,3 +1,6 @@
+/* Readouts */
+
+/* Overview readings in one ruled strip divided by hairlines. */
 .readouts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -5,6 +8,7 @@
   border-top: 1px solid var(--rule-strong);
   border-bottom: 1px solid var(--rule);
 }
+/* A reading: its name, a large mono number, and its last half hour on a dot matrix. */
 .readout {
   --metric: var(--series-1);
   display: flex;
@@ -111,6 +115,7 @@
   }
 }
 
+/* Slow reading fill: dots lit from the left to the value, warm near the limit. */
 .readout-gauge {
   --lit: var(--metric);
   position: relative;
@@ -133,23 +138,28 @@
     radial-gradient(circle, color-mix(in srgb, var(--lit) 45%, transparent) 1.6px, transparent 2.1px) 0 0 / 5px 5px;
 }
 
+/* Drawn as lines: forty segments in a row, lit to the value. */
 :root[data-charts='lines'] .readout-gauge {
   height: 30px;
   margin: auto 0 16px;
   background: repeating-linear-gradient(90deg, var(--track) 0 calc(2.5% - 3px), transparent calc(2.5% - 3px) 2.5%);
 }
+/* The lit row spans the gauge and is cut back to the value, so segments line up with the track's. */
 :root[data-charts='lines'] .readout-gauge > span {
   width: 100%;
   clip-path: inset(0 calc(100% - round(down, calc(var(--v) * 1%), 2.5%)) 0 0);
   background: repeating-linear-gradient(90deg, var(--lit) 0 calc(2.5% - 3px), transparent calc(2.5% - 3px) 2.5%);
 }
 
+/* Narrowest phones: two cards a row; big numbers shrink so "10.0 MB/s" fits. */
 @media (max-width: 400px) {
   .readout-value {
     font-size: 28px;
   }
 }
 
+/* At 320px a card is ~110px inside, narrower than "753.8 GB" at 28px: the number shrinks in every
+   style and density (attributes outrank looks.css). */
 @media (max-width: 400px) {
   .readout,
   .stats-row > * {

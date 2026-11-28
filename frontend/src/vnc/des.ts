@@ -1,3 +1,5 @@
+// Single-block DES encryption, used only for VNC password authentication.
+
 const PC1 = [
   57, 49, 41, 33, 25, 17, 9, 1, 58, 50, 42, 34, 26, 18, 10, 2, 59, 51, 43, 35, 27, 19, 11, 3, 60, 52, 44, 36, 63, 55, 47, 39, 31, 23, 15, 7, 62, 54, 46, 38, 30, 22, 14, 6, 61, 53, 45, 37, 29, 21, 13,
   5, 28, 20, 12, 4,
@@ -87,6 +89,7 @@ function feistel(r: Bits, k: Bits): Bits {
   return permute(out, P);
 }
 
+/** Encrypts one 8-byte block with an 8-byte key. */
 export function desEncrypt(key: Uint8Array, block: Uint8Array): Uint8Array {
   const ks = subkeys(key);
   const b = permute(toBits(block), IP);
@@ -105,6 +108,7 @@ const reverseBits = (b: number) => {
   return r;
 };
 
+/** Answers a VNC challenge. VNC's DES key is the password with each byte's bits reversed. */
 export function vncAuthResponse(password: string, challenge: Uint8Array): Uint8Array {
   const key = new Uint8Array(8);
   for (let i = 0; i < 8 && i < password.length; i++) key[i] = reverseBits(password.charCodeAt(i) & 0xff);

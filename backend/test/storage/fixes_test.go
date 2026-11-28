@@ -47,6 +47,7 @@ func TestPruneDropsOldRepairsToo(t *testing.T) {
 
 func TestPeaksAreKeptPerMinute(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "h.db")
+	// A database created before peaks were stored, with one minute in it.
 	old, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

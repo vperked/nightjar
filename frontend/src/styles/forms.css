@@ -1,3 +1,5 @@
+/* Forms */
+
 .form-row {
   display: grid;
   grid-template-columns: minmax(180px, 2fr) minmax(0, 3fr);
@@ -22,6 +24,7 @@
   border-radius: 0 3px 3px 0;
   background: var(--series-1);
 }
+/* On a phone the label sits above its field, so the field gets the whole width. */
 @media (max-width: 640px) {
   .form-row {
     grid-template-columns: minmax(0, 1fr);
@@ -37,6 +40,7 @@
   .with-unit .field:not(.short) {
     flex-basis: 100%;
   }
+  /* Choices wrap onto another line rather than hide past the edge. */
   .form-control .seg {
     flex-wrap: wrap;
     overflow: visible;
@@ -75,6 +79,7 @@
   width: 130px;
   flex: none;
 }
+/* A quick fade with a hair of scale: no slide. */
 @keyframes select-open {
   from {
     opacity: 0;
@@ -125,6 +130,7 @@
   cursor: pointer;
   user-select: none;
 }
+/* Checkboxes render as switches. */
 .check input[type='checkbox'] {
   appearance: none;
   margin: 0;
@@ -154,6 +160,7 @@
 }
 .check input[type='checkbox']:checked::after {
   transform: translateX(15px);
+  /* The knob takes the opposite of the track, so on reads clearly in both themes. */
   background: var(--accent-ink);
   box-shadow: none;
 }
@@ -192,6 +199,8 @@
   padding-left: 6px;
 }
 
+/* Radio dots, everywhere: a ring filled with the ink from the middle when picked, matching whatever
+   it sits on. */
 input[type='radio'] {
   appearance: none;
   -webkit-appearance: none;
@@ -230,6 +239,7 @@ input[type='radio']:disabled {
     transition: none;
   }
 }
+/* High-contrast modes draw their own. */
 @media (forced-colors: active) {
   input[type='radio'] {
     appearance: auto;

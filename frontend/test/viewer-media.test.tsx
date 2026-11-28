@@ -20,6 +20,8 @@ type Role = 'admin' | 'viewer';
 
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+// as wraps a page in a signed-in account, the admin or a read-only viewer, with the app's
+// providers.
 const as = (role: Role, page: ReactNode, at = '/') =>
   render(
     <ConfigContext.Provider value={{ auth_required: true, authorized: true, status_page_enabled: false, status_page_title: '', account: { configured: true, username: 'sam', role } }}>
@@ -35,6 +37,7 @@ const as = (role: Role, page: ReactNode, at = '/') =>
 
 type FetchMock = ReturnType<typeof serveUpdates>;
 
+// writes are the requests that would change something.
 const writes = (fetchMock: FetchMock) => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method && (init as RequestInit).method !== 'GET');
 
 const target = (over: Partial<UpdateTarget>): UpdateTarget => ({

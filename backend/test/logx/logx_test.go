@@ -118,6 +118,8 @@ func TestURLsThatAreSecretsAreMasked(t *testing.T) {
 	}
 }
 
+// A rotation that moved the log away but could not open a new one leaves the backups alone: only the
+// open is retried at the next write, not another rotation.
 func TestARotationThatCannotOpenItsFileKeepsTheBackups(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nightjar.log")

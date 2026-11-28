@@ -88,6 +88,8 @@ func TestRestartWithoutSystemd(t *testing.T) {
 	}
 }
 
+// A script that starts a program in the background, as one bringing back a program systemd does
+// not run does, finishes when the script does, not when the program does.
 func TestScriptThatStartsAProgramFinishes(t *testing.T) {
 	r, dir, _ := runner(t)
 	pidFile := filepath.Join(t.TempDir(), "pid")
@@ -119,6 +121,8 @@ func TestScriptThatStartsAProgramFinishes(t *testing.T) {
 	}
 }
 
+// A program the script starts can go on writing after the repair is done, without being stopped
+// for it, and what it writes then is not kept.
 func TestProgramKeepsWritingAfterTheRepair(t *testing.T) {
 	r, dir, _ := runner(t)
 	pidFile := filepath.Join(t.TempDir(), "pid")
@@ -139,9 +143,12 @@ func TestProgramKeepsWritingAfterTheRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	// Its output goes to a deleted file, not a pipe Nightjar reads: when Nightjar restarts, a
+	// pipe's reading end would go away and the program's next write would kill it.
 	if fd, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/fd/1"); err == nil && (strings.HasPrefix(fd, "pipe:") || !strings.HasSuffix(fd, "(deleted)")) {
 		t.Fatalf("the program writes to %s", fd)
 	}
+	// With systemd, it runs outside Nightjar's service, which systemd stops with all it holds.
 	if repair.ScopeCommand() != nil {
 		own, _ := os.ReadFile("/proc/self/cgroup")
 		its, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
@@ -155,6 +162,7 @@ func TestProgramKeepsWritingAfterTheRepair(t *testing.T) {
 	}
 }
 
+// Only the end of a long output is kept.
 func TestLongOutputKeepsTheEnd(t *testing.T) {
 	r, dir, _ := runner(t)
 	script(t, dir, "loud.sh", "seq 1 20000", 0o755)
@@ -164,6 +172,7 @@ func TestLongOutputKeepsTheEnd(t *testing.T) {
 	}
 }
 
+// A repair script gets the check's details but none of Nightjar's secrets.
 func TestScriptsDoNotGetNightjarsSecrets(t *testing.T) {
 	t.Setenv("WEB_AUTH_TOKEN", "secret-token")
 	t.Setenv("PLEX_URL", "http://127.0.0.1:32400")
@@ -175,6 +184,7 @@ func TestScriptsDoNotGetNightjarsSecrets(t *testing.T) {
 	}
 }
 
+// Without systemd, a script still runs on its own, and its output is kept.
 func TestScriptRunsWithoutSystemd(t *testing.T) {
 	defer func(old func() []string) { repair.ScopeCommand = old }(repair.ScopeCommand)
 	repair.ScopeCommand = func() []string { return nil }
@@ -186,6 +196,7 @@ func TestScriptRunsWithoutSystemd(t *testing.T) {
 	}
 }
 
+// A script that runs too long is stopped with what it started, and says so.
 func TestScriptTimeoutStillStops(t *testing.T) {
 	r, dir, _ := runner(t)
 	script(t, dir, "slow.sh", "echo begun; sleep 600", 0o755)

@@ -188,7 +188,7 @@ func TestTestCheckRunsWithoutSaving(t *testing.T) {
 	}
 	open := ln.Addr().String()
 	ln.Close()
-	closed := open
+	closed := open // nothing listens there now
 	ln, _ = net.Listen("tcp", "127.0.0.1:0")
 	defer ln.Close()
 	open = ln.Addr().String()

@@ -7,6 +7,8 @@ import (
 	"nightjar/internal/systemd"
 )
 
+// Root is left unnamed: systemd 255 starts a service with User=root, NoNewPrivileges and a sandbox
+// option without CAP_SETUID, which broke apt and git. The hardening stays.
 func TestTheUnitRunsAsRootWithoutNamingIt(t *testing.T) {
 	unit := systemd.UnitContent("/opt/nightjar/nightjar", "/opt/nightjar", "root", "")
 	if strings.Contains(unit, "User=") || strings.Contains(unit, "Group=") {
@@ -22,6 +24,8 @@ func TestTheUnitRunsAsRootWithoutNamingIt(t *testing.T) {
 	}
 }
 
+// Another user reaches root through sudo, which NoNewPrivileges and RestrictSUIDSGID turn off, so
+// its unit leaves them out and keeps the rest of the hardening.
 func TestAUnitForAnotherUserCanStillUseSudo(t *testing.T) {
 	unit := systemd.UnitContent("/opt/nightjar/nightjar", "/opt/nightjar", "nightjar", "")
 	for _, gone := range []string{"NoNewPrivileges", "RestrictSUIDSGID"} {
@@ -34,6 +38,8 @@ func TestAUnitForAnotherUserCanStillUseSudo(t *testing.T) {
 	}
 }
 
+// ProtectKernelModules hides /lib/modules from apt run by the service, so an upgrade that rebuilds
+// the initramfs writes one without modules and the next boot cannot find the root disk.
 func TestTheUnitLeavesKernelModulesVisibleToApt(t *testing.T) {
 	for _, user := range []string{"root", "nightjar"} {
 		if unit := systemd.UnitContent("/opt/nightjar/nightjar", "/opt/nightjar", user, ""); strings.Contains(unit, "ProtectKernelModules") {
@@ -42,6 +48,8 @@ func TestTheUnitLeavesKernelModulesVisibleToApt(t *testing.T) {
 	}
 }
 
+// Stopping takes up to about 70s (a check under way gets a minute) before the last minute's readings
+// are saved and the database closed; systemd must not kill it before then.
 func TestTheUnitGivesStoppingTimeToSave(t *testing.T) {
 	unit := systemd.UnitContent("/opt/nightjar/nightjar", "/opt/nightjar", "root", "")
 	if !strings.Contains(unit, "TimeoutStopSec=90\n") {

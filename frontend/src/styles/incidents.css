@@ -1,3 +1,5 @@
+/* Incidents */
+
 .incident {
   --tone: var(--warn-mark);
 }
@@ -24,11 +26,13 @@
   font-size: 11.5px;
   white-space: nowrap;
 }
+/* The narrowest phones can't fit "Thu, Nov 5 · 4:14 PM · for 21m so far" on one line. */
 @media (max-width: 400px) {
   .inc-when {
     white-space: normal;
   }
 }
+/* Open, resolved, or fixed by Nightjar, in mono capitals; open is solid in its severity. */
 .inc-state {
   align-self: center;
   padding: 2px 8px;
@@ -46,6 +50,7 @@
   color: var(--bg);
   font-weight: 600;
 }
+/* The likely cause is the point of the card: set large, with how sure Nightjar is. */
 .inc-cause {
   margin-top: 14px;
   padding-left: 14px;
@@ -161,6 +166,7 @@
   gap: 24px 40px;
   margin-top: 14px;
 }
+/* The timeline: time and offset, a mark on a rule down the middle, and what happened. */
 .inc-timeline {
   list-style: none;
   margin: 0;
@@ -220,6 +226,7 @@
   border-color: var(--good-mark);
   background: var(--good-mark);
 }
+/* Nightjar's own repairs are square, in ink. */
 .role-action .inc-mark {
   border-radius: 1px;
   border-color: var(--ink);
@@ -306,6 +313,7 @@
   }
 }
 
+/* The overview's line about the newest incident. */
 .latest-incident {
   --tone: var(--crit-mark);
   display: grid;
@@ -350,6 +358,7 @@
   }
 }
 
+/* A check's repairs and heartbeat. */
 .repair-plan {
   margin: 0 0 12px;
   font-size: 13.5px;
@@ -465,6 +474,7 @@
   }
 }
 
+/* Feedback on a cause, and the status page notice. */
 .inc-foot {
   display: flex;
   flex-wrap: wrap;
@@ -526,6 +536,7 @@
   gap: 8px;
 }
 
+/* Maintenance windows. */
 .maint-when {
   display: flex;
   flex-wrap: wrap;
@@ -577,6 +588,7 @@
   }
 }
 
+/* The weekly report. */
 .report-list {
   list-style: none;
   margin: 0;

@@ -113,6 +113,8 @@ func TestRepairSpec(t *testing.T) {
 	}
 }
 
+// A heartbeat that never pings goes late though Nightjar restarts more often than its schedule:
+// when it began listening is kept, not started over on each restart.
 func TestHeartbeatNeverPingedAcrossRestarts(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()

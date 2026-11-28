@@ -18,6 +18,7 @@ afterEach(() => {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const admin = { auth_required: true, authorized: true, status_page_enabled: true, status_page_title: '', account: { configured: true, username: 'jay', role: 'admin' as const } };
 
+// A sheet opened from a button, as the dashboard's sheets are.
 function Sheet() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);

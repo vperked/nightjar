@@ -1,3 +1,5 @@
+/* QBittorrent */
+
 .qb-progress {
   width: 18%;
   min-width: 110px;
@@ -23,6 +25,7 @@
 .section-head {
   flex-wrap: wrap;
 }
+/* The selection column lines up in the header and the rows. */
 .qb-table th {
   vertical-align: middle;
 }
@@ -33,6 +36,8 @@
 .qb-check .select-box {
   display: grid;
 }
+/* Selection boxes: ink fill and a drawn tick, like the primary buttons; a dash when partly
+   selected. */
 .select-box {
   appearance: none;
   -webkit-appearance: none;
@@ -119,6 +124,7 @@
   text-decoration-color: var(--rule-strong);
   text-underline-offset: 3px;
 }
+/* A torrent's details: a panel under its row. */
 .qb-detail td {
   padding: 2px 0 14px !important;
 }
@@ -312,6 +318,8 @@
     animation: none;
   }
 }
+/* Selection bar (torrents, servers): floats at the bottom in inverted colours, like a toast with
+   buttons. */
 .bulk-bar {
   --bulk-ink: var(--bg);
   --bulk-danger: #ff8f87;
@@ -422,6 +430,8 @@
   width: 15px;
   height: 15px;
 }
+/* Phones: the bar spans the screen above the tab bar, with tighter buttons that wrap when they
+   must. */
 @media (max-width: 760px) {
   .bulk-bar {
     left: 12px;
@@ -476,6 +486,7 @@
   margin-top: 10px;
 }
 
+/* While deleting asks to confirm, its own cancel replaces the bar's close button. */
 .bulk-bar:has(.qb-confirm) .bulk-bar-close {
   display: none;
 }
@@ -493,6 +504,7 @@
   }
 }
 
+/* Phones: torrent names wrap rather than shrinking to a few letters. */
 @media (max-width: 760px) {
   .qb-name .truncate,
   .qb-table .sub.truncate {
@@ -501,6 +513,7 @@
   }
 }
 
+/* A scrubbed card shows a past value, so its sub line (the time) is highlighted. */
 .readout.scrubbing .readout-sub {
   color: var(--series-1);
   font-weight: 500;
@@ -509,6 +522,8 @@
   margin: 0;
 }
 
+/* The sort menu is for phones, where sortable headers are hidden; the select's own display rule
+   would otherwise show it on wide screens. */
 .select.qb-sort {
   display: none;
 }

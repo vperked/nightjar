@@ -1,3 +1,7 @@
+// Package plugins runs the owner's own extensions. A plugin is a folder holding a plugin.json and a
+// program, and can add a check type, an overview card and an alert channel. Nightjar runs the
+// program with the plugin's settings, reads its output and kills it on timeout. Plugins only run
+// once turned on.
 package plugins
 
 import (
@@ -24,16 +28,18 @@ import (
 
 var log = logx.Component("Plugins")
 
+// What a plugin can provide.
 const (
 	Check  = "check"
 	Card   = "card"
 	Notify = "notify"
 )
 
+// Setting is one value the owner fills in for a plugin.
 type Setting struct {
 	Key         string   `json:"key"`
 	Label       string   `json:"label"`
-	Type        string   `json:"type"`
+	Type        string   `json:"type"` // text, secret, number, bool or select
 	Default     string   `json:"default,omitempty"`
 	Help        string   `json:"help,omitempty"`
 	Placeholder string   `json:"placeholder,omitempty"`
@@ -41,11 +47,13 @@ type Setting struct {
 	Required    bool     `json:"required,omitempty"`
 }
 
+// CheckInfo describes a plugin's check: what its argument is, if it takes one.
 type CheckInfo struct {
-	Argument    string `json:"argument,omitempty"`
+	Argument    string `json:"argument,omitempty"` // a label, e.g. "Host name"; empty for none
 	Placeholder string `json:"placeholder,omitempty"`
 }
 
+// Manifest is plugin.json.
 type Manifest struct {
 	ID          string     `json:"id"`
 	Name        string     `json:"name"`
@@ -55,30 +63,34 @@ type Manifest struct {
 	Homepage    string     `json:"homepage,omitempty"`
 	Provides    []string   `json:"provides"`
 	Run         string     `json:"run"`
-	Interval    float64    `json:"interval,omitempty"`
-	Timeout     float64    `json:"timeout,omitempty"`
+	Interval    float64    `json:"interval,omitempty"` // how often a card refreshes, in seconds
+	Timeout     float64    `json:"timeout,omitempty"`  // how long one run may take, in seconds
 	Settings    []Setting  `json:"settings,omitempty"`
 	Check       *CheckInfo `json:"check,omitempty"`
 }
 
+// Plugin is one plugin found on disk. Problem says why it cannot run, when it cannot.
 type Plugin struct {
 	Manifest
 	Dir     string `json:"dir"`
 	Problem string `json:"problem,omitempty"`
 }
 
+// State is what the owner chose for a plugin: whether it runs and its settings.
 type State struct {
 	Enabled  bool              `json:"enabled"`
 	Settings map[string]string `json:"settings,omitempty"`
 }
 
+// CardItem is one line of a plugin's card.
 type CardItem struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
-	Tone  string `json:"tone,omitempty"`
+	Tone  string `json:"tone,omitempty"` // good, warn or crit
 	Hint  string `json:"hint,omitempty"`
 }
 
+// CardData is what a plugin's card shows.
 type CardData struct {
 	Plugin  string     `json:"plugin"`
 	Title   string     `json:"title"`
@@ -89,19 +101,22 @@ type CardData struct {
 	Error   string     `json:"error,omitempty"`
 }
 
+// LastRun is how the plugin's most recent run went.
 type LastRun struct {
 	Mode   string  `json:"mode"`
 	At     float64 `json:"at"`
 	OK     bool    `json:"ok"`
-	Output string  `json:"output,omitempty"`
+	Output string  `json:"output,omitempty"` // what it said, or why it failed
 	MS     float64 `json:"ms"`
 }
 
+// Store keeps the plugins' states.
 type Store interface {
 	Meta(key string) string
 	SetMeta(key, value string) error
 }
 
+// metaReader is a Store that tells a value it could not read from one never set.
 type metaReader interface {
 	MetaValue(key string) (string, error)
 }
@@ -116,6 +131,7 @@ var (
 	ErrDisabled = errors.New("the plugin is turned off")
 )
 
+// Limits on what a plugin may do.
 const (
 	defaultTimeout  = 20.0
 	maxTimeout      = 120.0
@@ -125,36 +141,45 @@ const (
 	maxItems        = 12
 )
 
+// Manager finds plugins, keeps their states and runs them.
 type Manager struct {
 	dir   string
 	store Store
 	now   func() time.Time
 
+	// NotifyChanged, when set, is called after a Scan finds the alert-delivering plugins changed
+	// (added, removed or renamed), since alert channels are set up at startup.
 	NotifyChanged func()
 
-	mu         sync.Mutex
-	plugins    map[string]*Plugin
-	state      map[string]State
-	cards      map[string]CardData
-	last       map[string]LastRun
-	due        map[string]time.Time
+	mu      sync.Mutex
+	plugins map[string]*Plugin
+	state   map[string]State
+	cards   map[string]CardData
+	last    map[string]LastRun
+	due     map[string]time.Time
+	// stateRead is set once the owner's choices are read; until then none are saved over them, and
+	// reads are retried at most every StateRetry.
 	stateRead  bool
 	stateTried time.Time
 }
 
+// StateRetry is how often choices that could not be read are tried again; tests shorten it.
 var StateRetry = 30 * time.Second
 
+// New is a manager for the plugins in dir. Call Scan to find them.
 func New(dir string, store Store) *Manager {
 	m := &Manager{dir: dir, store: store, now: time.Now, plugins: map[string]*Plugin{}, state: map[string]State{}, cards: map[string]CardData{}, last: map[string]LastRun{}, due: map[string]time.Time{}}
 	if store != nil {
 		m.stateTried = m.now()
 		if err := m.loadState(); err != nil {
+			// Plugins count as off until their state can be read, rather than merely looking off.
 			log.Warn("Could not read the plugins' settings; plugins stay off until they can be read", "err", err)
 		}
 	}
 	return m
 }
 
+// readStateLocked reads the owner's choices if they could not be read before (under m.mu).
 func (m *Manager) readStateLocked() {
 	if m.store == nil || m.stateRead || m.now().Sub(m.stateTried) < StateRetry {
 		return
@@ -167,6 +192,7 @@ func (m *Manager) readStateLocked() {
 	log.Info("Read the plugins' settings")
 }
 
+// loadState reads the owner's choices from the store.
 func (m *Manager) loadState() error {
 	var raw string
 	if r, ok := m.store.(metaReader); ok {
@@ -180,6 +206,7 @@ func (m *Manager) loadState() error {
 	}
 	state := map[string]State{}
 	if raw != "" {
+		// Unreadable JSON won't improve on retry: start afresh so plugins can be turned back on, and say so.
 		if err := json.Unmarshal([]byte(raw), &state); err != nil {
 			log.Error("The plugins' saved settings are damaged; every plugin starts off", "err", err)
 			state = map[string]State{}
@@ -189,6 +216,7 @@ func (m *Manager) loadState() error {
 	return nil
 }
 
+// Dir is the plugins folder, absolute when it can be.
 func (m *Manager) Dir() string {
 	if abs, err := filepath.Abs(m.dir); err == nil {
 		return abs
@@ -196,6 +224,7 @@ func (m *Manager) Dir() string {
 	return m.dir
 }
 
+// Scan reads the plugins folder again. A missing folder is no plugins.
 func (m *Manager) Scan() error {
 	found := map[string]*Plugin{}
 	entries, err := os.ReadDir(m.dir)
@@ -208,7 +237,7 @@ func (m *Manager) Scan() error {
 		}
 		p := load(filepath.Join(m.dir, e.Name()))
 		if p.Provides == nil {
-			p.Provides = []string{}
+			p.Provides = []string{} // listed with its problem, and never as null
 		}
 		if other, ok := found[p.ID]; ok {
 			p.Problem = "another plugin, in " + other.Dir + ", has the same id"
@@ -231,6 +260,7 @@ func (m *Manager) Scan() error {
 	return nil
 }
 
+// notifiers names the plugins that deliver alerts, by id and name, to tell when they change.
 func notifiers(plugins map[string]*Plugin) string {
 	var out []string
 	for _, p := range plugins {
@@ -242,6 +272,7 @@ func notifiers(plugins map[string]*Plugin) string {
 	return strings.Join(out, "\x01")
 }
 
+// load reads one plugin's folder. A plugin that cannot run still loads, with its problem.
 func load(dir string) *Plugin {
 	p := &Plugin{Dir: dir}
 	p.ID = filepath.Base(dir)
@@ -265,6 +296,7 @@ func load(dir string) *Plugin {
 	return p
 }
 
+// problem is why a plugin cannot run, or "".
 func (p *Plugin) problem() string {
 	if !idRE.MatchString(p.ID) {
 		return "its id must be lowercase letters, digits and dashes"
@@ -306,6 +338,10 @@ func (p *Plugin) problem() string {
 	return ""
 }
 
+// runnable returns the plugin's program once only root and Nightjar's user could change or swap
+// it. Like sshd, a plugin others could change is not run, as it runs as Nightjar. That covers the
+// program, the folders it is reached through inside the plugin, and every folder above the real
+// plugin folder up to /. It is checked before every run, since safety at load time may not hold.
 func (p *Plugin) runnable() (string, error) {
 	prog, err := p.program()
 	if err != nil {
@@ -316,6 +352,9 @@ func (p *Plugin) runnable() (string, error) {
 		return "", err
 	}
 	paths := []string{dir, prog}
+	// Every folder above the real plugin folder up to /, as sshd's StrictModes does: whoever can change
+	// one can swap the folder. A root-owned sticky folder (/tmp) is exempt, as others can't rename or
+	// remove what is in it.
 	for d := filepath.Dir(dir); ; d = filepath.Dir(d) {
 		if err := ownedAncestor(d); err != nil {
 			return "", err
@@ -324,6 +363,7 @@ func (p *Plugin) runnable() (string, error) {
 			break
 		}
 	}
+	// The folders on the way, as written in "run" and as they really are.
 	for _, path := range []string{filepath.Join(dir, p.Run), prog} {
 		for d := filepath.Dir(path); ; d = filepath.Dir(d) {
 			if rel, err := filepath.Rel(dir, d); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -340,6 +380,7 @@ func (p *Plugin) runnable() (string, error) {
 	return prog, nil
 }
 
+// ownedAncestor is owned for a folder above a plugin, letting through a root-owned sticky folder.
 func ownedAncestor(path string) error {
 	if info, err := os.Stat(path); err == nil && info.Mode()&os.ModeSticky != 0 {
 		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid == 0 {
@@ -349,6 +390,7 @@ func ownedAncestor(path string) error {
 	return owned(path)
 }
 
+// owned says why path could be changed by someone other than root and the user Nightjar runs as.
 func owned(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -363,6 +405,7 @@ func owned(path string) error {
 	return nil
 }
 
+// program is the plugin's program, which must be inside its folder.
 func (p *Plugin) program() (string, error) {
 	dir, err := filepath.EvalSymlinks(p.Dir)
 	if err != nil {
@@ -380,15 +423,17 @@ func (p *Plugin) program() (string, error) {
 
 func (p *Plugin) provides(what string) bool { return slices.Contains(p.Provides, what) }
 
+// View is a plugin as the dashboard sees it. Secret settings never leave; only whether they are set.
 type View struct {
 	Plugin
 	Enabled    bool              `json:"enabled"`
 	Values     map[string]string `json:"values"`
 	SecretsSet []string          `json:"secrets_set"`
-	Missing    []string          `json:"missing,omitempty"`
+	Missing    []string          `json:"missing,omitempty"` // required settings still empty
 	Last       *LastRun          `json:"last,omitempty"`
 }
 
+// List is every plugin found, by name.
 func (m *Manager) List() []View {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -429,6 +474,7 @@ func missing(p *Plugin, st State) []string {
 	return out
 }
 
+// Get is one plugin, if it was found.
 func (m *Manager) Get(id string) (Plugin, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -439,6 +485,7 @@ func (m *Manager) Get(id string) (Plugin, bool) {
 	return *p, true
 }
 
+// Enabled is whether a plugin is found, can run and is turned on.
 func (m *Manager) Enabled(id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -447,6 +494,7 @@ func (m *Manager) Enabled(id string) bool {
 	return ok && p.Problem == "" && m.state[id].Enabled
 }
 
+// Providing is the ids of every plugin that provides what, on or off.
 func (m *Manager) Providing(what string) []Plugin {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -460,12 +508,15 @@ func (m *Manager) Providing(what string) []Plugin {
 	return out
 }
 
+// Change is what the dashboard sends to change a plugin. Omitted settings and empty secrets are
+// kept; Clear empties secrets.
 type Change struct {
 	Enabled  *bool             `json:"enabled"`
 	Settings map[string]string `json:"settings"`
 	Clear    []string          `json:"clear"`
 }
 
+// Configure applies a change and saves it.
 func (m *Manager) Configure(id string, c Change) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -473,6 +524,7 @@ func (m *Manager) Configure(id string, c Change) error {
 	if !ok {
 		return ErrUnknown
 	}
+	// Saving over choices that could not be read would lose every other plugin's.
 	if m.store != nil && !m.stateRead {
 		if err := m.loadState(); err != nil {
 			return fmt.Errorf("the plugins' settings could not be read: %w", err)
@@ -543,10 +595,11 @@ func (m *Manager) Configure(id string, c Change) error {
 	if !st.Enabled {
 		delete(m.cards, id)
 	}
-	m.due[id] = time.Time{}
+	m.due[id] = time.Time{} // a changed card refreshes on the next round
 	return nil
 }
 
+// input is what a plugin reads on its standard input.
 type input struct {
 	Mode     string            `json:"mode"`
 	Settings map[string]string `json:"settings"`
@@ -554,10 +607,13 @@ type input struct {
 	Alert    any               `json:"alert,omitempty"`
 }
 
+// try is set on a context to run a plugin that is turned off, when the owner tries it.
 type tryKey struct{}
 
+// Trying is ctx for running a plugin once from the dashboard, even while it is turned off.
 func Trying(ctx context.Context) context.Context { return context.WithValue(ctx, tryKey{}, true) }
 
+// run runs a plugin's program in mode. It is killed, with everything it started, after its timeout.
 func (m *Manager) run(ctx context.Context, id, mode string, in input) ([]byte, error) {
 	m.mu.Lock()
 	m.readStateLocked()
@@ -586,6 +642,7 @@ func (m *Manager) run(ctx context.Context, id, mode string, in input) ([]byte, e
 	in.Settings = map[string]string{}
 	env := []string{"PATH=" + cmp.Or(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin"), "LANG=C.UTF-8", "HOME=" + plugin.Dir,
 		"NIGHTJAR_MODE=" + mode, "NIGHTJAR_PLUGIN_DIR=" + plugin.Dir, "NIGHTJAR_ARGUMENT=" + in.Argument}
+	// The alert's main parts are also in the environment, for programs that don't read JSON.
 	if a, ok := in.Alert.(map[string]any); ok {
 		for _, k := range []string{"title", "description", "severity", "category"} {
 			if v, ok := a[k].(string); ok {
@@ -636,6 +693,7 @@ func (m *Manager) run(ctx context.Context, id, mode string, in input) ([]byte, e
 	return out, err
 }
 
+// said is the last thing a failed program wrote, for its error.
 func said(stderr, stdout string) string {
 	if l := lastLine(cmp.Or(strings.TrimSpace(stderr), strings.TrimSpace(stdout))); l != "" {
 		return ": " + l
@@ -652,6 +710,7 @@ func lastLine(s string) string {
 	return l
 }
 
+// capped keeps the first limit bytes written and drops the rest.
 type capped struct {
 	bytes.Buffer
 	limit int
@@ -664,12 +723,15 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// CheckResult is one run of a plugin's check.
 type CheckResult struct {
 	Up        bool     `json:"up"`
 	Detail    string   `json:"detail"`
 	LatencyMS *float64 `json:"latency_ms"`
 }
 
+// RunCheck runs a plugin's check with its argument. The program prints {"up", "detail",
+// "latency_ms"}, or anything and exits 0 when up, non-zero when down.
 func (m *Manager) RunCheck(ctx context.Context, id, argument string) CheckResult {
 	start := m.now()
 	out, err := m.run(ctx, id, Check, input{Argument: argument})
@@ -707,6 +769,7 @@ func (m *Manager) RunCheck(ctx context.Context, id, argument string) CheckResult
 	return r
 }
 
+// said puts what a run came to, rather than what it printed, in its last run.
 func (m *Manager) said(id, what string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -716,6 +779,7 @@ func (m *Manager) said(id, what string) {
 	}
 }
 
+// RunCard runs a plugin's card now and keeps what it shows.
 func (m *Manager) RunCard(ctx context.Context, id string) CardData {
 	p, _ := m.Get(id)
 	out, err := m.run(ctx, id, Card, input{})
@@ -759,6 +823,7 @@ func clip(s string, n int) string {
 	return s
 }
 
+// Cards is every turned-on card's latest, by plugin name.
 func (m *Manager) Cards() []CardData {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -773,6 +838,7 @@ func (m *Manager) Cards() []CardData {
 	return out
 }
 
+// Refresh runs every turned-on card that is due.
 func (m *Manager) Refresh(ctx context.Context) {
 	now := m.now()
 	for _, p := range m.Providing(Card) {
@@ -791,6 +857,7 @@ func (m *Manager) Refresh(ctx context.Context) {
 	}
 }
 
+// Loop refreshes cards until ctx ends.
 func (m *Manager) Loop(ctx context.Context) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -804,6 +871,7 @@ func (m *Manager) Loop(ctx context.Context) {
 	}
 }
 
+// Send hands an alert to a plugin's notify program, which exits 0 once it is delivered.
 func (m *Manager) Send(ctx context.Context, id string, alert any) error {
 	_, err := m.run(ctx, id, Notify, input{Alert: alert})
 	return err

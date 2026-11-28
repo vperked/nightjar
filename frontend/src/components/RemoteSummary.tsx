@@ -6,11 +6,13 @@ import { Section } from './ui';
 
 export const HOST_STATUS: Record<RemoteHost['status'], [string, string]> = { online: ['good', 'Online'], offline: ['crit', 'Offline'], waiting: ['idle', 'Connecting'] };
 
+// HostStatus is a server's state as a mark and a word.
 export function HostStatus({ h }: { h: RemoteHost }) {
   const [tone, word] = HOST_STATUS[h.status];
   return <span className={`state ${tone}`}>{word}</span>;
 }
 
+// RemoteSummary is the overview's card of other servers, one line each; empty without any.
 export function RemoteSummary() {
   const { data } = usePoll(api.hosts, 10000);
   if (!data || data.hosts.length === 0) return null;

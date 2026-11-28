@@ -1,3 +1,5 @@
+/* Settings */
+
 .settings-layout {
   display: grid;
   grid-template-columns: 216px minmax(0, 1fr);
@@ -7,6 +9,8 @@
 .settings-groups {
   min-width: 0;
 }
+
+/* Header: search and the advanced switch */
 
 .set-toolbar {
   gap: 18px;
@@ -54,6 +58,8 @@
   font-size: 13px;
   white-space: nowrap;
 }
+
+/* Sidebar */
 
 .settings-nav {
   position: sticky;
@@ -130,6 +136,8 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Group */
+
 .settings-groups > .set-group {
   margin-top: 16px;
   padding: 0;
@@ -185,12 +193,14 @@
 .set-group-body {
   padding: 4px 22px 6px;
 }
+/* Account and Sections bring their own content; give it the group's padding. */
 .set-group-body > :not(.set-row):first-child {
   margin-top: 14px;
 }
 .set-group-body > :not(.set-row):last-child {
   margin-bottom: 14px;
 }
+/* Setting */
 
 .set-row {
   position: relative;
@@ -327,6 +337,7 @@
   font-size: 12px;
   pointer-events: none;
 }
+/* The browser's spinner arrows would sit under the unit. */
 .set-number input::-webkit-inner-spin-button,
 .set-number input::-webkit-outer-spin-button {
   -webkit-appearance: none;
@@ -387,6 +398,9 @@
   color: var(--ink-3);
 }
 
+/* Save bar */
+
+/* One slim line: what changed, what saving does, and the buttons. */
 .savebar {
   position: fixed;
   left: 50%;
@@ -491,6 +505,7 @@
     gap: 8px 24px;
   }
 }
+/* Tablets and phones: the sidebar becomes a row of chips that scrolls sideways. */
 @media (max-width: 900px) {
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -559,6 +574,7 @@
     margin: 0 -16px;
     padding: 14px 16px;
   }
+  /* Above the phone's tab bar. */
   .savebar {
     bottom: calc(80px + env(safe-area-inset-bottom));
     gap: 10px;
@@ -582,6 +598,7 @@
   }
 }
 
+/* Sections: a grid of switches, saved as soon as one is flipped. */
 .sections-group + .sections-group {
   margin-top: 14px;
 }
@@ -653,6 +670,8 @@
   color: var(--ink-3);
 }
 
+/* Appearance */
+
 .look-row {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
@@ -704,6 +723,7 @@
   border-color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--ink);
 }
+/* Style thumbnails: small panels drawn the way each style draws them. */
 .look-thumb {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -765,6 +785,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Two-factor, activity and backup */
 
 .twofa {
   display: grid;

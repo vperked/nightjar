@@ -1,6 +1,9 @@
+/* Network */
+
 .readout-link:hover {
   color: var(--ink);
 }
+/* Meter: download and upload side by side, chart below. */
 .net-live {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -61,6 +64,7 @@
   border-radius: 999px;
   transition: width 0.4s ease-out;
 }
+/* A live bar fills the whole bar, slid left to its value (see fill in Network.tsx). */
 .net-link-bar > span.net-fill,
 .net-bar > span.net-fill {
   inset: 0;
@@ -101,6 +105,7 @@
   height: 4px;
   margin: 4px 0 0 auto;
 }
+/* Interface cards */
 .ifaces {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -147,6 +152,7 @@
   font-size: 12px;
   color: var(--ink-3);
 }
+/* Fixed columns, so a growing rate never shifts the other or wraps the card. */
 .iface-rates {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -195,6 +201,7 @@
     font-size: 26px;
   }
 }
+/* Phone: one line per figure. */
 @media (max-width: 560px) {
   .net-stats {
     display: grid;
@@ -220,6 +227,8 @@
   gap: 12px;
 }
 
+/* Attack watch. The calm sentence sits right under the heading, so the note's own padding is
+   avoided. */
 .attack-calm {
   margin: 0;
   padding: 0;
@@ -268,6 +277,7 @@
 .attack-sources {
   margin-top: 4px;
 }
+/* Attack and blocked sources */
 .attack-list-head {
   color: var(--ink-3);
   font-size: 12px;
@@ -346,6 +356,7 @@
   margin-top: 6px;
 }
 
+/* Defense */
 .attack-defense {
   display: grid;
   gap: 8px;
@@ -379,6 +390,7 @@
   padding: 4px 8px;
   font-size: 12.5px;
 }
+/* The confirm-before-disabling ask replaces the button at the end of the row. */
 .attack-defense-head .confirm {
   margin-left: auto;
   flex-wrap: wrap;
@@ -400,6 +412,7 @@
   display: grid;
   gap: 2px;
 }
+/* Phone: numbers go under the address. */
 @media (max-width: 560px) {
   .attack-row {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -434,6 +447,7 @@
   line-height: 1.45;
 }
 
+/* Firewall: rules, the add form and open ports */
 .fw {
   display: grid;
   gap: 14px;
@@ -441,6 +455,7 @@
 .fw .note {
   margin: 0;
 }
+/* Rule action pill; --tone also colours the accent bar and hit bar. */
 .fw-is-allow,
 .fw-action.allow,
 .fw-drop-dot.allow {
@@ -478,6 +493,7 @@
   width: 13px;
   height: 13px;
 }
+/* Quiet chip for ports, rates and dropped-packet ports */
 .fw-tag {
   display: inline-block;
   padding: 1px 7px;
@@ -489,6 +505,7 @@
   line-height: 1.5;
   white-space: nowrap;
 }
+/* Rule form */
 .fw-new {
   margin-left: auto;
 }
@@ -618,6 +635,7 @@
 .fw-help {
   margin: 0;
 }
+/* The form fits its section: stacked in a server page column or on a phone. */
 .fw {
   container-type: inline-size;
 }
@@ -638,6 +656,7 @@
     flex: 1;
   }
 }
+/* Rule list, in checked order */
 .fw-rule-list {
   display: grid;
   gap: 6px;
@@ -736,6 +755,7 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+/* Hit bar against the busiest rule shown, then the count */
 .fw-rule-hits {
   display: flex;
   align-items: center;
@@ -769,6 +789,7 @@
   padding: 3px 8px;
   font-size: 12.5px;
 }
+/* Row buttons stay quiet until hovered with a pointer; always visible on touch. */
 @media (hover: hover) {
   .fw-rule:hover {
     border-color: var(--rule-strong);
@@ -785,6 +806,7 @@
     color: var(--crit);
   }
 }
+/* Phone: buttons go under the rule text. */
 @container (max-width: 560px) {
   .fw-rule,
   .fw-rule:has(.fw-move) {
@@ -820,6 +842,7 @@
     flex-basis: 64px;
   }
 }
+/* Open port tiles */
 .fw-ports ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(190px, 42%), 1fr));
@@ -847,6 +870,7 @@
 .fw-port.closed {
   --dot: var(--crit-mark);
 }
+/* Shut for everyone but addresses a rule lets in ahead of the block. */
 .fw-port.some {
   --dot: var(--warn-mark);
 }
@@ -905,6 +929,7 @@
   padding: 2px 7px;
   font-size: 12px;
 }
+/* Locked port mark */
 .fw-port-lock {
   display: inline-flex;
   align-items: center;
@@ -918,6 +943,7 @@
   color: var(--crit);
   font-weight: 500;
 }
+/* Locked ports */
 .fw-locks {
   display: grid;
   gap: 6px;
@@ -979,6 +1005,7 @@
     grid-row: 2;
   }
 }
+/* Default policy for traffic no rule decides */
 .fw-default {
   display: grid;
   gap: 10px;
@@ -1008,11 +1035,15 @@
   color: var(--ink);
   font-size: 14px;
 }
+/* Chosen: soft tint and filled dot. --pick is the colour (ink by default, the action's on the rule
+   form). */
 .fw-choice {
   --pick: var(--ink-2);
+  /* --card is the card background, which shows through the dot's gap. */
   --card: var(--bg-sunk);
   background: var(--card);
 }
+/* Radio dot as in forms.css: a ring filled from the middle. */
 .fw-choice strong::before {
   content: '';
   flex: none;
@@ -1101,6 +1132,7 @@
   justify-content: space-between;
   gap: 8px 12px;
 }
+/* Drops */
 .fw-top ul,
 .fw-drops {
   display: grid;
@@ -1108,6 +1140,7 @@
   padding: 0;
   list-style: none;
 }
+/* Top dropped sources */
 .fw-top li {
   display: grid;
   grid-template-columns: minmax(110px, 180px) minmax(40px, 1fr) auto minmax(4.5em, auto);
@@ -1159,6 +1192,7 @@
     margin-top: -2px;
   }
 }
+/* Latest drops */
 .fw-drops li {
   display: grid;
   grid-template-columns: 5.5em auto minmax(0, 1fr);
@@ -1216,6 +1250,7 @@
   font-size: 13.5px;
   color: var(--ink-2);
 }
+/* Firewall summary above its sections */
 .fw-glance {
   margin: 4px 0 20px;
 }
@@ -1232,6 +1267,7 @@
 .fw-glance-warn .readout-value {
   color: var(--warn);
 }
+/* Block SSH panel; long fingerprints may break anywhere on a phone. */
 .fw-new {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1249,6 +1285,7 @@
 .fw-ssh-state .confirm {
   padding-left: 2px;
 }
+/* Phone: the state takes its own line, the buttons share the next. */
 @container (max-width: 560px) {
   .fw-new {
     flex: 1 1 100%;
@@ -1277,6 +1314,7 @@
   gap: 8px;
   min-width: 0;
 }
+/* Wrapped key lines: the dot sits on the first line, since a drawn dot has no text baseline. */
 .fw-ssh-key {
   align-items: flex-start;
 }
@@ -1295,6 +1333,7 @@
   resize: vertical;
 }
 
+/* Secure preset rule list */
 .fw-secure ul {
   gap: 6px;
   padding-left: 16px;

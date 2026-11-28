@@ -5,6 +5,9 @@ import { SettingsGroup } from './SettingsGroup';
 import { Working } from './Skeleton';
 import { useToast } from './Toasts';
 
+// Backup and restore of Nightjar's own configuration.
+
+// readText reads a file, falling back to FileReader where File.text is missing.
 function readText(f: File): Promise<string> {
   if (typeof f.text === 'function') return f.text();
   return new Promise((resolve, reject) => {
@@ -56,6 +59,7 @@ export function BackupPanel() {
         body: `${plural(r.restored.checks ?? 0, 'check')}, ${plural(r.restored.settings ?? 0, 'setting')} and ${plural(r.restored.parts ?? 0, 'other part')}.${r.restarting ? ' Nightjar is restarting to put them in force.' : ''}`,
       });
       setPending(undefined);
+      // Wait for the monitor to come back, then reload to show the restored setup.
       if (r.restarting) {
         setRestarting(true);
         await waitForRestart();

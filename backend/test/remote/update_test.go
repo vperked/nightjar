@@ -34,7 +34,7 @@ func TestAgentsAreKeptOnTheDashboardsBuild(t *testing.T) {
 			posts++
 			got, _ = io.ReadAll(r.Body)
 			gotHash = r.Header.Get(agent.BuildHeader)
-			build = gotHash
+			build = gotHash // it restarts on the new build
 			w.Write([]byte("updated; restarting\n"))
 			return
 		}

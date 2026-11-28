@@ -74,6 +74,8 @@ func TestPluginsAPI(t *testing.T) {
 	}
 }
 
+// Finding a plugin that delivers alerts restarts Nightjar to set up its channel; the answer says so,
+// for the dashboard to wait for it.
 func TestRescanSaysWhenItRestarts(t *testing.T) {
 	m := newManaged(t)
 	root := t.TempDir()

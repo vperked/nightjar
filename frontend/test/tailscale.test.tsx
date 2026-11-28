@@ -20,6 +20,7 @@ const node = (id: string, name: string, extra = {}) => ({ id, name, ips: ['100.6
 
 let made = 0;
 
+// A machine on a tailnet whose target changes it as the API would, and notes each call.
 function target(start: Partial<TailscaleState> = {}) {
   let st: TailscaleState = {
     installed: true,
@@ -36,6 +37,7 @@ function target(start: Partial<TailscaleState> = {}) {
   };
   const calls: string[] = [];
   const t: TailscaleTarget = {
+    // A key of its own, so no test starts from another's state remembered for the visit.
     key: `test-${++made}`,
     name: 'this machine',
     load: async () => st,

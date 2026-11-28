@@ -15,6 +15,7 @@ var (
 	ErrExists   = errors.New("a check with that name already exists")
 )
 
+// RunSoon schedules a check to run on the next cycle.
 func (m *Monitor) RunSoon(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -23,6 +24,7 @@ func (m *Monitor) RunSoon(name string) {
 	}
 }
 
+// Specs returns every check's definition, in display order.
 func (m *Monitor) Specs() []Spec {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -33,6 +35,7 @@ func (m *Monitor) Specs() []Spec {
 	return out
 }
 
+// SpecOf is the named check's definition, and whether there is one.
 func (m *Monitor) SpecOf(name string) (Spec, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -42,6 +45,8 @@ func (m *Monitor) SpecOf(name string) (Spec, bool) {
 	return Spec{}, false
 }
 
+// Save adds a check (oldName "") or replaces oldName, renaming it if spec.Name differs. It is
+// stored before use. A changed target or type resets the check's status; it runs next cycle.
 func (m *Monitor) Save(oldName string, spec Spec) error {
 	if m.store == nil {
 		return storage.ErrUnavailable
@@ -70,6 +75,8 @@ func (m *Monitor) Save(oldName string, spec Spec) error {
 	}
 	st := m.states[oldName]
 	if st.Spec.Type != spec.Type || st.Spec.Target != spec.Target {
+		// A run in progress checked the old target: it keeps running so the new one doesn't start
+		// beside it, and its result is dropped. runNow then starts the new one.
 		*st = State{Spec: spec, Status: StatusUnknown, history: st.history, slots: st.slots, running: st.running, stale: st.running}
 	}
 	st.Spec, st.runNow = spec, true
@@ -78,16 +85,18 @@ func (m *Monitor) Save(oldName string, spec Spec) error {
 		m.states[spec.Name] = st
 		m.order[slices.Index(m.order, oldName)] = spec.Name
 		if st.running {
+			// Its result will come under the old name.
 			if m.renamed == nil {
 				m.renamed = map[string]string{}
 			}
+			// Renamed again before it reported: the result still comes under the first name.
 			chained := false
 			for from, to := range m.renamed {
 				if to == oldName {
 					m.renamed[from], chained = spec.Name, true
 				}
 				if m.renamed[from] == from {
-					delete(m.renamed, from)
+					delete(m.renamed, from) // renamed back
 				}
 			}
 			if !chained {
@@ -98,6 +107,7 @@ func (m *Monitor) Save(oldName string, spec Spec) error {
 	return nil
 }
 
+// Delete removes a check and its history.
 func (m *Monitor) Delete(name string) error {
 	if m.store == nil {
 		return storage.ErrUnavailable
@@ -115,6 +125,8 @@ func (m *Monitor) Delete(name string) error {
 	return nil
 }
 
+// Stored returns the checks saved in store. While it has none, checks in importFile (the legacy
+// services.json) are imported once.
 func Stored(store *storage.Store, importFile string, warn func(string)) []Spec {
 	var specs []Spec
 	for _, data := range store.Monitors() {

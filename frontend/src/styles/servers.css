@@ -1,3 +1,5 @@
+/* Servers: other machines watched through agents, the add-server sheet and a server page */
+
 .host-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -147,6 +149,8 @@
   color: var(--ink-2);
 }
 
+/* Adding a server */
+
 .add-steps {
   display: grid;
   gap: 16px;
@@ -234,6 +238,7 @@
   width: 100%;
 }
 
+/* Two cards to choose how to watch it. */
 .add-how {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -279,6 +284,8 @@
 .host-metrics.check {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
+
+/* One server */
 
 .host-net {
   display: flex;
@@ -335,6 +342,7 @@
   }
 }
 
+/* SSH login Nightjar keeps for a server */
 .ssh-new-key {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -459,6 +467,7 @@
   cursor: default;
 }
 
+/* How the key gets onto the server */
 .ssh-place {
   display: grid;
   gap: 8px;
@@ -479,11 +488,13 @@
 .ssh-place .form-help {
   margin: 0;
 }
+/* Server host key, to compare on the server before the password goes to it. */
 .ssh-host-key p {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
+/* Whether the saved login works, from its last use. */
 .ssh-status {
   --tone: var(--ink-3);
   display: grid;
@@ -560,6 +571,7 @@
   }
 }
 
+/* Selecting servers to act on together */
 .page-actions {
   display: flex;
   flex-wrap: wrap;
@@ -597,6 +609,7 @@ main.choosing-servers {
   margin-top: 12px;
 }
 
+/* Outcome of the last bulk action per server */
 .bulk-results {
   margin-bottom: 16px;
 }
@@ -675,6 +688,7 @@ main.choosing-servers {
 .host-select + .min0 {
   flex: 1;
 }
+/* Phone: actions wrap under the count rather than scroll out of sight. */
 @media (max-width: 640px) {
   .bulk-bar.servers-bar {
     left: 12px;
@@ -702,12 +716,16 @@ main.choosing-servers {
   }
 }
 
+/* A server's page */
+
+/* Shortcuts beside Mute: firewall, and down to managing it. */
 .server-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
+/* Per-core figures under each bar, spread like the bars. */
 .core-figures {
   display: flex;
   gap: 4px;
@@ -721,6 +739,7 @@ main.choosing-servers {
   min-width: 0;
   text-align: center;
 }
+/* Managing the server: how it is reached, and logging in, side by side. */
 .server-manage {
   margin-top: 34px;
   padding-top: 18px;
@@ -751,6 +770,7 @@ main.choosing-servers {
   }
 }
 
+/* Bulk firewall: choice cards, then a rule's fields in one row (wrapping on a phone). */
 .bulk-firewall {
   display: grid;
   gap: 12px;
@@ -779,6 +799,7 @@ main.choosing-servers {
   flex: 1 1 140px;
   min-width: 0;
 }
+/* The two menus take the width of their words; address and port share the rest. */
 .bulk-fw-rule > select.field {
   flex: 0 0 auto;
   width: auto;

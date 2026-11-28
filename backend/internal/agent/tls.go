@@ -13,16 +13,21 @@ import (
 	"time"
 )
 
+// The HTTPS key is derived from the token, so the dashboard, which has the same token, can pin the
+// one key the real agent presents. No files need copying or writing.
+
 const keyInfo = "nightjar-agent tls key v1"
 
+// identity is the agent's key for token.
 func identity(token string) ed25519.PrivateKey {
 	seed, err := hkdf.Key(sha256.New, []byte(token), nil, keyInfo, ed25519.SeedSize)
 	if err != nil {
-		panic(err)
+		panic(err) // only for an impossible key length
 	}
 	return ed25519.NewKeyFromSeed(seed)
 }
 
+// Certificate returns the agent's self-signed certificate for token.
 func Certificate(token string) (tls.Certificate, error) {
 	key := identity(token)
 	tmpl := &x509.Certificate{
@@ -40,12 +45,15 @@ func Certificate(token string) (tls.Certificate, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }
 
+// ErrWrongKey means something answered over HTTPS without the key the token yields.
 var ErrWrongKey = errors.New("its certificate does not belong to an agent with this token")
 
+// ClientTLS is the dashboard's side: it accepts only the agent whose key derives from token.
 func ClientTLS(token string) *tls.Config {
 	want := identity(token).Public().(ed25519.PublicKey)
 	return &tls.Config{
-		MinVersion:         tls.VersionTLS13,
+		MinVersion: tls.VersionTLS13,
+		// Chain verification needs a CA; the pinned key check replaces it.
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {

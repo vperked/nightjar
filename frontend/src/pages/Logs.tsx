@@ -10,7 +10,11 @@ import { Seg } from '../components/ui';
 import { formatDuration } from '../format';
 import { useArrivals } from '../hooks/useArrivals';
 
+// The monitor's own log, live: what it checked, what it changed, and what went wrong.
+
 type Show = 'all' | 'info' | 'warn' | 'error';
+// MAX is how many lines the monitor keeps (logx.RecentSize), and so how many are requested; without
+// a limit it sends only its newest 500.
 const MAX = 3000;
 
 const LEVEL_WORD: Record<LogLevel, string> = { debug: 'debug', info: 'info', warn: 'warn', error: 'error' };
@@ -20,6 +24,7 @@ const clock = (ms: number) => {
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 };
 
+// asText is one entry as a plain log line, for copying and downloading.
 const asText = (e: LogEntry) =>
   [
     new Date(e.time).toISOString(),
@@ -29,6 +34,7 @@ const asText = (e: LogEntry) =>
     ...(e.attrs ?? []).map((a) => `${a.key}=${/\s/.test(a.value) ? JSON.stringify(a.value) : a.value}`),
   ].join(' ');
 
+// hit marks every place text contains needle (any case), for a narrowed search.
 function hit(text: string, needle: string) {
   if (!needle) return text;
   const lower = text.toLowerCase();
@@ -49,6 +55,7 @@ function hit(text: string, needle: string) {
   return out;
 }
 
+// GAP is the quiet spell between two lines that gets a divider saying how long it was.
 const GAP = 10 * 60 * 1000;
 
 function LogLine({
@@ -68,6 +75,7 @@ function LogLine({
   focused: boolean;
   onPick: () => void;
 }) {
+  // A click picks the line for its actions, but not one that ends selecting text to copy.
   const click = () => {
     if (window.getSelection?.()?.toString()) return;
     onPick();
@@ -106,7 +114,9 @@ export function LogsPage() {
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const [scrolledUp, setScrolledUp] = useState(false);
+  // The newest line in view when scrolled up; anything after it is new.
   const [readTo, setReadTo] = useState(0);
+  // The line picked for its actions, and one to bring into view once the log has loaded.
   const [picked, setPicked] = useState<number>();
   const [focus, setFocus] = useState<number>();
   const notify = useToast();
@@ -118,6 +128,8 @@ export function LogsPage() {
 
   const filters = useMemo(() => ({ level: show === 'all' ? '' : show, component, q: search }), [show, component, search]);
 
+  // A filter change reloads the tail; after that only newer entries are requested. Polling is a
+  // separate effect so toggling Follow keeps the lines, scroll position and picked line.
   const poll = useRef<() => void>();
   useEffect(() => {
     let live = true;
@@ -138,6 +150,7 @@ export function LogsPage() {
           if (first || !old) return fresh;
           const last = old.at(-1)?.seq ?? 0;
           const added = fresh.filter((e) => e.seq > last);
+          // A poll with nothing new keeps the same list so nothing watching it re-runs.
           return added.length ? [...old, ...added].slice(-MAX) : old;
         });
         latest.current = Math.max(latest.current, r.latest);
@@ -155,15 +168,19 @@ export function LogsPage() {
   }, [filters]);
   useEffect(() => {
     if (!follow) return;
+    // Turning Follow back on catches up at once (a load in progress is not repeated).
     poll.current?.();
     const id = setInterval(() => document.visibilityState !== 'hidden' && poll.current?.(), 2000);
     return () => clearInterval(id);
   }, [follow]);
 
+  // While following, stay pinned to the newest line unless scrolled up.
   useLayoutEffect(() => {
     const el = box.current;
     if (el && follow && atBottom.current && focus === undefined) el.scrollTop = el.scrollHeight;
   }, [entries, follow, focus]);
+  // A line requested in context is centred once when the unfiltered log has loaded; later arrivals
+  // must not pull the view back.
   const centered = useRef<number>();
   const focusTimer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(focusTimer.current), []);
@@ -177,6 +194,7 @@ export function LogsPage() {
     if (!el) return;
     const line = el.querySelector<HTMLElement>(`[data-seq="${focus}"]`);
     if (!line) {
+      // It has aged out of what the monitor keeps: say so and keep following.
       setFocus(undefined);
       notify({ tone: 'info', title: 'That line is no longer in the log', body: `The monitor keeps only its last ${MAX.toLocaleString()} entries.` });
       return;
@@ -185,8 +203,10 @@ export function LogsPage() {
     atBottom.current = false;
     setScrolledUp(true);
     setReadTo(entries.at(-1)?.seq ?? 0);
+    // Only the log scrolls; the page stays put.
     const at = line.getBoundingClientRect().top - el.getBoundingClientRect().top;
     el.scrollTop += at - el.clientHeight / 2 + line.offsetHeight / 2;
+    // The highlight fades on its own; kept in a ref so a later render can't cancel it.
     clearTimeout(focusTimer.current);
     focusTimer.current = setTimeout(() => setFocus(undefined), 2400);
   }, [focus, entries, notify]);
@@ -214,11 +234,13 @@ export function LogsPage() {
       notify({ tone: 'error', title: 'Could not copy', body: 'The browser did not allow it. Select the line and copy it instead.' });
     }
   };
+  // inContext drops every filter and centres the line among those around it.
   const inContext = (e: LogEntry) => {
     setQuery('');
     setSearch('');
     setShow('all');
     setComponent('');
+    // The filtered lines go at once, so the line is looked for only among the unfiltered ones.
     setEntries(undefined);
     setPicked(e.seq);
     setFocus(e.seq);
@@ -229,6 +251,7 @@ export function LogsPage() {
     for (const e of entries ?? []) if (e.level === 'warn' || e.level === 'error') c[e.level]++;
     return c;
   }, [entries]);
+  // Dates appear only when the view spans more than one day; new lines slide in.
   const arrived = useArrivals(
     (entries ?? []).map((e) => ({ key: String(e.seq), at: e.seq })),
     entries ? JSON.stringify(filters) : '',

@@ -7,15 +7,21 @@ import { useNow } from '../hooks/useNow';
 import type { FirewallTarget, SSHTarget } from './Firewall';
 import { useToast, type ToastInput } from './Toasts';
 
+// Block SSH panel: allow one address through the firewall, or add a key and optionally disable
+// password logins, which revert after two minutes unless kept.
+
+// SSHAccessState is a machine's SSH login state as last read.
 export interface SSHAccessState {
   target?: SSHTarget;
   access?: SSHAccess;
+  // failed is why the logins couldn't be read; the state is then hidden.
   failed: string;
   busy: boolean;
   set: (a: SSHAccess) => void;
   act: (change: (s: SSHTarget) => Promise<SSHAccess>, ok: ToastInput) => Promise<boolean>;
 }
 
+// tidy fills in lists an answer may omit (Go sends null for empty ones) and notes clock skew.
 const tidy = (a: SSHAccess): SSHAccess => ({ ...a, ports: a.ports ?? [], users: a.users ?? [], skew: a.now ? a.now - Date.now() / 1000 : 0 });
 
 export function useSSHAccess(target: SSHTarget | undefined, name: string): SSHAccessState {
@@ -23,6 +29,7 @@ export function useSSHAccess(target: SSHTarget | undefined, name: string): SSHAc
   const [access, setAccess] = useState<SSHAccess>();
   const [failed, setFailed] = useState('');
   const [busy, setBusy] = useState(false);
+  // seq discards reads that started before the latest change.
   const seq = useRef(0);
 
   const reload = useCallback(() => {
@@ -45,6 +52,7 @@ export function useSSHAccess(target: SSHTarget | undefined, name: string): SSHAc
     setFailed('');
     reload();
   }, [reload]);
+  // Re-read once keys-only reverts on its own.
   useEffect(() => {
     if (!access?.pending) return;
     const t = window.setTimeout(reload, Math.max(0, (access.pending.until - (access.skew ?? 0)) * 1000 - Date.now()) + 1500);
@@ -73,12 +81,15 @@ export function useSSHAccess(target: SSHTarget | undefined, name: string): SSHAc
   return { target, access: target ? access : undefined, failed, busy, set, act };
 }
 
+// sshPorts are the SSH listen ports: from sshd, else the firewall's open SSH ports, else 22.
 function sshPorts(access: SSHAccess | undefined, st: FirewallStatus): number[] {
   if (access?.ports.length) return access.ports;
   const open = (st.open ?? []).filter((o) => o.what === 'SSH').map((o) => o.port);
   return open.length ? [...new Set(open)] : [22];
 }
 
+// SSHState summarises how the machine takes SSH logins; it can re-enable passwords after
+// confirming.
 export function SSHState({ ssh, name }: { ssh: SSHAccessState; name: string }) {
   const canEdit = useCanEdit();
   const [confirming, setConfirming] = useState(false);
@@ -116,6 +127,7 @@ export function SSHState({ ssh, name }: { ssh: SSHAccessState; name: string }) {
   );
 }
 
+// SSHPending counts down while keys-only waits to be kept.
 export function SSHPending({ ssh, name }: { ssh: SSHAccessState; name: string }) {
   const canEdit = useCanEdit();
   const now = useNow(1000);
@@ -141,9 +153,11 @@ export function SSHPending({ ssh, name }: { ssh: SSHAccessState; name: string })
   );
 }
 
+// Private keys are refused before leaving the browser.
 const PRIVATE = /-----BEGIN [A-Z ]*PRIVATE KEY-----|PuTTY-User-Key-File|^b3BlbnNzaC1rZXktdjE/m;
 const PUBLIC = /^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp\d+|sk-[\w@.-]+)\s+[A-Za-z0-9+/=]{20,}(\s.*)?$/;
 
+// pastedGap returns what is wrong with a pasted key, or '' if it looks public.
 function pastedGap(text: string): string {
   const key = text.trim();
   if (!key) return 'Paste the public key: one line starting ssh-ed25519, ssh-rsa or ecdsa-sha2-….';
@@ -153,6 +167,7 @@ function pastedGap(text: string): string {
   return '';
 }
 
+// BlockSSH allows an address through the firewall or adds a key, optionally enforcing keys only.
 export function BlockSSH({
   target,
   st,
@@ -172,11 +187,14 @@ export function BlockSSH({
   const [mode, setMode] = useState<'' | 'address' | 'key'>('');
   const [source, setSource] = useState('');
   const [error, setError] = useState('');
+  // allowedOnly is the address whose allow went in when the following block was refused.
   const [allowedOnly, setAllowedOnly] = useState('');
   const [keys, setKeys] = useState<SSHKey[]>();
+  // chose is the key picked by hand (path or 'paste'); otherwise one of Nightjar's keys is used.
   const [chose, setPick] = useState('');
   const [pasted, setPasted] = useState('');
   const [user, setUser] = useState('');
+  // asking is the account a key was just added to, while "Only allow keys?" is pending.
   const [asking, setAsking] = useState('');
   const [working, setWorking] = useState(false);
 
@@ -203,6 +221,7 @@ export function BlockSSH({
   const pick = chose || (keys ? (keys.find((k) => !account?.fingerprints?.includes(k.fingerprint)) ?? keys[0])?.path || 'paste' : '');
   const chosen = keys?.find((k) => k.path === pick);
   const keyText = pick === 'paste' ? pasted.trim() : (chosen?.public ?? '');
+  // cannot is why the key path can't be used on this machine.
   const cannot = !target.ssh ? `SSH logins can't be managed on ${target.name} from here.` : ssh.failed || ssh.access?.problem || '';
   const privatePasted = pick === 'paste' && PRIVATE.test(pasted);
 
@@ -228,6 +247,7 @@ export function BlockSSH({
     setAllowedOnly('');
     setWorking(true);
     if (mode === 'address') {
+      // Don't add a duplicate allow (e.g. on retry after the block was refused).
       const has = st.rules.some((r) => r.action === 'allow' && !r.paused && r.direction !== 'out' && r.source === src && r.port === port && r.proto === 'tcp');
       try {
         if (!has) await addRule({ action: 'allow', source: src, port, proto: 'tcp', note: 'SSH' });
@@ -236,6 +256,9 @@ export function BlockSSH({
         setWorking(false);
         return;
       }
+      // The block goes after the allow. The firewall refuses it if it would cut off the dashboard
+      // or
+      // an open SSH login; the allow then stays.
       try {
         await addRule({ action: 'block', port, proto: 'tcp', note: `SSH for everyone but ${who}` });
       } catch (err) {

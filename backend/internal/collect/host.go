@@ -1,3 +1,4 @@
+// Package collect reads host metrics: CPU, memory, disks, network, GPU, sensors, system, processes.
 package collect
 
 import (
@@ -23,21 +24,25 @@ import (
 
 var diskLog = logx.Component("Disk")
 
+// CPUFreq is in MHz.
 type CPUFreq struct {
 	Current float64 `json:"current"`
 	Min     float64 `json:"min"`
 	Max     float64 `json:"max"`
 }
 
+// PerCore returns per-core usage since the previous call (the first call returns zeros).
 func PerCore() ([]float64, error) {
 	return cpu.Percent(0, true)
 }
 
+// Freq returns current, min and max frequency of the first CPU.
 func Freq() CPUFreq {
 	var f CPUFreq
 	f.Current = khzFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
 	f.Max = khzFile("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
 	f.Min = khzFile("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq")
+	// Without cpufreq, the rated speed /proc/cpuinfo gives; parsing it costs more than the rest.
 	if f.Max == 0 {
 		if infos, err := cpu.Info(); err == nil && len(infos) > 0 {
 			f.Max = infos[0].Mhz
@@ -49,6 +54,7 @@ func Freq() CPUFreq {
 	return f
 }
 
+// khzFile reads a cpufreq file's kHz as MHz, 0 when it cannot be read.
 func khzFile(path string) float64 {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -61,6 +67,7 @@ func khzFile(path string) float64 {
 	return khz / 1000
 }
 
+// LoadAverage returns the 1, 5 and 15 minute load, or nil where unsupported.
 func LoadAverage() []float64 {
 	avg, err := load.Avg()
 	if err != nil {
@@ -69,6 +76,7 @@ func LoadAverage() []float64 {
 	return []float64{avg.Load1, avg.Load5, avg.Load15}
 }
 
+// CPUCount is the logical CPU count, at least 1.
 func CPUCount() int {
 	if n, err := cpu.Counts(true); err == nil && n > 0 {
 		return n
@@ -76,6 +84,7 @@ func CPUCount() int {
 	return max(1, runtime.NumCPU())
 }
 
+// Memory is virtual memory or swap, in bytes.
 type Memory struct {
 	Total     uint64  `json:"total"`
 	Used      uint64  `json:"used"`
@@ -100,6 +109,7 @@ func Swap() (Memory, error) {
 	return Memory{Total: s.Total, Used: s.Used, Free: s.Free, Percent: s.UsedPercent}, nil
 }
 
+// Partition is one mounted filesystem.
 type Partition struct {
 	Device     string  `json:"device"`
 	Mountpoint string  `json:"mountpoint"`
@@ -119,6 +129,7 @@ var excludedFstypes = map[string]bool{
 	"overlay": true, "rpc_pipefs": true, "systemd-1": true,
 }
 
+// ShouldMonitor filters snap mounts, loop devices, read-only and pseudo filesystems, tiny volumes.
 func (p Partition) ShouldMonitor() bool {
 	opts := strings.Split(strings.ToLower(p.Opts), ",")
 	readOnly := false
@@ -141,6 +152,8 @@ func (p Partition) ShouldMonitor() bool {
 	return !(p.Total > 0 && p.Total < 100*1024*1024)
 }
 
+// filesystemKey names the filesystem behind a mount: its block device (shared by btrfs subvolumes
+// and bind mounts), else the mount point for tmpfs and network shares.
 func filesystemKey(p disk.PartitionStat) string {
 	if strings.HasPrefix(p.Device, "/dev/") {
 		return p.Device
@@ -148,6 +161,8 @@ func filesystemKey(p disk.PartitionStat) string {
 	return p.Mountpoint
 }
 
+// Partitions lists mounted filesystems with usage, optionally only the monitorable ones. A
+// filesystem mounted twice is listed once, at its first mount.
 func Partitions(onlyMonitorable bool) []Partition {
 	parts, err := disk.Partitions(false)
 	if err != nil {
@@ -178,15 +193,20 @@ func Partitions(onlyMonitorable bool) []Partition {
 	return out
 }
 
+// usageTimeout is how long one filesystem may take to say how full it is.
 const usageTimeout = 5 * time.Second
 
 var (
 	stuckMu sync.Mutex
-	stuck   = map[string]bool{}
+	// stuck are mounts whose last usage read has not come back: a hung NFS server or fuse mount.
+	// They are left out, and not asked again, until it does.
+	stuck = map[string]bool{}
 
 	errStuck = errors.New("the filesystem did not answer")
 )
 
+// usageOf reads one filesystem's usage within usageTimeout so a hung mount doesn't lose the whole
+// cycle.
 func usageOf(mount string) (*disk.UsageStat, error) {
 	stuckMu.Lock()
 	if stuck[mount] {
@@ -225,6 +245,7 @@ func usageOf(mount string) (*disk.UsageStat, error) {
 	}
 }
 
+// DiskTotal sums usage across partitions.
 type DiskTotal struct {
 	Total      uint64  `json:"total"`
 	Used       uint64  `json:"used"`
@@ -246,6 +267,7 @@ func TotalDisk(parts []Partition) DiskTotal {
 	return t
 }
 
+// DiskUsage returns usage for the filesystem holding path.
 func DiskUsage(path string) (Partition, error) {
 	u, err := disk.Usage(path)
 	if err != nil {
@@ -254,6 +276,7 @@ func DiskUsage(path string) (Partition, error) {
 	return Partition{Mountpoint: path, Total: u.Total, Used: u.Used, Free: u.Free, Percent: u.UsedPercent}, nil
 }
 
+// IO is cumulative disk or network byte counters.
 type IO struct {
 	ReadBytes  uint64 `json:"read_bytes"`
 	WriteBytes uint64 `json:"write_bytes"`
@@ -261,11 +284,14 @@ type IO struct {
 	BytesRecv  uint64 `json:"bytes_recv"`
 }
 
+// physicalDisk reports a whole hardware disk (sda, nvme0n1, vda), not a partition or a
+// device-mapper, md, loop or zram device, which pass I/O on to a disk and would be counted twice.
 func physicalDisk(name string) bool {
 	_, err := os.Stat(filepath.Join("/sys/block", strings.ReplaceAll(name, "/", "!"), "device"))
 	return err == nil
 }
 
+// DiskIO sums the physical disks' counters (every device's where none can be told apart).
 func DiskIO() (IO, error) {
 	counters, err := diskCounters()
 	if err != nil {
@@ -288,6 +314,9 @@ func DiskIO() (IO, error) {
 	return all, nil
 }
 
+// diskCounters returns each block device's bytes read and written, reading /proc/diskstats directly
+// to avoid gopsutil's costly udev lookups. Devices with all-zero counters are omitted, as gopsutil
+// does.
 func diskCounters() (map[string]IO, error) {
 	out := map[string]IO{}
 	if runtime.GOOS != "linux" {
@@ -302,6 +331,8 @@ func diskCounters() (map[string]IO, error) {
 		return nil, err
 	}
 	for line := range strings.Lines(string(data)) {
+		// major minor name, then reads, merged reads, sectors read, read time, writes, merged
+		// writes, sectors written, write time, in progress, I/O time, weighted I/O time.
 		f := strings.Fields(line)
 		if len(f) < 14 {
 			continue
@@ -321,11 +352,14 @@ func diskCounters() (map[string]IO, error) {
 	return out, nil
 }
 
+// physicalInterface reports an interface with hardware behind it, not loopback, a bridge, veth,
+// VLAN or tunnel, which repeat traffic or carry none off the machine.
 func physicalInterface(name string) bool {
 	_, err := os.Stat(filepath.Join("/sys/class/net", name, "device"))
 	return err == nil
 }
 
+// defaultRouteInterface is the interface of the IPv4 default route.
 func defaultRouteInterface() string {
 	data, err := os.ReadFile("/proc/net/route")
 	if err != nil {
@@ -339,6 +373,8 @@ func defaultRouteInterface() string {
 	return ""
 }
 
+// NetworkIO is the host's traffic: the physical interfaces' counters, else the default route's
+// interface (containers, some VMs), else every interface but loopback.
 func NetworkIO() (IO, error) {
 	counters, err := net.IOCounters(true)
 	if err != nil || len(counters) == 0 {
@@ -373,11 +409,13 @@ func NetworkIO() (IO, error) {
 	return rest, nil
 }
 
+// Bandwidth is the current transfer rate.
 type Bandwidth struct {
 	SentPerSec float64 `json:"bytes_sent_per_sec"`
 	RecvPerSec float64 `json:"bytes_recv_per_sec"`
 }
 
+// BandwidthMeter computes rates from successive counter reads without blocking.
 type BandwidthMeter struct {
 	mu   sync.Mutex
 	last IO
@@ -385,6 +423,7 @@ type BandwidthMeter struct {
 	rate Bandwidth
 }
 
+// Read returns the rate since the previous read. The first read primes the meter and returns false.
 func (m *BandwidthMeter) Read() (Bandwidth, bool) {
 	io, err := NetworkIO()
 	if err != nil {
@@ -393,6 +432,7 @@ func (m *BandwidthMeter) Read() (Bandwidth, bool) {
 	return m.Add(io)
 }
 
+// Add is Read for counters the caller has just read from NetworkIO.
 func (m *BandwidthMeter) Add(io IO) (Bandwidth, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -419,6 +459,7 @@ func (m *BandwidthMeter) Add(io IO) (Bandwidth, bool) {
 	return m.rate, true
 }
 
+// Interface is one network interface.
 type Interface struct {
 	Name      string   `json:"name"`
 	Addresses []string `json:"addresses"`
@@ -426,6 +467,7 @@ type Interface struct {
 	Speed     int      `json:"speed"`
 }
 
+// Interfaces lists non-loopback interfaces.
 func Interfaces() []Interface {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -453,6 +495,7 @@ func Interfaces() []Interface {
 	return out
 }
 
+// BootTime is when the machine booted, in unix seconds, or 0 when it cannot be read.
 func BootTime() float64 {
 	t, err := host.BootTime()
 	if err != nil {
@@ -461,6 +504,7 @@ func BootTime() float64 {
 	return float64(t)
 }
 
+// UptimeSeconds is how long the machine has been up, or 0 when unreadable; cheaper than SystemInfo.
 func UptimeSeconds() int64 {
 	up, err := host.Uptime()
 	if err != nil {
@@ -469,6 +513,7 @@ func UptimeSeconds() int64 {
 	return int64(up)
 }
 
+// System is host identity and uptime.
 type System struct {
 	Hostname        string `json:"hostname"`
 	Platform        string `json:"platform"`

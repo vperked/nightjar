@@ -7,8 +7,10 @@ import (
 	"nightjar/internal/storage/record"
 )
 
+// ErrUnavailable is returned by writes when the database could not be opened.
 var ErrUnavailable = record.ErrUnavailable
 
+// Settings returns the settings saved from the dashboard, by environment key.
 func (s *Store) Settings() map[string]string {
 	out := map[string]string{}
 	db, unlock := s.lock()
@@ -31,6 +33,8 @@ func (s *Store) Settings() map[string]string {
 	return out
 }
 
+// SaveSettings stores dashboard settings; an empty value removes the key, restoring the
+// environment's value or the default.
 func (s *Store) SaveSettings(values map[string]string) error {
 	return s.tx(func(tx *sql.Tx) error { return saveSettings(tx, values) })
 }
@@ -50,6 +54,8 @@ func saveSettings(tx *sql.Tx, values map[string]string) error {
 	return nil
 }
 
+// Restore saves meta values and settings in one transaction, so a backup is restored whole or not
+// at all.
 func (s *Store) Restore(meta, settings map[string]string) error {
 	return s.tx(func(tx *sql.Tx) error {
 		for k, v := range meta {
@@ -61,6 +67,7 @@ func (s *Store) Restore(meta, settings map[string]string) error {
 	})
 }
 
+// Monitors returns the stored check definitions (JSON) in display order.
 func (s *Store) Monitors() [][]byte {
 	db, unlock := s.lock()
 	defer unlock()
@@ -83,6 +90,8 @@ func (s *Store) Monitors() [][]byte {
 	return out
 }
 
+// SaveMonitor inserts or replaces a check definition. Renaming (oldName != name) keeps its place in
+// the list and moves its history to the new name.
 func (s *Store) SaveMonitor(oldName, name string, spec []byte) error {
 	return s.tx(func(tx *sql.Tx) error {
 		if oldName != "" && oldName != name {
@@ -99,6 +108,7 @@ func (s *Store) SaveMonitor(oldName, name string, spec []byte) error {
 	})
 }
 
+// DeleteMonitor removes a check definition and its history.
 func (s *Store) DeleteMonitor(name string) error {
 	return s.tx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec("DELETE FROM monitors WHERE name = ?", name); err != nil {

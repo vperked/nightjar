@@ -1,3 +1,6 @@
+// Package docker talks to the Docker engine over its socket: lists containers, checks whether one
+// is running and healthy, and restarts it. Many media servers run Plex and the *arr apps in
+// containers, so checks can watch them and repairs restart them.
 package docker
 
 import (
@@ -15,12 +18,13 @@ import (
 	"time"
 )
 
+// Client is safe for concurrent use. A nil Client has no Docker.
 type Client struct {
 	Socket string
 	http   *http.Client
 
 	mu       sync.Mutex
-	restarts map[string][]restart
+	restarts map[string][]restart // per container, its restart counts lately
 }
 
 type restart struct {
@@ -43,8 +47,10 @@ func New(socket string) *Client {
 	}
 }
 
+// ErrUnavailable means Docker cannot be reached.
 var ErrUnavailable = errors.New("docker is not reachable")
 
+// ErrNotFound means there is no container by that name.
 var ErrNotFound = errors.New("no container by that name")
 
 func (c *Client) do(ctx context.Context, method, path string, out any) error {
@@ -84,14 +90,16 @@ func cmpOr(a, b string) string {
 	return b
 }
 
+// Container is one container as the dashboard lists it.
 type Container struct {
 	Name   string `json:"name"`
 	Image  string `json:"image"`
-	State  string `json:"state"`
-	Status string `json:"status"`
+	State  string `json:"state"`  // running, exited, restarting, paused, created, dead
+	Status string `json:"status"` // Docker's words: "Up 3 days (healthy)"
 	Health string `json:"health,omitempty"`
 }
 
+// List returns every container, running or not, by name.
 func (c *Client) List(ctx context.Context) ([]Container, error) {
 	var raw []struct {
 		Names  []string
@@ -123,18 +131,20 @@ func (c *Client) List(ctx context.Context) ([]Container, error) {
 	return out, nil
 }
 
+// State is what inspecting a container reports about its health.
 type State struct {
-	Status       string
+	Status       string // running, exited, restarting, paused, created, dead
 	ExitCode     int
 	Error        string
 	OOMKilled    bool
 	StartedAt    time.Time
 	FinishedAt   time.Time
-	Health       string
-	HealthLog    string
+	Health       string // healthy, unhealthy, starting, or "" without a health check
+	HealthLog    string // the last health check's output
 	RestartCount int
 }
 
+// Inspect reads one container's state.
 func (c *Client) Inspect(ctx context.Context, name string) (State, error) {
 	var raw struct {
 		RestartCount int
@@ -165,15 +175,20 @@ func (c *Client) Inspect(ctx context.Context, name string) (State, error) {
 	return st, nil
 }
 
+// Restart restarts a container, giving it ten seconds to stop.
 func (c *Client) Restart(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodPost, "/containers/"+url.PathEscape(name)+"/restart?t=10", nil)
 }
 
+// flapWindow and flapAt: this many restarts within the window count as down, even if the container
+// is up in between.
 const (
 	flapWindow = 10 * time.Minute
 	flapAt     = 3
 )
 
+// restartsLately records the container's restart count and returns how many restarts the last ten
+// minutes held.
 func (c *Client) restartsLately(name string, count int, now time.Time) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -196,6 +211,8 @@ func since(t time.Time, now time.Time) string {
 	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
 }
 
+// Check reports whether a container is well: running, not unhealthy, not restart-looping. The
+// detail always names the container so incidents can tell a crash from a slow page.
 func (c *Client) Check(ctx context.Context, name string) (bool, string) {
 	now := time.Now()
 	st, err := c.Inspect(ctx, name)

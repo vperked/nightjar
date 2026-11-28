@@ -16,16 +16,20 @@ import (
 	"time"
 )
 
+// VNCPath relays a VNC session to a server on the agent's loopback; ?port= picks the port.
 const VNCPath = "/v1/vnc"
 
+// VNCUpgrade is the Upgrade protocol name for a relayed session, which carries raw RFB bytes.
 const VNCUpgrade = "nightjar-vnc"
 
+// DefaultVNCPort is display :0.
 const DefaultVNCPort = 5900
 
 const maxVNCSessions = 4
 
 const vncScanEvery = time.Minute
 
+// vncPortFirst and vncPortLast bound the ports scanned for VNC servers (displays :0 to :99).
 const vncPortFirst, vncPortLast = 5900, 5999
 
 func vncRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) bool, secure bool) {
@@ -79,6 +83,7 @@ func vncRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) bo
 			return
 		}
 		defer conn.Close()
+		// Server deadlines are for requests; a session lasts as long as it is used.
 		conn.SetDeadline(time.Time{})
 		if _, err := io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: "+VNCUpgrade+"\r\n\r\n"); err != nil {
 			return
@@ -89,6 +94,7 @@ func vncRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) bo
 	})
 }
 
+// dialLoopback connects to port on 127.0.0.1, falling back to ::1.
 func dialLoopback(port int) (net.Conn, error) {
 	var err error
 	for _, host := range []string{"127.0.0.1", "::1"} {
@@ -100,6 +106,7 @@ func dialLoopback(port int) (net.Conn, error) {
 	return nil, err
 }
 
+// bufferedConn reads bytes buffered during the HTTP request before the connection itself.
 type bufferedConn struct {
 	net.Conn
 	r *bufio.Reader
@@ -107,6 +114,7 @@ type bufferedConn struct {
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
+// Splice copies in both directions until either side closes, then closes both.
 func Splice(a, b io.ReadWriteCloser) {
 	var once sync.Once
 	closeBoth := func() { once.Do(func() { a.Close(); b.Close() }) }
@@ -116,6 +124,7 @@ func Splice(a, b io.ReadWriteCloser) {
 	wg.Wait()
 }
 
+// listeningVNC returns the VNC-range TCP ports listening, read from proc/net/tcp{,6}.
 func listeningVNC(proc string) []int {
 	var out []int
 	for _, file := range []string{"/net/tcp", "/net/tcp6"} {

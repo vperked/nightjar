@@ -9,12 +9,18 @@ import type { Mute, NotificationSummary } from './types';
 interface Notifications {
   summary: NotificationSummary | undefined;
   refresh: () => void;
+  /** When a subject's mute ends (unix seconds); undefined when not muted. */
   mutedUntil: (subject: string) => number | undefined;
   mute: (subject: string, label: string, minutes: number) => Promise<void>;
 }
 
+// Outside the provider there is nothing to show: no summary, no mutes.
 const Ctx = createContext<Notifications>({ summary: undefined, refresh: () => undefined, mutedUntil: () => undefined, mute: async () => undefined });
 
+/**
+ * NotificationsProvider polls the bell's summary (unread counts, mutes, quiet hours) for the whole
+ * app, and mutes and unmutes from anywhere with a toast.
+ */
 export function NotificationsProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
   const poll = usePoll(api.notificationSummary, 20000, enabled);
   const notify = useToast();
@@ -31,6 +37,7 @@ export function NotificationsProvider({ children, enabled }: { children: ReactNo
 
   const mute = useCallback(
     async (subject: string, label: string, minutes: number) => {
+      // Mutes are the admin's; a viewer's would be refused.
       if (!canEdit) return;
       try {
         await api.mute(subject, label, minutes);

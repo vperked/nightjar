@@ -6,12 +6,15 @@ import type { ServicesResponse } from './types';
 
 const Ctx = createContext<Poll<ServicesResponse> | null>(null);
 
+/** ServicesProvider polls /api/services once for the whole app. */
 export function ServicesProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
   const poll = usePoll(api.services, 10000, enabled);
   useStatusToasts(poll.data);
   return <Ctx.Provider value={poll}>{children}</Ctx.Provider>;
 }
 
+// Announces checks going down or recovering. The first answer only sets the baseline, so opening
+// the page does not replay old outages.
 function useStatusToasts(data: ServicesResponse | undefined) {
   const notify = useToast();
   const last = useRef<Map<string, string>>();

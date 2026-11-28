@@ -3,10 +3,15 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 export interface Option {
   value: string;
   label: ReactNode;
+  /** What type-ahead matches; defaults to the value. */
   text?: string;
+  /** Short line under the label in the open menu saying what the choice does. */
   hint?: string;
 }
 
+// Select is the dashboard's dropdown, following the ARIA combobox pattern: focus stays on the
+// button,
+// arrows move, Enter picks, Escape closes and typing jumps to the next matching option.
 export function Select({ value, options, onChange, label, className = '' }: { value: string; options: Option[]; onChange: (v: string) => void; label: string; className?: string }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -16,8 +21,12 @@ export function Select({ value, options, onChange, label, className = '' }: { va
   const menu = useRef<HTMLUListElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
+  // -1 when value isn't among the options: the button shows the value itself and nothing is marked.
   const selected = options.findIndex((o) => o.value === value);
 
+  // Options can change while open (a list rebuilt from a poll): keep the active one valid, and
+  // close
+  // a menu with nothing to pick.
   useEffect(() => {
     if (!open) return;
     if (options.length === 0) setOpen(false);
@@ -33,6 +42,7 @@ export function Select({ value, options, onChange, label, className = '' }: { va
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
+  // A menu wider than its button aligns to the right edge when it would run off screen.
   useLayoutEffect(() => {
     if (!open) return setRight(false);
     const rect = menu.current?.getBoundingClientRect();
@@ -46,6 +56,7 @@ export function Select({ value, options, onChange, label, className = '' }: { va
   const show = () => {
     if (options.length === 0) return;
     const rect = button.current?.getBoundingClientRect();
+    // Open upwards when there is no room below (the save bar sits along the bottom).
     const tall = options.length * (options.some((o) => o.hint) ? 50 : 36) + 16;
     setAbove(!!rect && window.innerHeight - rect.bottom < Math.min(300, tall) && rect.top > window.innerHeight - rect.bottom);
     setActive(Math.max(0, selected));
@@ -80,6 +91,7 @@ export function Select({ value, options, onChange, label, className = '' }: { va
         return open ? pick(active) : show();
       case 'Escape':
         if (open) {
+          // Closes the menu only, not a form it sits in.
           e.preventDefault();
           e.stopPropagation();
           setOpen(false);
@@ -134,6 +146,7 @@ export function Select({ value, options, onChange, label, className = '' }: { va
               aria-describedby={o.hint ? `${id}-${i}-hint` : undefined}
               className={`${i === active ? 'active' : ''} ${i === selected ? 'selected' : ''}`}
               onMouseEnter={() => setActive(i)}
+              // mousedown, so the pick lands before the button loses focus.
               onMouseDown={(e) => {
                 e.preventDefault();
                 pick(i);

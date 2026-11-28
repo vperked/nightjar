@@ -10,6 +10,8 @@ import (
 	"nightjar/internal/smart"
 )
 
+// An agent that has been taken over can report any number of disks and drives. The dashboard takes
+// a bounded number from it, and still saves the alerts it raises, once per poll.
 func TestAFloodOfDisksIsCapped(t *testing.T) {
 	a := newAgent(t)
 	flood := func(prefix string) {

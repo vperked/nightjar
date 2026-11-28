@@ -1,3 +1,4 @@
+// Package wsock is a minimal server side of WebSocket (RFC 6455).
 package wsock
 
 import (
@@ -17,6 +18,7 @@ import (
 )
 
 const (
+	// Frame opcodes.
 	OpContinuation = 0x0
 	OpText         = 0x1
 	OpBinary       = 0x2
@@ -26,18 +28,22 @@ const (
 )
 
 const (
+	// Close status codes.
 	CloseNormal    = 1000
 	CloseGoingAway = 1001
 	CloseProtocol  = 1002
 	CloseTooBig    = 1009
 )
 
+// MaxMessage is the largest message accepted; larger ones close the connection.
 const MaxMessage = 4 << 20
 
 const acceptGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+// ErrClosed is returned once the peer has closed the connection.
 var ErrClosed = errors.New("websocket closed")
 
+// Conn is a server-side WebSocket connection. One goroutine may read while others write.
 type Conn struct {
 	conn     net.Conn
 	br       *bufio.Reader
@@ -47,6 +53,7 @@ type Conn struct {
 	closed bool
 }
 
+// IsUpgrade reports whether r is a WebSocket handshake.
 func IsUpgrade(r *http.Request) bool {
 	return headerHas(r.Header, "Connection", "upgrade") && strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 }
@@ -62,11 +69,14 @@ func headerHas(h http.Header, name, token string) bool {
 	return false
 }
 
+// Accept computes the Sec-WebSocket-Accept value for a client key.
 func Accept(key string) string {
 	sum := sha1.Sum([]byte(key + acceptGUID))
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
+// Upgrade completes the handshake and hijacks the connection. It selects the first
+// subprotocol in protocols that the client offered. On error, a response has been written.
 func Upgrade(w http.ResponseWriter, r *http.Request, protocols []string) (*Conn, error) {
 	fail := func(code int, msg string) (*Conn, error) {
 		http.Error(w, msg, code)
@@ -95,6 +105,8 @@ func Upgrade(w http.ResponseWriter, r *http.Request, protocols []string) (*Conn,
 	if err != nil {
 		return fail(http.StatusInternalServerError, "this connection cannot be taken over")
 	}
+	// Server deadlines are for requests; a WebSocket lasts as long as it is used.
+	// Server timeouts are for requests; a WebSocket is long-lived.
 	conn.SetDeadline(time.Time{})
 	resp := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + Accept(key) + "\r\n"
 	if chosen != "" {
@@ -162,6 +174,8 @@ func (c *Conn) readFrame(limit int) (frame, error) {
 	return f, nil
 }
 
+// ReadMessage returns the next text or binary message, reassembling fragments and answering
+// pings and close frames. It returns ErrClosed after the peer closes.
 func (c *Conn) ReadMessage() (op int, data []byte, err error) {
 	var msg []byte
 	msgOp := -1
@@ -207,8 +221,10 @@ func (c *Conn) ReadMessage() (op int, data []byte, err error) {
 	}
 }
 
+// WriteMessage sends data as a single unfragmented frame of type op.
 func (c *Conn) WriteMessage(op int, data []byte) error { return c.write(byte(op), data) }
 
+// Ping sends a ping, keeping idle connections open through proxies.
 func (c *Conn) Ping() error { return c.write(OpPing, nil) }
 
 func (c *Conn) write(op byte, data []byte) error {
@@ -238,6 +254,7 @@ func (c *Conn) writeLocked(op byte, data []byte) error {
 	return err
 }
 
+// Close sends a close frame and closes the connection. It is safe to call more than once.
 func (c *Conn) Close(code int, reason string) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()

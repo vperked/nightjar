@@ -1,3 +1,5 @@
+// Package cleanup frees disk space: log trimming, rotated-log removal, stale temp files and package
+// caches.
 package cleanup
 
 import (
@@ -26,10 +28,13 @@ const secondsPerDay = 86400.0
 var (
 	rotatedLogRE  = regexp.MustCompile(`(?i)(?:\.\d+(?:\.(?:gz|bz2|xz|zst|zip))?$)|(?:\.(?:gz|bz2|xz|zst)$)|(?:\.old$)|(?:-\d{8}$)`)
 	databaseLogRE = regexp.MustCompile(`(?i)(?:-bin|-relay-bin|binlog)\.\d+$`)
+	// ipSuffixRE matches a name ending in an IPv4 address, like Samba's live per-client logs
+	// (log.192.168.1.10); the trailing .10 is no rotation number.
 	ipSuffixRE    = regexp.MustCompile(`(?:^|\.)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$`)
 	protectedLogs = map[string]bool{"auth.log": true, "secure": true, "audit.log": true, "btmp": true, "wtmp": true, "lastlog": true, "faillog": true}
 )
 
+// LogInfo is one log file (or the journal directory) and its size.
 type LogInfo struct {
 	Path         string
 	Size         int64
@@ -38,6 +43,8 @@ type LogInfo struct {
 	OriginalSize int64
 }
 
+// rotatedBase is a rotated log's name without rotation suffixes: kern.log for kern.log.2.gz.
+// Suffixes stack (auth.log-20240115.gz), so they come off until none is left.
 func rotatedBase(name string) string {
 	for {
 		base := rotatedLogRE.ReplaceAllString(name, "")
@@ -48,6 +55,8 @@ func rotatedBase(name string) string {
 	}
 }
 
+// looksLikeLog reports whether a name reads as a log rather than a library (libc.so.6) or kernel
+// module (*.ko.zst) that ends like a rotated log.
 func looksLikeLog(name string) bool {
 	lower := strings.ToLower(name)
 	if strings.Contains(lower, ".so.") || strings.HasSuffix(lower, ".so") || strings.HasSuffix(lower, ".ko") {
@@ -61,6 +70,9 @@ func looksLikeLog(name string) bool {
 	return protectedLogs[lower]
 }
 
+// IsRotatedLog matches syslog.1, kern.log.2.gz, daemon.log.old, syslog-20240115 and bare archives,
+// but not database binlogs (mysql-bin.000123) or names that are not logs once the suffix is
+// removed.
 func IsRotatedLog(path string) bool {
 	name := filepath.Base(path)
 	if databaseLogRE.MatchString(name) || ipSuffixRE.MatchString(name) || !rotatedLogRE.MatchString(name) {
@@ -69,6 +81,8 @@ func IsRotatedLog(path string) bool {
 	return looksLikeLog(rotatedBase(name))
 }
 
+// isProtectedLog reports a security or audit log, live or rotated (auth.log.2.gz, wtmp.1, anything
+// under an audit directory). These are only trimmed, never emptied or deleted.
 func isProtectedLog(path string) bool {
 	name := filepath.Base(path)
 	if protectedLogs[name] || protectedLogs[rotatedBase(name)] {
@@ -77,6 +91,7 @@ func isProtectedLog(path string) bool {
 	return slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "audit")
 }
 
+// LogMonitor finds, trims and removes log files.
 type LogMonitor struct {
 	AppLog         string
 	ThresholdBytes int64
@@ -102,6 +117,7 @@ func NewLogMonitor(appLog string, thresholdMB, retentionDays float64) *LogMonito
 
 func (m *LogMonitor) ThresholdFormatted() string { return format.Bytes(float64(m.ThresholdBytes)) }
 
+// Size stats one file.
 func (m *LogMonitor) Size(path string) (LogInfo, bool) {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -110,6 +126,7 @@ func (m *LogMonitor) Size(path string) (LogInfo, bool) {
 	return LogInfo{Path: path, Size: st.Size(), ModTime: st.ModTime()}, true
 }
 
+// JournalSize sums the journal directory.
 func (m *LogMonitor) JournalSize() (LogInfo, bool) {
 	if m.JournalPath == "" {
 		return LogInfo{}, false
@@ -131,6 +148,8 @@ func (m *LogMonitor) JournalSize() (LogInfo, bool) {
 	return LogInfo{Path: m.JournalPath, Size: total}, found
 }
 
+// RotatedLogs lists rotated archives under the log directory, leaving out security and audit
+// archives.
 func (m *LogMonitor) RotatedLogs() []LogInfo {
 	var out []LogInfo
 	now := time.Now()
@@ -160,6 +179,7 @@ func (m *LogMonitor) shouldDeleteRotated(info LogInfo, force bool) bool {
 	return force || info.Size > m.ThresholdBytes || info.AgeDays >= m.RetentionDays
 }
 
+// Stats summarises one cleanup pass.
 type Stats struct {
 	FilesRemoved int
 	DirsRemoved  int
@@ -178,6 +198,7 @@ func (s *Stats) add(o Stats) {
 	s.Errors = append(s.Errors, o.Errors...)
 }
 
+// CleanupRotated removes rotated archives that are too old, too large, or all of them when forced.
 func (m *LogMonitor) CleanupRotated(force bool) Stats {
 	var st Stats
 	for _, info := range m.RotatedLogs() {
@@ -201,6 +222,7 @@ func (m *LogMonitor) CleanupRotated(force bool) Stats {
 
 var logKeywords = []string{"log", "syslog", "messages", "kern", "auth", "daemon", "mail", "apache", "nginx", "mysql", "postgresql"}
 
+// AllLogFiles lists everything under the log directory that looks like a log.
 func (m *LogMonitor) AllLogFiles() []LogInfo {
 	var out []LogInfo
 	skip := map[string]bool{"journal": true, "private": true, "apt": true, "dist-upgrade": true}
@@ -237,6 +259,7 @@ func (m *LogMonitor) AllLogFiles() []LogInfo {
 	return out
 }
 
+// Sizes is the periodic log survey.
 type Sizes struct {
 	App      *LogInfo
 	System   []LogInfo
@@ -276,6 +299,7 @@ func (m *LogMonitor) Survey() Sizes {
 	return s
 }
 
+// LargestPerPath keeps one entry per path, the largest.
 func LargestPerPath(logs []LogInfo) []LogInfo {
 	byPath := map[string]LogInfo{}
 	var order []string
@@ -295,6 +319,9 @@ func LargestPerPath(logs []LogInfo) []LogInfo {
 	return out
 }
 
+// Clean trims one log to its newest ThresholdBytes, or empties it when forced (protected logs are
+// only ever trimmed). Rotated archives are deleted unless protected, and the journal is vacuumed
+// with journalctl.
 func (m *LogMonitor) Clean(info LogInfo, force bool) bool {
 	if IsRotatedLog(info.Path) {
 		info.AgeDays = time.Since(info.ModTime).Seconds() / secondsPerDay
@@ -313,6 +340,9 @@ func (m *LogMonitor) Clean(info LogInfo, force bool) bool {
 	return m.cleanRegular(info.Path, force)
 }
 
+// rootFor returns the directory a log is acted on through: the log directory if the log is inside
+// it, else the log's own. Deletes and opens go through os.Root, so a directory swapped for a
+// symlink after the walk cannot redirect them.
 func (m *LogMonitor) rootFor(path string) (*os.Root, string, error) {
 	if m.LogDir != "" {
 		if rel, err := filepath.Rel(m.LogDir, path); err == nil && rel != "." && filepath.IsLocal(rel) {
@@ -324,6 +354,7 @@ func (m *LogMonitor) rootFor(path string) (*os.Root, string, error) {
 	return r, filepath.Base(path), err
 }
 
+// removeLog deletes one regular log file without following links on the way to it.
 func (m *LogMonitor) removeLog(path string) error {
 	r, name, err := m.rootFor(path)
 	if err != nil {
@@ -381,6 +412,7 @@ func (m *LogMonitor) cleanRegular(path string, force bool) bool {
 	if size <= m.ThresholdBytes {
 		return true
 	}
+	// Shift the newest ThresholdBytes to the front in place, then truncate.
 	readPos, writePos := size-m.ThresholdBytes, int64(0)
 	buf := make([]byte, 1<<20)
 	for {
@@ -409,6 +441,8 @@ func (m *LogMonitor) cleanRegular(path string, force bool) bool {
 	return true
 }
 
+// vacuumJournal shrinks the journal to the log threshold, or to at most 100M when forced, never
+// below 1M.
 func (m *LogMonitor) vacuumJournal(force bool) bool {
 	mb := m.ThresholdBytes / (1024 * 1024)
 	if force {

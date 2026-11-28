@@ -50,6 +50,7 @@ func TestReadingsNeedTheToken(t *testing.T) {
 	if r.Version != agent.Version || r.Agent != "test" || r.CPU.Count == 0 || r.Memory.Total == 0 || r.System.Hostname == "" {
 		t.Fatalf("readings: %+v", r)
 	}
+	// Lists are never null, so the dashboard can map over them.
 	for _, list := range []string{`"fans":null`, `"disks":null`, `"drives":null`} {
 		if strings.Contains(rec.Body.String(), list) {
 			t.Errorf("%s in %s", list, rec.Body.String())
@@ -97,6 +98,8 @@ func TestInstallChecksItsInputFirst(t *testing.T) {
 	}
 }
 
+// A plain-HTTP agent's token has crossed the network, so moving to HTTPS takes a new token; asking
+// for HTTPS without one is refused rather than staying on HTTP.
 func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 	const old, fresh = "the-old-plain-token-0123456789", "a-fresh-token-for-https-0123456789"
 	plainAgent := agent.Settings{Listen: ":9101", Token: old, Plain: true}
@@ -124,6 +127,7 @@ func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 	}
 }
 
+// Connections that idle or crawl are let go, so a pile of them cannot fill the agent's memory.
 func TestTheAgentsServerLetsIdleConnectionsGo(t *testing.T) {
 	srv := agent.NewHTTPServer(http.NotFoundHandler())
 	if srv.IdleTimeout <= 0 || srv.ReadTimeout <= 0 || srv.ReadHeaderTimeout <= 0 || srv.WriteTimeout <= 0 {
@@ -148,7 +152,7 @@ func TestTheAgentServesHTTPSWithTheKeyItsTokenGives(t *testing.T) {
 	}
 	var resp *http.Response
 	var err error
-	for range 50 {
+	for range 50 { // the listener and the first sample take a moment
 		if resp, err = get(token); err == nil && resp.StatusCode == http.StatusOK {
 			break
 		}

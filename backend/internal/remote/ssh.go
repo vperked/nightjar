@@ -1,5 +1,9 @@
 package remote
 
+// SSH logins for when the agent can't help: a server can have a login (key, user, port) that
+// Nightjar uses to test it, restart the agent or reboot it. Only the private key's path is saved;
+// the key is never read here.
+
 import (
 	"bytes"
 	"cmp"
@@ -19,31 +23,43 @@ import (
 	"nightjar/internal/config"
 )
 
+// SSH is how Nightjar logs in to a host.
 type SSH struct {
+	// Host is the address to connect to; empty uses the server's own.
 	Host string `json:"host,omitempty"`
 	Port int    `json:"port"`
 	User string `json:"user"`
-	Key  string `json:"key"`
+	// Key is the private key's path on this machine.
+	Key string `json:"key"`
 }
 
+// SSHKey is a key pair Nightjar can log in with; the private half is only named by its path.
 type SSHKey struct {
 	Path        string `json:"path"`
 	Name        string `json:"name"`
 	Type        string `json:"type"`
 	Fingerprint string `json:"fingerprint"`
 	Comment     string `json:"comment,omitempty"`
-	Public      string `json:"public"`
-	Own         bool   `json:"own"`
+	// Public is the line to add to the server's ~/.ssh/authorized_keys.
+	Public string `json:"public"`
+	// Own is true for keys in Nightjar's own directory, made with NewSSHKey.
+	Own bool `json:"own"`
 }
 
+// SSHCheck is how the last login with a host's SSH login went, so the dashboard can show whether it
+// works.
 type SSHCheck struct {
-	OK      bool    `json:"ok"`
-	At      float64 `json:"at"`
-	As      string  `json:"as,omitempty"`
-	Error   string  `json:"error,omitempty"`
-	HostKey string  `json:"host_key,omitempty"`
+	OK bool    `json:"ok"`
+	At float64 `json:"at"`
+	// As is who a test logged in as, user@hostname.
+	As    string `json:"as,omitempty"`
+	Error string `json:"error,omitempty"`
+	// HostKey is the trusted host key as type and fingerprint ("ED25519 SHA256:…"); a different key
+	// is refused.
+	HostKey string `json:"host_key,omitempty"`
 }
 
+// SSH actions a host can be asked for.
 const (
 	SSHTest           = "test"
 	SSHRestartAgent   = "restart-agent"
@@ -51,6 +67,8 @@ const (
 	SSHReboot         = "reboot"
 )
 
+// asRoot runs a command as root directly, or via sudo without a password prompt, so a login needing
+// a password fails at once.
 func asRoot(cmd string) string {
 	return fmt.Sprintf(`if [ "$(id -u)" -eq 0 ]; then %s; else sudo -n %s; fi`, cmd, cmd)
 }
@@ -58,15 +76,19 @@ func asRoot(cmd string) string {
 var sshActions = map[string]string{
 	SSHTest:         `echo "$(id -un)@$(hostname)"; uptime`,
 	SSHRestartAgent: asRoot("systemctl restart nightjar-agent") + ` && echo "nightjar-agent restarted"`,
+	// The build arrives on stdin and installs with the existing settings, so no secret is on a
+	// command line.
 	SSHReinstallAgent: `set -e; f=$(mktemp /tmp/nightjar-agent.XXXXXX); trap 'rm -f "$f"' EXIT; cat > "$f"; chmod 700 "$f"; ` +
 		asRoot(`"$f" install`),
 	SSHReboot: asRoot("systemctl reboot") + ` && echo "rebooting"`,
 }
 
+// sshArch asks a server its processor, as Go names it.
 const sshArch = `uname -m`
 
 var unameArch = map[string]string{"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
+// sshOutputLimit caps the output an action keeps.
 const sshOutputLimit = 16 << 10
 
 var (
@@ -75,6 +97,7 @@ var (
 	keyNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 )
 
+// sshDirs are where keys are looked for: Nightjar's own directory, then the monitor user's ~/.ssh.
 func (m *Monitor) sshDirs() []string {
 	dirs := []string{}
 	if m.opt.SSHDir != "" {
@@ -86,6 +109,7 @@ func (m *Monitor) sshDirs() []string {
 	return dirs
 }
 
+// SSHKeys lists every key pair found: a private key with its .pub beside it.
 func (m *Monitor) SSHKeys(ctx context.Context) []SSHKey {
 	keys := []SSHKey{}
 	seen := map[string]bool{}
@@ -116,6 +140,7 @@ func (m *Monitor) SSHKeys(ctx context.Context) []SSHKey {
 	return keys
 }
 
+// describeKey reads a key's public half and asks ssh-keygen for its fingerprint.
 func (m *Monitor) describeKey(ctx context.Context, priv string) (SSHKey, error) {
 	raw, err := os.ReadFile(priv + ".pub")
 	if err != nil {
@@ -129,6 +154,7 @@ func (m *Monitor) describeKey(ctx context.Context, priv string) (SSHKey, error) 
 	if f := strings.Fields(public); len(f) > 2 {
 		k.Comment = strings.Join(f[2:], " ")
 	}
+	// "256 SHA256:abc… comment (ED25519)"
 	out, _, err := m.exec(ctx, 5*time.Second, "ssh-keygen", "-l", "-f", priv+".pub")
 	if err != nil {
 		return SSHKey{}, err
@@ -140,6 +166,7 @@ func (m *Monitor) describeKey(ctx context.Context, priv string) (SSHKey, error) 
 	return k, nil
 }
 
+// NewSSHKey makes an ed25519 key pair with no passphrase in Nightjar's own directory.
 func (m *Monitor) NewSSHKey(ctx context.Context, name string) (SSHKey, error) {
 	_, path, err := m.newKeyPath(name)
 	if err != nil {
@@ -155,8 +182,11 @@ func (m *Monitor) NewSSHKey(ctx context.Context, name string) (SSHKey, error) {
 	return k, err
 }
 
+// maxPrivateKey is the largest private key accepted; an RSA 4096 key is about 3.4 KB.
 const maxPrivateKey = 16 << 10
 
+// ImportSSHKey stores a pasted private key in Nightjar's directory, owner-readable, beside its
+// public half. A key with a passphrase is refused, since nobody is there to type it.
 func (m *Monitor) ImportSSHKey(ctx context.Context, name, private string) (SSHKey, error) {
 	dir, path, err := m.newKeyPath(name)
 	if err != nil {
@@ -182,6 +212,7 @@ func (m *Monitor) ImportSSHKey(ctx context.Context, name, private string) (SSHKe
 	if err := tmp.Close(); err != nil {
 		return SSHKey{}, err
 	}
+	// -P "" rejects a key that needs a passphrase instead of prompting.
 	public, stderr, err := m.exec(ctx, 10*time.Second, "ssh-keygen", "-y", "-P", "", "-f", tmp.Name())
 	if err != nil {
 		if strings.Contains(stderr, "passphrase") || strings.Contains(stderr, "incorrect") {
@@ -207,6 +238,7 @@ func (m *Monitor) ImportSSHKey(ctx context.Context, name, private string) (SSHKe
 	return k, err
 }
 
+// newKeyPath validates a key name in Nightjar's directory, creating the directory if needed.
 func (m *Monitor) newKeyPath(name string) (dir, path string, err error) {
 	if m.opt.SSHDir == "" {
 		return "", "", errors.New("no folder is set for Nightjar's SSH keys")
@@ -228,6 +260,8 @@ func (m *Monitor) newKeyPath(name string) (dir, path string, err error) {
 	return dir, path, nil
 }
 
+// NormalizeSSH checks a login before saving: a findable key, a plain user name and a port. An empty
+// host means the server's own address.
 func (m *Monitor) NormalizeSSH(ctx context.Context, c SSH) (SSH, error) {
 	c.Host, c.User, c.Key = strings.TrimSpace(c.Host), strings.TrimSpace(c.User), strings.TrimSpace(c.Key)
 	c.User = cmp.Or(c.User, "root")
@@ -247,6 +281,7 @@ func (m *Monitor) NormalizeSSH(ctx context.Context, c SSH) (SSH, error) {
 	return c, nil
 }
 
+// SetSSH saves how to log in to a host; nil forgets it.
 func (m *Monitor) SetSSH(ctx context.Context, id string, c *SSH) (State, error) {
 	m.mu.Lock()
 	sshOnly := m.find(id) != nil && m.find(id).host.isSSHOnly()
@@ -271,6 +306,7 @@ func (m *Monitor) SetSSH(ctx context.Context, id string, c *SSH) (State, error) 
 		return State{}, ErrNotFound
 	}
 	if c == nil || e.host.SSH == nil || *c != *e.host.SSH {
+		// A different login hasn't been tried yet.
 		e.host.SSHCheck = nil
 	}
 	e.host.SSH = c
@@ -283,6 +319,7 @@ func (m *Monitor) SetSSH(ctx context.Context, id string, c *SSH) (State, error) 
 	return e.state(History), nil
 }
 
+// sshTarget is the address an SSH login connects to: its own host, else the server's.
 func sshTarget(h Host) string {
 	if h.SSH != nil && h.SSH.Host != "" {
 		return h.SSH.Host
@@ -293,6 +330,7 @@ func sshTarget(h Host) string {
 	return h.Address
 }
 
+// SSHCommand is the command to log in by hand.
 func SSHCommand(h Host) string {
 	if h.SSH == nil {
 		return ""
@@ -304,6 +342,7 @@ func SSHCommand(h Host) string {
 	return cmd + " " + h.SSH.User + "@" + sshTarget(h)
 }
 
+// RunSSH logs in to a host and runs one of the fixed actions, returning its output.
 func (m *Monitor) RunSSH(ctx context.Context, id, action string) (string, error) {
 	command, ok := sshActions[action]
 	if !ok {
@@ -326,6 +365,8 @@ func (m *Monitor) RunSSH(ctx context.Context, id, action string) (string, error)
 		return "", errors.New("this server has no agent")
 	}
 	if action != SSHTest {
+		// A state-changing action runs to completion even if the requester goes away; a reinstall
+		// cut off halfway can leave the agent stopped. Its own timeouts still apply.
 		ctx = context.WithoutCancel(ctx)
 	}
 	var stdin []byte
@@ -337,6 +378,7 @@ func (m *Monitor) RunSSH(ctx context.Context, id, action string) (string, error)
 		}
 		m.mu.Unlock()
 		if arch == "" {
+			// The agent is down, so ask the server itself.
 			out, stderr, err := m.ssh(ctx, h, sshArch, nil, 30*time.Second)
 			if err != nil {
 				return "", sshError(stderr, err)
@@ -355,6 +397,7 @@ func (m *Monitor) RunSSH(ctx context.Context, id, action string) (string, error)
 	out, stderr, err := m.ssh(ctx, h, command, stdin, 5*time.Minute)
 	out = clip(out)
 	if err != nil {
+		// A reboot drops the connection it was asked over; that is it working.
 		if action == SSHReboot && strings.Contains(stderr, "closed by remote host") {
 			log.Info("Server rebooted over SSH", "name", h.Name)
 			m.noteLogin(ctx, id, h, SSHCheck{OK: true})
@@ -374,6 +417,7 @@ func (m *Monitor) RunSSH(ctx context.Context, id, action string) (string, error)
 	}
 	m.noteLogin(ctx, id, h, check)
 	if action == SSHReinstallAgent {
+		// It restarts on the dashboard's build; the next poll shows how it stands.
 		m.mu.Lock()
 		if e := m.find(id); e != nil {
 			e.update, e.updateTried = AgentUpdate{State: "updated", Detail: "Reinstalled over SSH with this dashboard's build.", At: float64(m.opt.Now().Unix())}, time.Time{}
@@ -383,6 +427,9 @@ func (m *Monitor) RunSSH(ctx context.Context, id, action string) (string, error)
 	return strings.TrimSpace(out), nil
 }
 
+// noteLogin records how a login went, unless the login changed meanwhile. Any success shows the
+// login works; only a failed test counts as not working, since other actions can fail after login
+// (sudo wanting a password).
 func (m *Monitor) noteLogin(ctx context.Context, id string, h Host, c SSHCheck) {
 	c.At = float64(m.opt.Now().Unix())
 	if c.OK {
@@ -406,6 +453,7 @@ func (m *Monitor) noteLogin(ctx context.Context, id string, h Host, c SSHCheck) 
 	}
 }
 
+// hostKey is the type and fingerprint of the host key kept for h, from known_hosts.
 func (m *Monitor) hostKey(ctx context.Context, h Host) string {
 	if keys := m.hostKeysIn(ctx, h, m.knownHosts()); len(keys) > 0 {
 		return keys[0]
@@ -413,6 +461,7 @@ func (m *Monitor) hostKey(ctx context.Context, h Host) string {
 	return ""
 }
 
+// hostKeysIn returns the types and fingerprints of the host keys file keeps for h.
 func (m *Monitor) hostKeysIn(ctx context.Context, h Host, file string) []string {
 	if file == "" {
 		return nil
@@ -428,6 +477,7 @@ func (m *Monitor) hostKeysIn(ctx context.Context, h Host, file string) []string 
 	return parseHostKeys(out)
 }
 
+// knownHosts is the host key file logins check: Nightjar's own, else the monitor user's.
 func (m *Monitor) knownHosts() string {
 	if m.opt.SSHDir != "" {
 		if dir, err := filepath.Abs(m.opt.SSHDir); err == nil {
@@ -441,6 +491,8 @@ func (m *Monitor) knownHosts() string {
 	return ""
 }
 
+// confirmedHosts is the file of host keys someone verified (TrustHostKey), the only ones a password
+// goes to. Keys added by key logins' accept-new prove nothing about who answered.
 func (m *Monitor) confirmedHosts() string {
 	file := m.knownHosts()
 	switch {
@@ -452,6 +504,7 @@ func (m *Monitor) confirmedHosts() string {
 	return file + ".nightjar-confirmed"
 }
 
+// parseHostKeys reads ssh-keygen -l -F fingerprints ("host ED25519 SHA256:…"), in order.
 func parseHostKeys(out string) []string {
 	var keys []string
 	for line := range strings.Lines(out) {
@@ -472,15 +525,19 @@ func parseHostKeys(out string) []string {
 	return keys
 }
 
+// ssh logs in to a host and runs command, with stdin when given.
 func (m *Monitor) ssh(ctx context.Context, h Host, command string, stdin []byte, timeout time.Duration) (string, string, error) {
 	target := sshTarget(h)
 	if !sshHostRe.MatchString(target) {
 		return "", "", fmt.Errorf("%q is not an address SSH can use; set the SSH host", target)
 	}
+	// The first key login trusts and remembers the host key; a different key later is refused.
 	args := append(m.sshArgs(*h.SSH, "accept-new", ""), "-i", h.SSH.Key, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "--", target, command)
 	return m.execIn(ctx, timeout, stdin, nil, "ssh", args...)
 }
 
+// sshArgs are the options every login uses: port, user, short timeouts, and the host key record in
+// knownHosts (Nightjar's own when empty), checked per hostKeys (StrictHostKeyChecking).
 func (m *Monitor) sshArgs(c SSH, hostKeys, knownHosts string) []string {
 	args := []string{
 		"-p", strconv.Itoa(c.Port),
@@ -501,18 +558,25 @@ func (m *Monitor) sshArgs(c SSH, hostKeys, knownHosts string) []string {
 	return args
 }
 
+// AuthorizeCommand lets a public key log in as whoever runs it: creates ~/.ssh and authorized_keys
+// with sshd's required permissions and adds the key if absent.
 func AuthorizeCommand(publicKey string) string {
 	key := "'" + strings.ReplaceAll(strings.TrimSpace(publicKey), "'", `'\''`) + "'"
 	return "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && " +
 		"(grep -qxF " + key + " ~/.ssh/authorized_keys || echo " + key + " >> ~/.ssh/authorized_keys)"
 }
 
+// AskPassEnv names the environment that makes the nightjar program answer ssh's password prompt as
+// its askpass program (see cmd/nightjar), so the password never touches a command line or file.
 const (
 	AskPassEnv  = "NIGHTJAR_ASKPASS"
 	PasswordEnv = "NIGHTJAR_SSH_PASSWORD"
 	maxPassword = 1024
 )
 
+// AuthorizeKey logs in once with password and appends the login's public key to authorized_keys;
+// the password is never stored. It is sent only to a confirmed host key; otherwise a *HostKeyError
+// names the presented key for TrustHostKey. Keys trusted on first use by a key login don't count.
 func (m *Monitor) AuthorizeKey(ctx context.Context, id string, login SSH, password string) (string, error) {
 	c, err := m.NormalizeSSH(ctx, login)
 	if err != nil {
@@ -531,6 +595,7 @@ func (m *Monitor) AuthorizeKey(ctx context.Context, id string, login SSH, passwo
 	}
 	confirmed := m.confirmedHosts()
 	if len(m.hostKeysIn(ctx, h, confirmed)) == 0 {
+		// Trusting whatever answers first would hand the password to anyone on the path.
 		keys, err := m.scanHostKeys(ctx, target, c.Port)
 		if err != nil {
 			return "", err
@@ -549,6 +614,7 @@ func (m *Monitor) AuthorizeKey(ctx context.Context, id string, login SSH, passwo
 		"-o", "PreferredAuthentications=password,keyboard-interactive",
 		"-o", "NumberOfPasswordPrompts=1",
 		"--", target, AuthorizeCommand(string(public)))
+	// Keep the monitor's own secrets out of ssh's environment, as for repair scripts.
 	env := append(config.Environ(), "SSH_ASKPASS="+askpass, "SSH_ASKPASS_REQUIRE=force", "DISPLAY=nightjar:0", AskPassEnv+"=1", PasswordEnv+"="+password)
 	out, stderr, err := m.execIn(ctx, time.Minute, nil, env, "ssh", args...)
 	if err != nil {
@@ -564,6 +630,8 @@ func (m *Monitor) AuthorizeKey(ctx context.Context, id string, login SSH, passwo
 	return strings.TrimSpace(out), nil
 }
 
+// loginTarget is the server a login is for and the address it connects to: id's, unless the login
+// names its own host.
 func (m *Monitor) loginTarget(id string, c SSH) (Host, string, error) {
 	h := Host{SSH: &c}
 	if id != "" {
@@ -585,6 +653,9 @@ func (m *Monitor) loginTarget(id string, c SSH) (Host, string, error) {
 	return h, target, nil
 }
 
+// HostKeyError is AuthorizeKey declining to send a password to a server whose host key nobody
+// confirmed. HostKey is the key presented now ("ED25519 SHA256:…"); once verified on the server,
+// TrustHostKey keeps it.
 type HostKeyError struct {
 	HostKey string
 }
@@ -595,6 +666,9 @@ func (e *HostKeyError) Error() string {
 		e.HostKey, strings.ToLower(kind))
 }
 
+// TrustHostKey keeps a server's host key once someone has verified it: hostKey is the fingerprint a
+// HostKeyError showed, and the server must still present it. It must not contradict a key already
+// kept; logins then refuse any other.
 func (m *Monitor) TrustHostKey(ctx context.Context, id string, login SSH, hostKey string) error {
 	c, err := m.NormalizeSSH(ctx, login)
 	if err != nil {
@@ -616,6 +690,8 @@ func (m *Monitor) TrustHostKey(ctx context.Context, id string, login SSH, hostKe
 	if slices.Contains(trusted, hostKey) {
 		return nil
 	}
+	// A key login may already have kept an unverified key; the confirmed one must match it, or key
+	// logins and the password login would trust different servers.
 	known := m.hostKeysIn(ctx, h, file)
 	if len(trusted) > 0 || len(known) > 0 && !slices.Contains(known, hostKey) {
 		return fmt.Errorf("the server's host key is not the one Nightjar saw before; if it was reinstalled, remove its lines from %s and %s", file, confirmed)
@@ -629,6 +705,7 @@ func (m *Monitor) TrustHostKey(ctx context.Context, id string, login SSH, hostKe
 		log.Warn("An SSH host key was not the one confirmed", "target", target, "confirmed", hostKey, "presented", keys[0].fingerprint)
 		return fmt.Errorf("the server now presents %s, not the key you confirmed; check it again on the server", keys[0].fingerprint)
 	}
+	// Key logins check known_hosts too, so they refuse any other key from now on.
 	if len(known) == 0 {
 		if err := appendHostKey(file, keys[i].line); err != nil {
 			return err
@@ -641,6 +718,7 @@ func (m *Monitor) TrustHostKey(ctx context.Context, id string, login SSH, hostKe
 	return nil
 }
 
+// appendHostKey adds a known_hosts line to file, creating it owner-readable if needed.
 func appendHostKey(file, line string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
@@ -656,12 +734,15 @@ func appendHostKey(file, line string) error {
 	return f.Close()
 }
 
+// scannedKey is a host key a server presents: its known_hosts line, type and fingerprint.
 type scannedKey struct {
 	line, fingerprint string
 }
 
+// hostKeyTypes are the host key types asked for, in ssh's preferred order.
 var hostKeyTypes = []string{"ED25519", "ECDSA", "RSA"}
 
+// scanHostKeys asks a server for its host keys without logging in, the one ssh would use first.
 func (m *Monitor) scanHostKeys(ctx context.Context, target string, port int) ([]scannedKey, error) {
 	out, stderr, err := m.exec(ctx, 20*time.Second, "ssh-keyscan", "-T", "10", "-p", strconv.Itoa(port), "-t", "ed25519,ecdsa,rsa", target)
 	keys := []scannedKey{}
@@ -670,12 +751,14 @@ func (m *Monitor) scanHostKeys(ctx context.Context, target string, port int) ([]
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
+		// "256 SHA256:abc… host (ED25519)"
 		fp, _, err := m.execIn(ctx, 5*time.Second, []byte(line+"\n"), nil, "ssh-keygen", "-l", "-f", "-")
 		if f := strings.Fields(fp); err == nil && len(f) >= 3 && strings.HasPrefix(f[1], "SHA256:") {
 			keys = append(keys, scannedKey{line: line, fingerprint: strings.Trim(f[len(f)-1], "()") + " " + f[1]})
 		}
 	}
 	if len(keys) == 0 {
+		// ssh-keyscan notes each server it reached as a comment; what is left went wrong.
 		var problems []string
 		for line := range strings.Lines(stderr) {
 			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
@@ -698,6 +781,7 @@ func (m *Monitor) scanHostKeys(ctx context.Context, target string, port int) ([]
 	return keys, nil
 }
 
+// sshError turns ssh's complaint into what to do about it.
 func sshError(stderr string, err error) error {
 	s := strings.TrimSpace(stderr)
 	switch {
@@ -731,10 +815,12 @@ func clip(s string) string {
 	return s
 }
 
+// exec runs a program with a timeout, through Options.Exec when set (tests).
 func (m *Monitor) exec(ctx context.Context, timeout time.Duration, name string, args ...string) (string, string, error) {
 	return m.execIn(ctx, timeout, nil, nil, name, args...)
 }
 
+// execIn is exec with stdin, and env in place of the monitor's own when given.
 func (m *Monitor) execIn(ctx context.Context, timeout time.Duration, stdin []byte, env []string, name string, args ...string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -749,6 +835,7 @@ func (m *Monitor) execIn(ctx context.Context, timeout time.Duration, stdin []byt
 	}
 	err := cmd.Run()
 	if ctx.Err() != nil {
+		// Only running out of time is a timeout; a request given up on is not the server's doing.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return stdout.String(), stderr.String() + "\ntimed out", ctx.Err()
 		}

@@ -1,3 +1,5 @@
+/* Plugins: the list of the owner's own extensions, and the cards they put on the overview. */
+
 .plugin-dir {
   margin: 4px 0 16px;
 }
@@ -207,6 +209,7 @@
   overflow-x: auto;
 }
 
+/* A plugin's card. */
 .plugin-card-text {
   margin: 0 0 10px;
   color: var(--ink-2);

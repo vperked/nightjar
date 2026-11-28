@@ -11,6 +11,9 @@ import (
 	"nightjar/internal/storage"
 )
 
+// The notification center: every alert the monitor raised, the routing rules, quiet hours and
+// mutes.
+
 func (s *Server) hub(w http.ResponseWriter) *notify.Hub {
 	if s.ctx == nil || s.ctx.Notifications == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("Notifications are not running"))
@@ -19,6 +22,8 @@ func (s *Server) hub(w http.ResponseWriter) *notify.Hub {
 	return s.ctx.Notifications
 }
 
+// notifications lists the history, newest first: ?q= searches, ?severity=critical,warning,
+// ?area=, ?unread=1 and ?before=<id> (paging) filter it.
 func (s *Server) notifications(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	query := storage.NotificationQuery{Search: strings.TrimSpace(q.Get("q")), Area: q.Get("area"), Unread: q.Get("unread") == "1"}
@@ -36,6 +41,7 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// notificationSummary is what the header's bell polls: unread counts, mutes and quiet hours.
 func (s *Server) notificationSummary(w http.ResponseWriter, r *http.Request) {
 	hub := s.hub(w)
 	if hub == nil {
@@ -51,7 +57,7 @@ func (s *Server) markNotifications(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDs    []int64 `json:"ids"`
 		All    bool    `json:"all"`
-		Unread bool    `json:"unread"`
+		Unread bool    `json:"unread"` // mark them unread instead
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (!body.All && len(body.IDs) == 0) {
 		writeJSON(w, http.StatusBadRequest, errBody("Send the ids to mark, or all"))
@@ -97,6 +103,7 @@ func (s *Server) saveNotificationRules(w http.ResponseWriter, r *http.Request) {
 	s.notificationRules(w, r)
 }
 
+// mute silences a check, service, drive or area for a number of minutes (0 unmutes it).
 func (s *Server) mute(w http.ResponseWriter, r *http.Request) {
 	hub := s.hub(w)
 	if hub == nil {

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { timeTicks } from '../src/components/TrendChart';
 
+// Ticks across the end of US daylight saving time (2am, 2026-11-01, New York).
 describe('timeTicks across a clock change', () => {
   const tz = process.env.TZ;
   beforeAll(() => {
@@ -43,6 +44,7 @@ describe('timeTicks across a clock change', () => {
   });
 
   it('skips an hour the clocks jump over', () => {
+    // Spring forward: 2am on 2026-03-08 does not exist in New York.
     const t0 = new Date(2026, 2, 8, 0).getTime() / 1000;
     const t1 = new Date(2026, 2, 8, 5).getTime() / 1000;
     const { ticks } = timeTicks(t0, t1, 6);

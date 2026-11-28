@@ -10,6 +10,7 @@
     />
     <title>Nightjar</title>
     <script src="/boot.js"></script>
+    <!-- Loading screen: plain HTML and CSS so it shows before any script or font; lifted by src/boot.ts. -->
     <style>
       html {
         background: #000;
@@ -56,8 +57,7 @@
         opacity: 0;
         pointer-events: none;
       }
-      /* The night sky: two layers of stars, each twinkling on its own beat, and now and then one
-         falls. Day (the light theme) has a clear sky. Pure CSS, so it shows before any script. */
+      /* Night sky: two twinkling star layers and a falling star; the light theme has a clear sky. */
       #boot::before,
       #boot::after {
         content: '';
@@ -127,7 +127,7 @@
         opacity: 0;
         animation: boot-rise 0.6s cubic-bezier(0.22, 0.8, 0.24, 1) 0.25s forwards;
       }
-      /* The mark, with a faint orbit around it and a light going round it, like a watch keeping time. */
+      /* The mark, with a faint orbit and a light going round it. */
       #boot .boot-mark {
         position: relative;
         display: grid;
@@ -184,7 +184,7 @@
         color: var(--boot-dim);
         font-weight: 400;
       }
-      /* A heartbeat trace: the line sits faint, and a bright pulse runs along it. */
+      /* Heartbeat trace: a faint line with a bright pulse running along it. */
       #boot svg.boot-pulse {
         width: 168px;
         height: 30px;
@@ -206,8 +206,7 @@
         filter: drop-shadow(0 0 3px var(--boot-ink));
         animation: boot-beat 1.6s cubic-bezier(0.45, 0, 0.3, 1) infinite;
       }
-      /* What it is doing: a line every couple of seconds, then the last one stays. If the dashboard
-         takes long to answer, that gives way to saying so. */
+      /* Status line: a new one every couple of seconds; gives way to a slow-answer notice. */
       #boot .boot-say {
         display: grid;
         max-width: min(320px, calc(100vw - 32px));

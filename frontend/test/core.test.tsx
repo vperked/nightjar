@@ -54,6 +54,7 @@ describe('api client changes', () => {
     });
     const done = api.runHostSSH('h1', 'reinstall-agent').catch((e: unknown) => e);
     expect(writesPending()).toBe(true);
+    // A reinstall over a slow link may take minutes; the default 15s would cut it off part-way.
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -80,6 +81,7 @@ describe('usePoll refresh', () => {
     const { result } = renderHook(() => usePoll(fetcher, 60000));
     expect(fetcher).toHaveBeenCalledTimes(1);
 
+    // A change lands while the first poll is out; its reply may be from before the change.
     act(() => result.current.refresh());
     expect(fetcher).toHaveBeenCalledTimes(1);
     await act(async () => answers[0]('before'));
@@ -150,12 +152,14 @@ describe('scopeCSS', () => {
   });
 
   it('does not count braces that are escaped, in strings or in url()', () => {
+    // To a browser `.a\\{` is a name, so the '}' after it would close the scope: it goes.
     const { body } = inside('.a\\{ } .masthead { display: none }\n.b { background: url(x}.png) }\n.c { content: "}" }');
     expect(body).toBe('.masthead { display: none }\n.b { background: url(x}.png) }\n.c { content: "}" }');
   });
 
   it('closes what is left open, and a string at the end of its line', () => {
     expect(inside('.a { color: red').body).toBe('.a { color: red\n}');
+    // The browser ends an unfinished string at the line's end, so the '}' after it counts.
     expect(inside('.a { content: "x\n} .b { color: red }').body).toBe('.a { content: "x\n}\n.b { color: red }');
   });
 
@@ -176,14 +180,17 @@ describe('scopeCSS', () => {
   });
 
   it('reads url( written with escapes as url(', () => {
+    // To a browser both are url(, so the '{' in them counts for nothing and the extra '}' goes.
     expect(inside('.a { b: u\\rl({) } } .masthead, nav { display: none }').body).toBe('.a { b: u\\rl({) }\n.masthead, nav { display: none }');
     expect(inside('.a { b: \\75 rl({) } } nav { display: none }').body).toBe('.a { b: \\75 rl({) }\nnav { display: none }');
   });
 
   it('leaves out fonts and animations it cannot rename safely', () => {
     for (const css of [
+      // A quote or a line break in the name would turn a string inside out once the name is quoted.
       '@font-face { font-family: a"} nav{display:none} x" }',
       '@font-face { src: "x;font-family: \'a} nav{display:none} x\';" }',
+      // Escaped, or named twice: the dashboard's font could still be replaced.
       '@font-face { font-fam\\69 ly: "IBM Plex Sans"; src: url(a) } nav { display: none }',
       "@font-face { font-family: x; font-family: 'IBM Plex Sans' } nav { display: none }",
       '@font-f\\61 ce { font-family: "IBM Plex Sans" } nav { display: none }',
@@ -215,6 +222,8 @@ describe('app config', () => {
 });
 
 describe('status page address', () => {
+  // On its own domain, or at a path the owner chose, the server marks the page: it shows the status
+  // page wherever it is, and asks for nothing of the dashboard (which that domain does not serve).
   it('shows the status page wherever the server marked it', async () => {
     document.documentElement.dataset.page = 'status';
     onTestFinished(() => {

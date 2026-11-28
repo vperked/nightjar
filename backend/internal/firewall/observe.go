@@ -8,8 +8,10 @@ import (
 	"strings"
 )
 
+// hitLine is a counted line of iptables-save -c in a chain of ours, tagged with its rule.
 var hitLine = regexp.MustCompile(`^\[(\d+):(\d+)\] -A NIGHTJAR-(?:RULES|OUT) .*--comment "?nj:([0-9a-z]+)"? .*-j (?:DROP|ACCEPT)`)
 
+// countHits adds what each rule caught, from iptables-save -c, to hits.
 func countHits(save string, hits map[string]Hits) {
 	for line := range strings.Lines(save) {
 		m := hitLine.FindStringSubmatch(line)
@@ -25,8 +27,10 @@ func countHits(save string, hits map[string]Hits) {
 	}
 }
 
+// maxDrops is how many dropped packets Status shows.
 const maxDrops = 100
 
+// drops reads the latest packets the rules dropped from the kernel log, newest first.
 func (m *Manager) drops(ctx context.Context, rules []Rule) ([]Drop, string) {
 	out, err := m.run(ctx, nil, "journalctl", "-k", "-o", "short-unix", "--no-pager", "-n", "5000")
 	if err != nil {
@@ -35,6 +39,8 @@ func (m *Manager) drops(ctx context.Context, rules []Rule) ([]Drop, string) {
 	return ParseDrops(out, rules), ""
 }
 
+// ParseDrops reads the kernel's log lines of dropped packets (journalctl -k -o short-unix), newest
+// first, naming each by its rule's ID.
 func ParseDrops(log string, rules []Rule) []Drop {
 	byShort := map[string]string{"default": "default"}
 	for _, r := range rules {

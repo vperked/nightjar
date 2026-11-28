@@ -92,6 +92,7 @@ func TestTailscaleIsManagedHereAndOnServers(t *testing.T) {
 			t.Fatalf("%s: login key: %d %+v", base, code, v)
 		}
 	}
+	// A browser reaching this machine over Tailscale may not disconnect it.
 	if code, v := call("POST", "/api/tailscale/down", "", "100.64.0.9"); code != 422 || !strings.Contains(v.Error, "over Tailscale") {
 		t.Fatalf("down over tailscale: %d %+v", code, v)
 	}

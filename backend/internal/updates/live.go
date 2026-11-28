@@ -1,5 +1,8 @@
 package updates
 
+// While an update runs, its commands, their output and the steps between are recorded for the
+// dashboard, and the end of it stays with the run.
+
 import (
 	"context"
 	"slices"
@@ -8,17 +11,22 @@ import (
 	"time"
 )
 
+// Live is an update in progress.
 type Live struct {
 	Started float64  `json:"started"`
 	Lines   []string `json:"lines"`
-	Now     float64  `json:"now"`
+	// Now is this machine's clock as it answered, which Started is on; a browser with a different
+	// clock counts the elapsed time from the two.
+	Now float64 `json:"now"`
 }
 
+// liveLines is how many lines an update keeps while running; a finished run keeps keptLines.
 const (
 	liveLines = 400
 	keptLines = 200
 )
 
+// liveLog collects an update's output; commands write to it from two streams at once.
 type liveLog struct {
 	mu      sync.Mutex
 	started time.Time
@@ -28,6 +36,8 @@ type liveLog struct {
 
 func newLiveLog() *liveLog { return &liveLog{started: time.Now()} }
 
+// Write takes a command's output line by line. A carriage return (a progress bar redrawing)
+// replaces the line instead of adding one.
 func (l *liveLog) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -46,6 +56,7 @@ func (l *liveLog) Write(p []byte) (int, error) {
 		if s[i] == '\r' {
 			l.partial = ""
 			s = s[i+1:]
+			// The next text redraws this line; keep only what follows.
 			continue
 		}
 		s = s[i+1:]
@@ -55,6 +66,7 @@ func (l *liveLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// note adds a line of its own: a step, or a command about to run.
 func (l *liveLog) note(line string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -88,6 +100,7 @@ func (l *liveLog) view() *Live {
 	return &Live{Started: float64(l.started.Unix()), Lines: lines, Now: float64(time.Now().Unix())}
 }
 
+// tail is the last lines, to keep with the run.
 func (l *liveLog) tail() []string {
 	v := l.view().Lines
 	return slices.Clone(v[max(0, len(v)-keptLines):])
@@ -104,6 +117,7 @@ func liveFrom(ctx context.Context) *liveLog {
 	return l
 }
 
+// noteStep adds a line to the update under way in ctx, if there is one.
 func noteStep(ctx context.Context, line string) {
 	if l := liveFrom(ctx); l != nil {
 		l.note(line)

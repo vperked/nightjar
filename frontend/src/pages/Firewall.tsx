@@ -7,6 +7,8 @@ import { Select } from '../components/Select';
 import { Skeleton } from '../components/Skeleton';
 import { NetworkTabs } from '../components/ui';
 
+// FirewallPage manages the whole firewall of this machine, or of a server through its agent
+// (?server=<id>).
 export function FirewallPage() {
   const [params, setParams] = useSearchParams();
   const server = params.get('server') || 'local';

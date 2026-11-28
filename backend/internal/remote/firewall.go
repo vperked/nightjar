@@ -1,5 +1,8 @@
 package remote
 
+// Firewall management through the agent: rules, attack defence and blocked addresses, over HTTPS
+// pinned by the token.
+
 import (
 	"bytes"
 	"context"
@@ -16,54 +19,68 @@ import (
 	"nightjar/internal/firewall"
 )
 
+// Firewall returns an agent's firewall and defence.
 func (m *Monitor) Firewall(ctx context.Context, id string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodGet, agent.FirewallPath, nil)
 }
 
+// AddFirewallRule adds a rule on an agent.
 func (m *Monitor) AddFirewallRule(ctx context.Context, id string, r firewall.Rule) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPost, agent.FirewallPath+"/rules", r)
 }
 
+// RemoveFirewallRule takes a rule off an agent.
 func (m *Monitor) RemoveFirewallRule(ctx context.Context, id, rule string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodDelete, agent.FirewallPath+"/rules/"+url.PathEscape(rule), nil)
 }
 
+// UpdateFirewallRule changes a rule's match, note or paused state on an agent.
 func (m *Monitor) UpdateFirewallRule(ctx context.Context, id, rule string, r firewall.Rule) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPut, agent.FirewallPath+"/rules/"+url.PathEscape(rule), r)
 }
 
+// OrderFirewall puts an agent's rules in the order given.
 func (m *Monitor) OrderFirewall(ctx context.Context, id string, ids []string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPut, agent.FirewallPath+"/order", map[string][]string{"ids": ids})
 }
 
+// SetFirewallDefault changes what an agent's firewall does with incoming traffic no rule decides.
+// It reverts unless kept with KeepFirewallDefault.
 func (m *Monitor) SetFirewallDefault(ctx context.Context, id, def string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPut, agent.FirewallPath+"/default", map[string]string{"default": def})
 }
 
+// KeepFirewallDefault keeps an agent's default change, or reverts it.
 func (m *Monitor) KeepFirewallDefault(ctx context.Context, id string, keep bool) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPost, agent.FirewallPath+"/default/keep", map[string]bool{"keep": keep})
 }
 
+// LockPort pins a port on an agent to the service listening on it.
 func (m *Monitor) LockPort(ctx context.Context, id string, port uint16, proto string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPost, agent.FirewallPath+"/locks", map[string]any{"port": port, "proto": proto})
 }
 
+// RelockPort pins a locked port on an agent to the service holding it now.
 func (m *Monitor) RelockPort(ctx context.Context, id, lock string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPut, agent.FirewallPath+"/locks/"+url.PathEscape(lock), nil)
 }
 
+// UnlockPort takes a lock off a port on an agent.
 func (m *Monitor) UnlockPort(ctx context.Context, id, lock string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodDelete, agent.FirewallPath+"/locks/"+url.PathEscape(lock), nil)
 }
 
+// SetDefense switches an agent's attack defence on or off.
 func (m *Monitor) SetDefense(ctx context.Context, id string, on bool) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodPut, agent.DefensePath, map[string]bool{"on": on})
 }
 
+// Unblock lets an address blocked by an agent's defence back in.
 func (m *Monitor) Unblock(ctx context.Context, id, address string) (agent.FirewallView, error) {
 	return m.firewallCall(ctx, id, http.MethodDelete, agent.BlockedPath+"/"+url.PathEscape(address), nil)
 }
 
+// ErrNoAgent means the server has no agent to ask.
 var ErrNoAgent = errors.New("this server has no agent; install it to manage its firewall from here")
 
 func (m *Monitor) firewallCall(ctx context.Context, id, method, path string, body any) (agent.FirewallView, error) {
@@ -86,7 +103,12 @@ func (m *Monitor) firewallCall(ctx context.Context, id, method, path string, bod
 	return v, nil
 }
 
+// agentCall asks a server's agent to manage something and reads its answer into out. noAgent is the
+// error for a server without an agent; tooOld is what to tell the user when the agent predates the
+// call.
 func (m *Monitor) agentCall(ctx context.Context, id, method, path string, body any, noAgent error, tooOld string, out any) error {
+	// Reading the firewall runs several commands, a change may wait on iptables' lock, and sshd
+	// checks and reloads its config.
 	status, raw, name, err := m.agentDo(ctx, id, method, path, body, noAgent, 30*time.Second)
 	if err != nil {
 		return err
@@ -104,10 +126,14 @@ func (m *Monitor) agentCall(ctx context.Context, id, method, path string, body a
 	return nil
 }
 
+// tooOldAgent reports whether an answer is from an agent that predates a call: 404, or 405 where
+// the path exists for another method.
 func tooOldAgent(status int, msg string) bool {
 	return (status == http.StatusNotFound && strings.Contains(msg, "page not found")) || status == http.StatusMethodNotAllowed
 }
 
+// agentDo sends a request to a server's agent and returns its status, body and the server's name
+// for errors. noAgent is the error for a server without an agent.
 func (m *Monitor) agentDo(ctx context.Context, id, method, path string, body any, noAgent error, timeout time.Duration) (int, []byte, string, error) {
 	m.mu.Lock()
 	e := m.find(id)
@@ -146,6 +172,7 @@ func (m *Monitor) agentDo(ctx context.Context, id, method, path string, body any
 	return resp.StatusCode, raw, h.Name, nil
 }
 
+// AgentError is an agent rejecting a request, with its reason.
 type AgentError struct {
 	Status int
 	Msg    string

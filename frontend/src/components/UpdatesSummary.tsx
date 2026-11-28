@@ -6,6 +6,7 @@ import type { RemoteHost, UpdatesResponse } from '../api/types';
 import { formatAgo, plural } from '../format';
 import { Section } from './ui';
 
+// UpdatesSummary is a server's updates in a line, linking to the Updates page for that server.
 export function UpdatesSummary({ h }: { h: Pick<RemoteHost, 'id' | 'name'> }) {
   const canEdit = useCanEdit();
   const [data, setData] = useState<UpdatesResponse>();

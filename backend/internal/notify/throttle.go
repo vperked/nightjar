@@ -7,6 +7,11 @@ import (
 	"nightjar/internal/discord"
 )
 
+// Throttling limits delivery, never history. A subject sending FlapLimit alerts within FlapWindow is
+// flapping: one message says so, the rest are held until it is quiet for SettleAfter. Overall delivery
+// is capped at PerMinute and PerHour, with held alerts summarised at most every SummaryGap.
+
+// Limits are the hub's throttling thresholds; a zero field turns that limit off.
 type Limits struct {
 	FlapLimit   int
 	FlapWindow  time.Duration
@@ -16,6 +21,7 @@ type Limits struct {
 	SummaryGap  time.Duration
 }
 
+// DefaultLimits are generous enough that an ordinary outage and recovery always get through.
 var DefaultLimits = Limits{
 	FlapLimit:   6,
 	FlapWindow:  30 * time.Minute,
@@ -25,23 +31,25 @@ var DefaultLimits = Limits{
 	SummaryGap:  5 * time.Minute,
 }
 
+// subjectLog is what the hub remembers about one subject's recent alerts.
 type subjectLog struct {
-	sent     []time.Time
+	sent     []time.Time // deliveries within FlapWindow
 	flapping bool
-	held     int
+	held     int // alerts kept back while flapping
 	last     Alert
 	area     string
 	subject  string
 	lastSeen time.Time
 }
 
+// admission is what the throttle decided for one alert.
 type admission int
 
 const (
-	admit admission = iota
-	startFlap
-	flapping
-	overRate
+	admit     admission = iota
+	startFlap           // this alert made its subject flapping: keep it and say so once
+	flapping            // its subject is flapping: keep it
+	overRate            // too many alerts overall: hold it for the summary
 )
 
 func subjectKey(area, subject, title string) string {
@@ -51,6 +59,7 @@ func subjectKey(area, subject, title string) string {
 	return area + "\x00" + title
 }
 
+// since drops the times before cutoff from ts, which is oldest first.
 func since(ts []time.Time, cutoff time.Time) []time.Time {
 	i := 0
 	for i < len(ts) && ts[i].Before(cutoff) {
@@ -59,6 +68,7 @@ func since(ts []time.Time, cutoff time.Time) []time.Time {
 	return ts[i:]
 }
 
+// admit decides whether an alert about to be delivered may go out now. h.mu must be held.
 func (h *Hub) admit(a Alert, area, subject string, now time.Time) admission {
 	l := h.Limits
 	key := subjectKey(area, subject, a.Title)
@@ -90,6 +100,7 @@ func (h *Hub) admit(a Alert, area, subject string, now time.Time) admission {
 	return admit
 }
 
+// flapNotice says a subject's alerts are paused.
 func (h *Hub) flapNotice(a Alert) Alert {
 	l := h.Limits
 	return newAlert("Alerts paused: "+a.Title,
@@ -99,6 +110,8 @@ func (h *Hub) flapNotice(a Alert) Alert {
 		discord.Warning, a.Fields, a.Category)
 }
 
+// settled returns the message for each subject whose flapping has calmed, and forgets subjects with
+// nothing recent.
 func (h *Hub) settled(now time.Time) (out []settledSubject) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

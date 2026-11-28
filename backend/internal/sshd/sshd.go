@@ -1,3 +1,5 @@
+// Package sshd manages SSH access: authorized_keys per account and whether sshd accepts passwords.
+// Disabling passwords reverts after two minutes unless kept, and the deadline survives restarts.
 package sshd
 
 import (
@@ -24,31 +26,50 @@ import (
 
 var log = logx.Component("SSH")
 
+// DropIn is the name of Nightjar's file in sshd_config.d.
 const DropIn = "00-nightjar-keys-only.conf"
 
+// pendingMark starts the line in DropIn saying when keys only goes back unless kept.
 const pendingMark = "# nightjar-pending-until: "
 
+// Access is who may log in over SSH, as the dashboard shows it.
 type Access struct {
-	Ports         []uint16 `json:"ports"`
-	PasswordLogin bool     `json:"password_login"`
-	KeysOnly      bool     `json:"keys_only"`
-	Pending       *Pending `json:"pending,omitempty"`
-	Users         []User   `json:"users"`
-	Problem       string   `json:"problem,omitempty"`
-	Now           int64    `json:"now"`
+	// Ports are the ports sshd listens on.
+	Ports []uint16 `json:"ports"`
+	// PasswordLogin is sshd taking passwords now, as sshd -T reads its config.
+	PasswordLogin bool `json:"password_login"`
+	// KeysOnly is Nightjar's file turning passwords off being in place.
+	KeysOnly bool `json:"keys_only"`
+	// Pending is keys only waiting to be kept; at Until it goes back by itself.
+	Pending *Pending `json:"pending,omitempty"`
+	Users   []User   `json:"users"`
+	// Problem says why logins cannot be managed here.
+	Problem string `json:"problem,omitempty"`
+	// Now is this machine's clock when it answered, in unix seconds; Pending.Until is on it so a
+	// browser with another clock can count down.
+	Now int64 `json:"now"`
 }
 
+// Pending is keys only waiting to be kept.
 type Pending struct {
 	Until int64 `json:"until"`
 }
 
+// Manager manages SSH logins. Its methods are safe for concurrent use.
 type Manager struct {
-	Dir        string
-	Passwd     string
-	Proc       string
-	Exec       func(ctx context.Context, name string, args ...string) (string, error)
-	Now        func() time.Time
+	// Dir is sshd's config folder; empty is /etc/ssh.
+	Dir string
+	// Passwd is the accounts file; empty is /etc/passwd.
+	Passwd string
+	// Proc is where /proc is, for the ports sshd listens on; empty is /proc.
+	Proc string
+	// Exec runs sshd and systemctl; nil runs them. For tests.
+	Exec func(ctx context.Context, name string, args ...string) (string, error)
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+	// KeepWithin is how long keys only waits to be kept; zero is two minutes.
 	KeepWithin time.Duration
+	// CheckEvery is how often Run looks for keys only not kept in time; zero is five seconds.
 	CheckEvery time.Duration
 
 	mu sync.Mutex
@@ -69,10 +90,12 @@ func (m *Manager) now() time.Time {
 	return time.Now()
 }
 
+// run runs a command and gives its output; an error carries the last line it printed.
 func (m *Manager) run(ctx context.Context, name string, args ...string) (string, error) {
 	if m.Exec != nil {
 		return m.Exec(ctx, name, args...)
 	}
+	// sshd lives in sbin, which a service's PATH may leave out.
 	if _, err := exec.LookPath(name); err != nil && name == "sshd" {
 		if _, err := os.Stat("/usr/sbin/sshd"); err == nil {
 			name = "/usr/sbin/sshd"
@@ -90,8 +113,11 @@ func (m *Manager) run(ctx context.Context, name string, args ...string) (string,
 	return string(out), err
 }
 
+// effective is sshd's config as sshd -T reads it: each setting, lower-case, and its value.
 func (m *Manager) effective(ctx context.Context) (map[string]string, error) {
 	out, err := m.run(ctx, "sshd", "-T")
+	// sshd refuses to check its config without the directory its service creates on start; one
+	// started on demand by ssh.socket may not have run yet.
 	if err != nil && m.Exec == nil {
 		if _, dir, ok := strings.Cut(out, "Missing privilege separation directory: "); ok {
 			dir = strings.TrimSpace(strings.SplitN(dir, "\n", 2)[0])
@@ -120,10 +146,13 @@ func (m *Manager) effective(ctx context.Context) (map[string]string, error) {
 	return settings, nil
 }
 
+// passwords reports whether sshd takes passwords: by the password method, or by
+// keyboard-interactive (PAM's way; challengeresponseauthentication before OpenSSH 8.7).
 func passwords(settings map[string]string) bool {
 	return settings["passwordauthentication"] == "yes" || settings["kbdinteractiveauthentication"] == "yes" || settings["challengeresponseauthentication"] == "yes"
 }
 
+// pendingLocked is when keys only goes back unless kept; zero when it is kept or off.
 func (m *Manager) pendingLocked() time.Time {
 	b, err := os.ReadFile(m.dropIn())
 	if err != nil {
@@ -144,6 +173,7 @@ func (m *Manager) keysOnlyLocked() bool {
 	return err == nil
 }
 
+// State is who may log in over SSH now.
 func (m *Manager) State(ctx context.Context) Access {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -166,6 +196,8 @@ func (m *Manager) stateLocked(ctx context.Context) Access {
 	return a
 }
 
+// ports are the ports sshd listens on: read live for the machine's own config, else from the
+// config in Dir.
 func (m *Manager) ports() []uint16 {
 	if m.Dir == "" {
 		return ddos.SSHPorts(cmp.Or(m.Proc, "/proc"))
@@ -178,6 +210,7 @@ func (m *Manager) ports() []uint16 {
 	return slices.Compact(ports)
 }
 
+// problemLocked says why passwords cannot be turned off here; empty when they can.
 func (m *Manager) problemLocked() string {
 	if _, err := os.Stat(m.config()); err != nil {
 		return fmt.Sprintf("There is no SSH server config at %s, so SSH logins can't be managed here.", m.config())
@@ -189,6 +222,8 @@ func (m *Manager) problemLocked() string {
 	case inc.inMatch:
 		return fmt.Sprintf("%s reads %s/*.conf inside a Match block (%s), so Nightjar's setting would only apply to some logins. Move the Include line above every Match block.", m.config(), m.dropDir(), inc.where)
 	}
+	// Nightjar must be able to write the directory: as root, and not in a sandbox that made it
+	// read-only.
 	dir := m.dropDir()
 	if _, err := os.Stat(dir); err != nil {
 		dir = m.dir()
@@ -204,6 +239,7 @@ func (m *Manager) problemLocked() string {
 	return ""
 }
 
+// AddKey adds a public key to an account's authorized_keys; a key already there is left as it is.
 func (m *Manager) AddKey(ctx context.Context, user, line string) error {
 	k, err := ParseKey(line)
 	if err != nil {
@@ -225,10 +261,13 @@ func (m *Manager) AddKey(ctx context.Context, user, line string) error {
 	return nil
 }
 
+// SetKeysOnly turns keys only on (password logins off) or off. Turning it on requires the account
+// the owner logs in as (user) to have a key, or they would be locked out; it takes effect at once
+// and reverts unless Keep is called within KeepWithin. Turning it off is immediate.
 func (m *Manager) SetKeysOnly(ctx context.Context, on bool, user string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ctx = context.WithoutCancel(ctx)
+	ctx = context.WithoutCancel(ctx) // half a change is worse than a slow one
 	if !on {
 		if !m.keysOnlyLocked() {
 			return nil
@@ -277,6 +316,7 @@ func (m *Manager) SetKeysOnly(ctx context.Context, on bool, user string) error {
 	return nil
 }
 
+// Keep keeps keys only (keep), or puts passwords back now.
 func (m *Manager) Keep(ctx context.Context, keep bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -287,6 +327,7 @@ func (m *Manager) Keep(ctx context.Context, keep bool) error {
 		log.Info("Password logins put back")
 		return m.revertLocked(context.WithoutCancel(ctx))
 	}
+	// The same settings without the deadline: nothing for sshd to reload.
 	if err := m.writeDropIn(time.Time{}); err != nil {
 		return err
 	}
@@ -294,6 +335,7 @@ func (m *Manager) Keep(ctx context.Context, keep bool) error {
 	return nil
 }
 
+// Lapse puts passwords back when keys only was not kept in time. Run calls it every CheckEvery.
 func (m *Manager) Lapse(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -307,6 +349,9 @@ func (m *Manager) Lapse(ctx context.Context) {
 	}
 }
 
+// Run restores passwords if the last run left keys only waiting (nobody can keep it now), then
+// until ctx ends restores them when it is not kept in time. Keys only still waiting at shutdown is
+// also reverted.
 func (m *Manager) Run(ctx context.Context) {
 	m.mu.Lock()
 	if !m.pendingLocked().IsZero() {
@@ -336,6 +381,7 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+// revertLocked takes Nightjar's file out and reloads sshd.
 func (m *Manager) revertLocked(ctx context.Context) error {
 	if err := os.Remove(m.dropIn()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("could not remove %s: %w", m.dropIn(), err)
@@ -346,6 +392,9 @@ func (m *Manager) revertLocked(ctx context.Context) error {
 	return nil
 }
 
+// writeDropIn writes Nightjar's file whole, with the deadline to keep it by (zero: kept).
+// ChallengeResponseAuthentication is the older name of KbdInteractiveAuthentication, which OpenSSH
+// before 8.7 reads separately; newer versions treat it as the same setting without a warning.
 func (m *Manager) writeDropIn(until time.Time) error {
 	var b strings.Builder
 	b.WriteString("# Written by Nightjar: SSH logins with keys only, no passwords. Turn it off in Nightjar,\n")
@@ -357,6 +406,7 @@ func (m *Manager) writeDropIn(until time.Time) error {
 	if err := os.MkdirAll(m.dropDir(), 0o755); err != nil {
 		return err
 	}
+	// The temporary name does not end in .conf, so sshd never reads it half-written.
 	tmp := m.dropIn() + ".tmp"
 	if err := os.WriteFile(tmp, []byte(b.String()), 0o644); err != nil {
 		return err
@@ -368,6 +418,9 @@ func (m *Manager) writeDropIn(until time.Time) error {
 	return nil
 }
 
+// reload makes sshd re-read its config, keeping sessions open. Ubuntu and Debian name the service
+// ssh, others sshd. One not running (ssh.socket starts it on first login) reads the new config when
+// it starts.
 func (m *Manager) reload(ctx context.Context) error {
 	var last error
 	for _, unit := range []string{"ssh", "sshd"} {
@@ -384,6 +437,7 @@ func (m *Manager) reload(ctx context.Context) error {
 	return last
 }
 
+// lastLine is the last line a command printed, else its error.
 func lastLine(out string, err error) string {
 	if msg := strings.TrimSpace(out); msg != "" {
 		lines := strings.Split(msg, "\n")
@@ -392,14 +446,16 @@ func lastLine(out string, err error) string {
 	return err.Error()
 }
 
+// directive is one line of sshd's config: where it is, and whether a Match block holds it.
 type directive struct {
 	file  string
 	line  int
-	key   string
+	key   string // lower-case
 	args  []string
 	match bool
 }
 
+// walk reads sshd's config in the order sshd does, with each Include read where it is.
 func (m *Manager) walk() []directive {
 	var out []directive
 	var read func(path string, inMatch bool, depth int)
@@ -440,11 +496,14 @@ func (m *Manager) walk() []directive {
 	return out
 }
 
+// included is whether sshd's config reads Nightjar's file, and where.
 type included struct {
 	found, inMatch bool
 	where          string
 }
 
+// includes finds the Include that would read Nightjar's file, there or not; one outside any Match
+// block wins.
 func (m *Manager) includes() included {
 	var inc included
 	for _, d := range m.walk() {
@@ -467,6 +526,8 @@ func (m *Manager) includes() included {
 	return inc
 }
 
+// overriddenBy names what most likely keeps passwords on despite Nightjar's file: sshd keeps the
+// first value it reads, so a setting read earlier wins.
 func (m *Manager) overriddenBy() string {
 	names := map[string]string{"passwordauthentication": "PasswordAuthentication", "kbdinteractiveauthentication": "KbdInteractiveAuthentication", "challengeresponseauthentication": "ChallengeResponseAuthentication"}
 	for _, d := range m.walk() {
@@ -480,6 +541,8 @@ func (m *Manager) overriddenBy() string {
 	return "something in sshd's config turns them back on after Nightjar's file; look for PasswordAuthentication or KbdInteractiveAuthentication set to yes"
 }
 
+// configLine splits an sshd config line into keyword and arguments ("Port 2222", "Port=2222"),
+// dropping any comment.
 func configLine(line string) (string, []string) {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.HasPrefix(line, "#") {
@@ -490,6 +553,7 @@ func configLine(line string) (string, []string) {
 	}
 	key, rest, _ := strings.Cut(line, "=")
 	if f := strings.Fields(key); len(f) > 1 {
+		// The = was in a value, or there was none: the keyword ends at the first space.
 		key, rest, _ = strings.Cut(strings.Join(strings.Fields(line), " "), " ")
 		rest = strings.TrimPrefix(strings.TrimSpace(rest), "=")
 	}

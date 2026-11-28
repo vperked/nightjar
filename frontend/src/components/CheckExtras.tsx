@@ -9,15 +9,21 @@ import { CodeBlock } from './Markdown';
 import { Section } from './ui';
 import { useToast } from './Toasts';
 
+// Heartbeat ping URL and history, and repairs made by Nightjar.
+
+// pingURL is where a heartbeat's job pings.
 export const pingURL = (token: string) => `${window.location.origin}/ping/${token}`;
 
 const when = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
+// runtime is how long a heartbeat's last run took, when both ends pinged.
 export function runtime(svc: Service): number | null {
   const p = svc.pings;
   return p && p.start > 0 && p.ok >= p.start ? p.ok - p.start : null;
 }
 
+// usePingToken fetches the token from the check itself; the services list omits it because
+// viewers can read that list.
 function usePingToken(svc: Service): string | undefined {
   const canEdit = useCanEdit();
   const [token, setToken] = useState<string>();

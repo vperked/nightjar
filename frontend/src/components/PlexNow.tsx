@@ -7,8 +7,12 @@ import { formatClock, formatKbps, plural } from '../format';
 import { usePoll } from '../hooks/usePoll';
 import { Section, State } from './ui';
 
+// What is playing on Plex, shared by the overview and the Plex page so the overview doesn't load
+// the whole Plex page.
+
 export const plexState = (s: PlexState['status']) => (s === 'pending' ? 'unknown' : s);
 
+// Decision names how the server delivers a stream; transcodes are the ones that cost CPU.
 export function Decision({ stream }: { stream: Pick<PlexStream, 'decision' | 'hw_transcode'> }) {
   return (
     <span className={`decision ${stream.decision === 'transcode' ? 'transcode' : ''}`}>
@@ -35,7 +39,9 @@ function Progress({ stream }: { stream: PlexStream }) {
   );
 }
 
+// With onManage, each row opens that stream's details and controls.
 export function NowPlaying({ streams, compact = false, onManage }: { streams: PlexStream[]; compact?: boolean; onManage?: (s: PlexStream) => void }) {
+  // A viewer opens the same sheet without its controls, labelled Details.
   const manage = useCanEdit() ? 'Manage' : 'Details';
   if (streams.length === 0)
     return (
@@ -134,7 +140,10 @@ export function NowPlaying({ streams, compact = false, onManage }: { streams: Pl
 
 const fetchSummary = () => api.plex('summary');
 
+// PlexSummary is the overview's Plex block: what's playing right now.
 export function PlexSummary() {
+  // With Plex monitoring off there is nothing to poll; enabling it restarts the monitor and
+  // reloads.
   const [on, setOn] = useState(true);
   const plex = usePoll(fetchSummary, 10000, on);
   const off = plex.data?.enabled === false;

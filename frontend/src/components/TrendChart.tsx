@@ -2,10 +2,14 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useCharts } from '../appearance';
 
 export interface Point {
+  /** Unix seconds. */
   t: number;
+  /** Null breaks the line (e.g. a failed check); sparklines bridge it. */
   v: number | null;
 }
 
+// withGaps inserts a null between points more than one step apart, so missing readings draw as a
+// gap.
 export function withGaps(points: Point[], step: number): Point[] {
   const out: Point[] = [];
   for (const p of points) {
@@ -18,6 +22,7 @@ export function withGaps(points: Point[], step: number): Point[] {
 
 export interface Series {
   label: string;
+  /** A CSS colour, normally var(--series-N). */
   color: string;
   points: Point[];
 }
@@ -25,16 +30,24 @@ export interface Series {
 interface Props {
   series: Series[];
   height?: number;
+  /** Sparkline mode: no axes, scaled to its own range. */
   compact?: boolean;
+  /** Draw every reading as is, for counts whose steps matter (streams playing). */
   raw?: boolean;
+  /** Fixed y max (e.g. 100 for percentages); ignored by sparklines. */
   max?: number;
   format: (v: number) => string;
+  // tip formats tooltip values when axis labels omit the unit (11 → "11 MB/s"); format otherwise.
   tip?: (v: number) => string;
+  /** Timestamps to flag along the baseline (failures). */
   markers?: number[];
   emptyText?: string;
+  // onScrub replaces the tooltip: the parent shows the hovered moment and gets null when the
+  // pointer leaves.
   onScrub?: (hover: Scrub | null) => void;
 }
 
+// Scrub is the hovered moment: its formatted time and each series' value then.
 export interface Scrub {
   time: string;
   values: (number | null)[];
@@ -44,6 +57,7 @@ const AXIS = { top: 10, right: 4, bottom: 24 };
 const Y_TICKS = 4;
 const TIME_STEPS = [60, 300, 900, 1800, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 3 * 86400, 7 * 86400];
 
+// niceStep is a 1/2/2.5/5 × 10ⁿ step that splits [0, v] into about `ticks` parts.
 function niceStep(v: number, ticks: number): number {
   if (v <= 0) return 1;
   const raw = v / ticks;
@@ -52,8 +66,10 @@ function niceStep(v: number, ticks: number): number {
   return 10 * mag;
 }
 
+// A month, for tick spacing: spans too long for weekly ticks use the first of every month or few.
 const MONTH = 30 * 86400;
 
+// timeTicks picks round local times across [t0, t1]. Exported for tests.
 export function timeTicks(t0: number, t1: number, maxTicks: number): { ticks: number[]; step: number } {
   if ((t1 - t0) / TIME_STEPS[TIME_STEPS.length - 1] > maxTicks) {
     const every = [1, 2, 3, 6, 12].find((m) => (t1 - t0) / (m * MONTH) <= maxTicks) ?? 12;
@@ -67,17 +83,23 @@ export function timeTicks(t0: number, t1: number, maxTicks: number): { ticks: nu
   const step = TIME_STEPS.find((s) => (t1 - t0) / s <= maxTicks) ?? TIME_STEPS[TIME_STEPS.length - 1];
   const ticks: number[] = [];
   if (step < 3600) {
+    // Minutes: an offset change moves the clock by whole half hours, so fixed steps stay on the
+    // minute.
     const offset = new Date(t0 * 1000).getTimezoneOffset() * 60;
     for (let t = Math.ceil((t0 - offset) / step) * step + offset; t <= t1; t += step) ticks.push(t);
     return { ticks, step };
   }
+  // Hours and days walk the local calendar so a DST change doesn't shift midnight or 6-hourly
+  // ticks.
   const hours = step / 3600;
   const days = step / 86400;
   const start = new Date(t0 * 1000);
   for (let day = new Date(start.getFullYear(), start.getMonth(), start.getDate()); day.getTime() / 1000 <= t1; day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) {
+    // Multi-day steps use every nth day since the epoch so ticks don't shift as the range slides.
     if (days > 1 && Math.round(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()) / 86400000) % days !== 0) continue;
     for (let h = 0; h < 24; h += Math.max(1, hours)) {
       const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h);
+      // An hour the clocks skip comes back as the next one; that one gets its own tick.
       if (at.getHours() !== h) continue;
       const t = at.getTime() / 1000;
       if (t >= t0 && t <= t1) ticks.push(t);
@@ -88,6 +110,7 @@ export function timeTicks(t0: number, t1: number, maxTicks: number): { ticks: nu
 
 function formatTick(t: number, step: number): string {
   const d = new Date(t * 1000);
+  // Month ticks name the month, and the year at each January.
   if (step >= MONTH) return d.toLocaleDateString([], d.getMonth() === 0 ? { month: 'short', year: 'numeric' } : { month: 'short' });
   if (step >= 86400 || (d.getHours() === 0 && d.getMinutes() === 0)) return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   return d.toLocaleTimeString([], step >= 3600 ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
@@ -100,6 +123,7 @@ function formatHover(t: number, span: number): string {
   return new Date(t * 1000).toLocaleString([], opts);
 }
 
+// useWidth follows the element's rendered width so the chart draws at real pixels.
 function useWidth(ref: React.RefObject<HTMLDivElement>): number {
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -114,6 +138,7 @@ function useWidth(ref: React.RefObject<HTMLDivElement>): number {
   return width;
 }
 
+// nearest is the point closest to t, by binary search; points are in time order.
 function nearest(points: Point[], t: number): Point | undefined {
   if (points.length === 0) return undefined;
   let lo = 0;
@@ -140,6 +165,7 @@ function runs(points: Point[], bridge: boolean): Point[][] {
   return out;
 }
 
+// thin averages a run into at most `buckets` points so a sparkline shows the trend, not the noise.
 function thin(run: Point[], buckets: number): Point[] {
   if (run.length <= buckets || buckets < 2) return run;
   const out: Point[] = [];
@@ -149,10 +175,12 @@ function thin(run: Point[], buckets: number): Point[] {
     if (!part.length) continue;
     out.push({ t: part.reduce((n, p) => n + p.t, 0) / part.length, v: part.reduce((n, p) => n + (p.v as number), 0) / part.length });
   }
+  // The newest reading stays exact so the line ends where the number says.
   out[out.length - 1] = run[run.length - 1];
   return out;
 }
 
+// curve is a monotone cubic through the points: smooth, never overshooting a reading.
 function curve(pts: [number, number][]): string {
   const f = (n: number) => n.toFixed(1);
   if (pts.length < 3) return pts.map(([x, y], i) => `${i ? 'L' : 'M'}${f(x)},${f(y)}`).join('');
@@ -176,14 +204,20 @@ function curve(pts: [number, number][]): string {
   return d;
 }
 
+// Charts are drawn on a dot matrix unless Settings → Appearance asks for lines. Each column is a
+// whole number of dots high, so no dot is ever cut.
 const PITCH = { compact: 5, full: 6 };
 const DOT = { compact: 1.6, full: 1.35 };
 
 interface Column {
+  /** The column's left edge. */
   x: number;
+  /** Dots lit, from the baseline. */
   lit: number;
 }
 
+// sample is the run's value at the centre of each dot column: the line between readings, or with
+// `raw` the reading in force then.
 function sample(run: Point[], x: (t: number) => number, left: number, pitch: number, raw: boolean): { x: number; v: number }[] {
   const out: { x: number; v: number }[] = [];
   if (!run.length) return out;
@@ -202,6 +236,7 @@ function sample(run: Point[], x: (t: number) => number, left: number, pitch: num
   return out;
 }
 
+// cells is a path of whole dot cells: each column from `from` (a row edge) up or down, `lit` dots.
 function cells(cols: Column[], from: number, pitch: number, down = false, only?: number): string {
   return cols
     .filter((c) => c.lit > 0)
@@ -213,6 +248,8 @@ function cells(cols: Column[], from: number, pitch: number, down = false, only?:
     .join('');
 }
 
+// TrendChart is a line over a dotted area with one y-axis, time ticks and a crosshair tooltip; or,
+// when compact, a sparkline of dot columns.
 export function TrendChart({ series, height = 180, compact = false, raw = false, max, format, markers = [], emptyText = 'Collecting data…', onScrub, tip = format }: Props) {
   const dotId = useId().replace(/:/g, '');
   const dots = useCharts() === 'dots';
@@ -232,6 +269,7 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
     let yMax: number;
     let yTicks: number[] = [];
     if (compact) {
+      // Sparklines scale to their own range with some headroom.
       const lo = Math.min(...values);
       const hi = Math.max(...values);
       const padding = Math.max((hi - lo) * 0.25, Math.abs(hi) * 0.05, 1e-9);
@@ -245,6 +283,7 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
     }
 
     const left = compact ? 0 : Math.max(...yTicks.map((v) => format(v).length)) * 6.6 + 12;
+    // A sparkline's fill runs to its bottom edge so a tile can bleed it to the card's edge.
     const pad = compact ? { top: 0, right: 0, bottom: 0, left: 0 } : { ...AXIS, left };
     const plotW = Math.max(1, width - pad.left - pad.right);
     const x = (t: number) => pad.left + ((t - t0) / (t1 - t0)) * plotW;
@@ -252,13 +291,17 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
     const base = height - pad.bottom;
 
     const pitch = compact ? PITCH.compact : PITCH.full;
+    // The dot grid lines up with the baseline and the plot's left edge.
     const rows = Math.floor((base - pad.top) / pitch);
     const top = base - rows * pitch;
+    // A two-series sparkline (in and out) is mirrored: the first grows up, the second down.
     const mirror = dots && compact && series.length === 2;
     const mid = base - Math.floor(rows / 2) * pitch;
     const peak = mirror ? Math.max(...values, 1e-9) : 0;
 
     const paths = series.map((s, i) => {
+      // Readings are averaged to about one per five (sparkline) or six (full chart) pixels so noise
+      // reads as a trend; hovering still shows each reading.
       const segs = runs(s.points, compact).map((r) => (raw ? r : thin(r, Math.round((x(r[r.length - 1].t) - x(r[0].t)) / pitch))));
       const draw = (r: Point[]) => (raw ? r.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v as number).toFixed(1)}`).join('') : curve(r.map((p) => [x(p.t), y(p.v as number)])));
       const line = segs.map(draw).join('');
@@ -266,17 +309,20 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
       const cols: Column[] = segs.flatMap((r) =>
         sample(r, x, pad.left, pitch, raw).map((c) => {
           const share = mirror ? c.v / peak : (Math.min(c.v, yMax) - yMin) / (yMax - yMin || 1);
+          // A sparkline always lights its bottom dot so a quiet stretch still reads as data.
           return { x: c.x, lit: Math.min(room, Math.max(compact ? 1 : 0, Math.round(share * room))) };
         }),
       );
       const down = mirror && i === 1;
       const from = mirror ? mid : base;
+      // As lines, the area is a gradient under the curve; as dots, whole cells.
       const area = dots
         ? cells(cols, from, pitch, down)
         : segs
             .filter((r) => r.length > 1)
             .map((r) => `M${x(r[0].t).toFixed(1)},${base}` + draw(r).replace(/^M/, 'L') + `L${x(r[r.length - 1].t).toFixed(1)},${base}Z`)
             .join('');
+      // The top dot of each sparkline column is fully lit so the trend reads as a line of dots.
       const crest = dots && compact ? cells(cols, from, pitch, down, 1) : '';
       const last = [...s.points].reverse().find((p) => p.v !== null);
       return { line, area, crest, cols, from, down, last };
@@ -285,6 +331,8 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
     return { t0, t1, x, y, pad, base, paths, yTicks, time, pitch, top, mirror, mid };
   }, [series, width, height, max, compact, raw, format, dots]);
 
+  // Showing a different stretch of time (another range) redraws in; live readings only slide the
+  // window.
   const view = useRef({ span: 0, n: 0 });
   const span = model ? model.t1 - model.t0 : 0;
   if (span && view.current.span && Math.abs(span - view.current.span) / view.current.span > 0.3) view.current.n++;
@@ -303,6 +351,7 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
     const rect = ref.current!.getBoundingClientRect();
     const t = t0 + ((e.clientX - rect.left - pad.left) / (rect.width - pad.left - pad.right)) * (t1 - t0);
     const p = nearest(series[0].points, Math.max(t0, Math.min(t1, t)));
+    // Moving within the same reading changes nothing, so the parent isn't told.
     if ((p ? p.t : null) === hoverT) return;
     setHoverT(p ? p.t : null);
     if (onScrub) onScrub(p ? { time: formatHover(p.t, t1 - t0), values: series.map((s) => nearest(s.points, p.t)?.v ?? null) } : null);
@@ -313,6 +362,7 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
   };
   const hx = hoverT !== null ? x(hoverT) : null;
   const hovered = hoverT === null ? [] : series.map((s) => nearest(s.points, hoverT));
+  // The tooltip sits beside the crosshair, flipping left near the right edge.
   const tipLeft = hx !== null && hx > width - 170;
 
   return (
@@ -353,7 +403,13 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
           {paths.map((p, i) => (
             <g key={i}>
               {(!dots || compact || i === 0) && <path d={p.area} className={dots ? (compact ? 'dots' : 'dots full') : undefined} fill={`url(#${dotId}-${i})`} />}
-              {dots && compact ? <path d={p.crest} fill={`url(#${dotId}-${i})`} /> : <path d={p.line} className="line" stroke={series[i].color} strokeDasharray={i === 1 ? '5 4' : undefined} />}
+              {dots && compact ? (
+                <path d={p.crest} fill={`url(#${dotId}-${i})`} />
+              ) : (
+                // The second line is dashed so it never relies on shade alone (the palette is black
+                // and white).
+                <path d={p.line} className="line" stroke={series[i].color} strokeDasharray={i === 1 ? '5 4' : undefined} />
+              )}
             </g>
           ))}
         </g>
@@ -372,7 +428,12 @@ export function TrendChart({ series, height = 180, compact = false, raw = false,
       {hoverT !== null && hx !== null && !onScrub && (
         <div
           className="tooltip"
-          style={{ left: tipLeft ? hx - 12 : hx + 12, top: compact ? 0 : pad.top, transform: `${tipLeft ? 'translateX(-100%) ' : ''}${compact ? 'translateY(calc(-100% - 6px))' : ''}` || undefined }}
+          style={{
+            left: tipLeft ? hx - 12 : hx + 12,
+            top: compact ? 0 : pad.top,
+            // Sparklines are short, so their tooltip floats above them.
+            transform: `${tipLeft ? 'translateX(-100%) ' : ''}${compact ? 'translateY(calc(-100% - 6px))' : ''}` || undefined,
+          }}
         >
           <div className="tooltip-time">{formatHover(hoverT, t1 - t0)}</div>
           {series.map((s, i) => {

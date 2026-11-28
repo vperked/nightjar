@@ -6,13 +6,17 @@ import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 import { SettingsGroup } from './SettingsGroup';
 
+// Activity log of changes made from the dashboard, Discord buttons or Nightjar itself.
+
 const when = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
+// merge combines entry lists, newest first, deduplicated by id.
 const merge = (...lists: ActivityEntry[][]) => [...new Map(lists.flat().map((a) => [a.id, a])).values()].sort((a, b) => b.id - a.id);
 
 export function ActivityPanel() {
   const fetch = useCallback(() => api.activity(), []);
   const { data } = usePoll(fetch, 30000, true, 'activity');
+  // kept holds entries that slid off the polled first page, so no gap opens before older pages.
   const [kept, setKept] = useState<ActivityEntry[]>([]);
   const [end, setEnd] = useState(false);
   const now = useNow(30000);

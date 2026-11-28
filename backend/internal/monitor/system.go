@@ -17,6 +17,8 @@ import (
 	"nightjar/internal/units"
 )
 
+// serviceWatcher polls systemd in the background and alerts when a service fails, keeps
+// restarting, or recovers.
 type serviceWatcher struct {
 	handler
 	lastPoll float64
@@ -52,6 +54,8 @@ func (h *serviceWatcher) alert(ctx context.Context, m *units.Monitor, e units.Ev
 	u := e.Unit
 	name := strings.TrimSuffix(u.Name, ".service")
 	hook := discord.About(h.ctx.Webhook, "unit:"+u.Name)
+	// logs reads the journal once and returns the fields giving the likely cause, its fix and the
+	// last lines as evidence.
 	logs := func() []discord.Field {
 		lines, err := m.Logs(ctx, u.Name, 80)
 		if err != nil || len(lines) == 0 {
@@ -94,6 +98,7 @@ func (h *serviceWatcher) alert(ctx context.Context, m *units.Monitor, e units.Ev
 	}
 }
 
+// clipField keeps a Discord field under its 1024-character limit.
 func clipField(s string) string {
 	if len(s) > 1000 {
 		return s[:1000] + "…"
@@ -103,12 +108,16 @@ func clipField(s string) string {
 
 const drivesKey = "smart.drives"
 
+// driveWatcher reads SMART on its own interval. A per-drive baseline kept in the database
+// ensures each problem is announced once.
 type driveWatcher struct {
 	handler
-	lastRead  float64
-	lastErr   string
-	running   atomic.Bool
-	wg        sync.WaitGroup
+	lastRead float64
+	lastErr  string
+	running  atomic.Bool
+	wg       sync.WaitGroup
+	// baselines and silent hold what the database knows of each drive, so an unavailable or failing
+	// database does not repeat announcements. Used only by the reading goroutine.
 	baselines map[string]baseline
 	silent    map[string]bool
 }
@@ -140,6 +149,7 @@ func (h *driveWatcher) check(s *Snapshot) {
 		for _, d := range drives {
 			switch {
 			case d.Error != "":
+				// A drive that stopped answering is often a dying disk.
 				if !d.Asleep && d.Checked != 0 {
 					h.unanswered(d)
 				}
@@ -154,10 +164,11 @@ func (h *driveWatcher) check(s *Snapshot) {
 	}()
 }
 
+// baseline is what has already been announced about a drive.
 type baseline struct {
 	Failing                                         bool
 	Reallocated, Pending, Uncorrectable, Media, CRC int64
-	WearStep                                        int
+	WearStep                                        int // wear in steps of 25% once past 100%
 	SpareLow                                        bool
 }
 
@@ -177,6 +188,8 @@ func baselineOf(d smart.Drive) baseline {
 	return b
 }
 
+// driveDevice is where a drive is read. Drives behind a RAID controller share one device
+// (/dev/bus/0) and differ by smartctl type (megaraid,0 and megaraid,1).
 func driveDevice(d smart.Drive) string {
 	if strings.Contains(d.Type, ",") {
 		return d.Device + " " + d.Type
@@ -191,10 +204,13 @@ func driveName(d smart.Drive) string {
 	return driveDevice(d)
 }
 
+// driveID names a drive across reboots, which can reorder device names.
 func driveID(d smart.Drive) string { return cmp.Or(d.Serial, driveDevice(d)) }
 
+// unansweredKey marks a drive whose lost answer was already announced.
 func unansweredKey(d smart.Drive) string { return "smart.unanswered." + driveID(d) }
 
+// unanswered announces, once per outage, a drive that was read before and now cannot be.
 func (h *driveWatcher) unanswered(d smart.Drive) {
 	key := unansweredKey(d)
 	if h.silent[key] || h.ctx.Store.Meta(key) != "" {
@@ -212,6 +228,7 @@ func (h *driveWatcher) unanswered(d smart.Drive) {
 	}
 }
 
+// answering clears a drive's outage once it reads again.
 func (h *driveWatcher) answering(d smart.Drive) {
 	if key := unansweredKey(d); h.silent[key] || h.ctx.Store.Meta(key) != "" {
 		delete(h.silent, key)
@@ -220,6 +237,7 @@ func (h *driveWatcher) answering(d smart.Drive) {
 	}
 }
 
+// compare announces what is new about a drive read every interval seconds.
 func (h *driveWatcher) compare(d smart.Drive, now, interval float64) {
 	key := "smart.baseline." + driveID(d)
 	old, known := h.baselines[key]
@@ -266,8 +284,10 @@ func (h *driveWatcher) compare(d smart.Drive, now, interval float64) {
 			hook.SendEmbed("Drive health warning: "+driveName(d), "• "+strings.Join(news, "\n• "), discord.Warning, fields, "Disk")
 		}
 	}
+	// Heat comes and goes, so it is gated like other threshold alerts.
 	if d.Temperature != nil && slices.ContainsFunc(d.Problems, func(p string) bool { return strings.HasPrefix(p, "running hot") }) {
 		msg := fmt.Sprintf("%s is at %d°C", driveName(d), *d.Temperature)
+		// Drives are read every interval; the episode must outlast the gap.
 		h.raiseAlertEvery("drive-temp:"+driveDevice(d), now, interval, msg, hook, func() bool {
 			return hook.SendEmbed("Drive running hot: "+driveName(d), msg, discord.Warning, fields, "Disk")
 		}, "drive_temperature", false)
@@ -281,6 +301,7 @@ func (h *driveWatcher) compare(d smart.Drive, now, interval float64) {
 	}
 }
 
+// LoadDrives restores the last readings so a drive asleep since the last start still shows.
 func LoadDrives(ctx *Context) {
 	var drives []smart.Drive
 	if json.Unmarshal([]byte(ctx.Store.Meta(drivesKey)), &drives) == nil && ctx.Drives != nil {

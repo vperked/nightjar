@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
+// What a keyboard can land on inside a dialog or menu.
 const FOCUSABLE = [
   'a[href]',
   'button:not([disabled])',
@@ -11,14 +12,20 @@ const FOCUSABLE = [
   '[contenteditable="true"]',
 ].join(',');
 
+// focusables lists what Tab reaches inside root, in order. Elements hidden by CSS are left out, as
+// Tab skips them; without layout (tests) every one counts.
 function focusables(root: HTMLElement): HTMLElement[] {
   const all = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.closest('fieldset:disabled, [inert], [hidden]'));
   const shown = all.filter((el) => el.getClientRects().length > 0);
   return shown.length ? shown : all;
 }
 
+// Open modal dialogs, newest last: only the top one traps Tab, so a finder opened over a sheet
+// traps to itself.
 const stack: object[] = [];
 
+// The page behind a modal does not scroll. Counted, so a dialog over another gives scroll back only
+// once both close; the scrollbar's width is kept as padding so the page does not shift.
 let locks = 0;
 let saved = { overflow: '', paddingRight: '' };
 function lockScroll(): () => void {
@@ -36,10 +43,19 @@ function lockScroll(): () => void {
 
 export interface DialogOptions {
   modal?: boolean;
+  // Where focus goes on opening: the first thing in the dialog, or the dialog itself (for panels
+  // where the first control would surprise, like "Mark all read").
   focus?: 'first' | 'self';
 }
 
+/**
+ * useDialog gives a dialog the expected keyboard behaviour: focus moves in on opening, Tab and
+ * Shift+Tab stay inside a modal one, and on closing focus returns to what opened it. Each dialog
+ * keeps its own Escape and click-away handling, as they differ.
+ */
 export function useDialog(ref: RefObject<HTMLElement>, open: boolean, { modal = true, focus = 'first' }: DialogOptions = {}) {
+  // What had focus before opening, read while rendering: by the time an effect runs, an autoFocus
+  // control inside has taken it.
   const opener = useRef<HTMLElement | null>(null);
   if (!open) opener.current = null;
   else if (!opener.current && typeof document !== 'undefined') opener.current = document.activeElement as HTMLElement | null;
@@ -89,8 +105,10 @@ export function useDialog(ref: RefObject<HTMLElement>, open: boolean, { modal = 
         unlock();
         document.removeEventListener('keydown', onKey);
       }
+      // Focus goes back only if it was still in the dialog; someone who clicked elsewhere meant to
+      // go there.
       const now = document.activeElement;
       if (before?.isConnected && before !== document.body && (!now || now === document.body || el.contains(now))) before.focus({ preventScroll: true });
     };
-  }, [open, modal, focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, modal, focus]);
 }

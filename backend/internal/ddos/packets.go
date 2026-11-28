@@ -10,14 +10,17 @@ import (
 	"time"
 )
 
+// Kind is an exact type of flood, with how much of the sampled traffic it was.
 type Kind struct {
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
-	Share  float64 `json:"share"`
-	Detail string  `json:"detail,omitempty"`
+	Share  float64 `json:"share"`            // of the packets sampled
+	Detail string  `json:"detail,omitempty"` // "from port 53", "on port 27015"
 	How    string  `json:"how"`
 }
 
+// reflectors are UDP services that answer a small spoofed request with a large reply; replies from
+// that source port indicate amplification.
 var reflectors = map[uint16][2]string{
 	53:    {"DNS amplification", "Open DNS resolvers answering spoofed queries, often for large records, in this server's name."},
 	123:   {"NTP amplification", "NTP servers answering spoofed monlist requests, each reply hundreds of times the request."},
@@ -36,6 +39,7 @@ var reflectors = map[uint16][2]string{
 	137:   {"NetBIOS amplification", "Windows machines answering spoofed NetBIOS name queries."},
 }
 
+// Profile is what a sample of packets held.
 type Profile struct {
 	Packets   int
 	Bytes     int
@@ -44,7 +48,7 @@ type Profile struct {
 	ICMP      int
 	GRE       int
 	Fragments int
-	TCPFlags  map[string]int
+	TCPFlags  map[string]int // "SYN", "SYN-ACK", "ACK", "RST", "FIN", "PSH-ACK", "NULL", "XMAS", "other"
 	UDPSrc    map[uint16]int
 	UDPDst    map[uint16]int
 	ICMPTypes map[uint8]int
@@ -55,13 +59,14 @@ func newProfile() *Profile {
 	return &Profile{TCPFlags: map[string]int{}, UDPSrc: map[uint16]int{}, UDPDst: map[uint16]int{}, ICMPTypes: map[uint8]int{}, Sources: map[string]int{}}
 }
 
+// Add parses one Ethernet frame's headers.
 func (p *Profile) Add(frame []byte) {
 	if len(frame) < 14 {
 		return
 	}
 	etype := binary.BigEndian.Uint16(frame[12:14])
 	off := 14
-	for etype == 0x8100 || etype == 0x88a8 {
+	for etype == 0x8100 || etype == 0x88a8 { // VLAN tags
 		if len(frame) < off+4 {
 			return
 		}
@@ -87,7 +92,7 @@ func (p *Profile) Add(frame []byte) {
 		flagsFrag := binary.BigEndian.Uint16(pkt[6:8])
 		fragment = flagsFrag&0x2000 != 0 || flagsFrag&0x1fff != 0
 		if flagsFrag&0x1fff == 0 {
-			l4 = pkt[ihl:]
+			l4 = pkt[ihl:] // only the first fragment carries the ports
 		}
 	case 0x86dd:
 		if len(pkt) < 40 {
@@ -96,7 +101,7 @@ func (p *Profile) Add(frame []byte) {
 		proto = int(pkt[6])
 		src = net.IP(pkt[8:24])
 		l4 = pkt[40:]
-		if proto == 44 && len(l4) >= 8 {
+		if proto == 44 && len(l4) >= 8 { // fragment header
 			fragment = true
 			proto = int(l4[0])
 			if binary.BigEndian.Uint16(l4[2:4])&0xfff8 == 0 {
@@ -170,8 +175,11 @@ var tcpKinds = map[string][2]string{
 	"XMAS":    {"TCP XMAS flood", "TCP packets with every flag lit at once, which no real connection sends."},
 }
 
+// minKindPackets is the fewest packets of one kind in a one-second sample to call it a flood.
 const minKindPackets = 500
 
+// Kinds returns the exact kinds of flood in a profile, largest first. A kind needs at least a tenth
+// of the packets and minKindPackets of them.
 func (p *Profile) Kinds() []Kind {
 	if p.Packets == 0 {
 		return nil
@@ -179,6 +187,7 @@ func (p *Profile) Kinds() []Kind {
 	total := float64(p.Packets)
 	var out []Kind
 	add := func(id, name, how, detail string, n int) {
+		// A flood is many packets, not just a large share of a quiet moment.
 		if share := float64(n) / total; share >= 0.1 && n >= minKindPackets {
 			out = append(out, Kind{ID: id, Name: name, How: how, Detail: detail, Share: share})
 		}
@@ -188,6 +197,7 @@ func (p *Profile) Kinds() []Kind {
 			add("tcp_"+flags, k[0], k[1], "", n)
 		}
 	}
+	// UDP: replies from one service's port are amplification; the rest is a plain flood.
 	reflected := 0
 	for port, n := range p.UDPSrc {
 		if r, ok := reflectors[port]; ok {
@@ -223,6 +233,7 @@ func topPort(m map[uint16]int) (uint16, int) {
 	return port, most
 }
 
+// Capture reads incoming packets' headers on an interface for up to d, or until limit packets.
 func Capture(iface string, d time.Duration, limit int) (*Profile, error) {
 	ifi, err := net.InterfaceByName(iface)
 	if err != nil {
@@ -240,18 +251,18 @@ func Capture(iface string, d time.Duration, limit int) (*Profile, error) {
 	tv := syscall.NsecToTimeval((100 * time.Millisecond).Nanoseconds())
 	syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv)
 	p := newProfile()
-	buf := make([]byte, 256)
+	buf := make([]byte, 256) // the headers are all that is wanted
 	deadline := time.Now().Add(d)
 	for p.Packets < limit && time.Now().Before(deadline) {
 		n, from, err := syscall.Recvfrom(fd, buf, syscall.MSG_TRUNC)
 		if err != nil {
-			continue
+			continue // a timeout: look at the clock again
 		}
 		if ll, ok := from.(*syscall.SockaddrLinklayer); ok && ll.Pkttype == syscall.PACKET_OUTGOING {
 			continue
 		}
 		p.Add(buf[:min(n, len(buf))])
-		p.Bytes += n - min(n, len(buf))
+		p.Bytes += n - min(n, len(buf)) // the packet's full size, of which only the headers were read
 	}
 	return p, nil
 }

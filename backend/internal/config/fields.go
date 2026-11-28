@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// Kind is how a setting is parsed and edited.
 type Kind string
 
 const (
@@ -16,34 +17,43 @@ const (
 	KindInt    Kind = "int"
 	KindNumber Kind = "number"
 	KindText   Kind = "text"
-	KindSecret Kind = "secret"
-	KindList   Kind = "list"
+	KindSecret Kind = "secret" // never sent back to the dashboard
+	KindList   Kind = "list"   // comma-separated
 )
 
+// Field is one setting: its environment key, default and bounds, how the dashboard presents it,
+// and where its value lands in Settings. Settings.Fields is the single declaration of all of them.
 type Field struct {
-	Key      string   `json:"key"`
-	Group    string   `json:"group"`
-	Label    string   `json:"label"`
-	Help     string   `json:"help,omitempty"`
-	Unit     string   `json:"unit,omitempty"`
-	Kind     Kind     `json:"kind"`
-	Default  string   `json:"default"`
-	Min      *float64 `json:"min,omitempty"`
-	Max      *float64 `json:"max,omitempty"`
-	Options  []string `json:"options,omitempty"`
-	Startup  bool     `json:"startup,omitempty"`
-	Live     bool     `json:"live,omitempty"`
-	Advanced bool     `json:"advanced,omitempty"`
+	Key     string   `json:"key"`
+	Group   string   `json:"group"`
+	Label   string   `json:"label"`
+	Help    string   `json:"help,omitempty"`
+	Unit    string   `json:"unit,omitempty"`
+	Kind    Kind     `json:"kind"`
+	Default string   `json:"default"`
+	Min     *float64 `json:"min,omitempty"`
+	Max     *float64 `json:"max,omitempty"`
+	Options []string `json:"options,omitempty"`
+	// Startup settings decide how the dashboard itself is reached or stored, so they are read
+	// from the environment only and shown read-only.
+	Startup bool `json:"startup,omitempty"`
+	// Live settings take effect on the next monitoring cycle; the rest restart the monitor.
+	Live bool `json:"live,omitempty"`
+	// Advanced settings are tuning knobs the dashboard folds away until asked.
+	Advanced bool `json:"advanced,omitempty"`
 
-	parse   func(raw string) error
+	parse   func(raw string) error // assigns the parsed value; "" assigns the default
 	format  func() string
 	present func() bool
 }
 
+// Value is the field's current value as text; secrets always read as empty.
 func (f Field) Value() string { return f.format() }
 
+// IsSet reports whether the field has a non-empty value, which for a secret is all that is shown.
 func (f Field) IsSet() bool { return f.present() }
 
+// Set parses raw ("" means the default) into the Settings the field was built from.
 func (f Field) Set(raw string) error {
 	if len(raw) > maxEnvValueLength {
 		return fmt.Errorf("longer than %d characters", maxEnvValueLength)
@@ -96,6 +106,7 @@ func number(dst *float64, key string, def float64, b ...float64) Field {
 			return nil
 		}
 		v, err := strconv.ParseFloat(raw, 64)
+		// ParseFloat takes "NaN" and "Inf", which slip past any bounds and break what uses them.
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 			return fmt.Errorf("%q is not a number", raw)
 		}
@@ -159,6 +170,8 @@ func text(dst *string, key, def string) Field {
 	return f.withFormat(func() string { return *dst })
 }
 
+// choice is a text setting limited to options (matched case-insensitively); aliases map old
+// spellings.
 func choice(dst *string, key, def string, options []string, aliases map[string]string) Field {
 	f := text(dst, key, def)
 	f.Options = options
@@ -187,6 +200,7 @@ func secret(dst *string, key string) Field {
 	return f
 }
 
+// atLeast refuses a non-empty value shorter than n characters (a guessable token).
 func (f Field) atLeast(n int) Field {
 	parse := f.parse
 	f.parse = func(raw string) error {
@@ -229,6 +243,9 @@ func splitList(raw string) []string {
 
 var hostNameRE = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
+// CheckHostName reports whether name is a plain, fully qualified host name (status.example.com):
+// no scheme, port, path or wildcard. It goes into nginx's configuration and certbot's command line
+// as it is, so nothing else may.
 func CheckHostName(name string) error {
 	if len(name) > 253 || !hostNameRE.MatchString(name) {
 		return fmt.Errorf("%q is not a domain name such as status.example.com (no https://, port or path)", name)
@@ -236,10 +253,13 @@ func CheckHostName(name string) error {
 	return nil
 }
 
+// hostName is a text setting holding a host name, kept in lower case; empty means none.
 func hostName(dst *string, key string) Field {
 	f := text(dst, key, "")
 	f.parse = func(raw string) error {
 		raw = strings.TrimSuffix(strings.ToLower(raw), ".")
+		// A pasted address loses its scheme and any trailing slash: https://status.example.com/ is
+		// meant.
 		raw = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://"), "/")
 		if raw != "" {
 			if err := CheckHostName(raw); err != nil {
@@ -252,11 +272,14 @@ func hostName(dst *string, key string) Field {
 	return f
 }
 
+// reservedPaths are the dashboard's own pages and files, which a status page path may not take.
 var reservedPaths = []string{"api", "assets", "health", "services", "incidents", "system", "plex", "network", "servers", "qbittorrent",
 	"updates", "apps", "logs", "docs", "notifications", "settings", "setup", "status-page", "plugins", "boot.js", "favicon.ico", "index.html"}
 
 var pagePathRE = regexp.MustCompile(`^/[a-z0-9][a-z0-9-]{0,39}$`)
 
+// CheckPagePath reports whether p can be the status page's path: one segment of lower-case letters,
+// digits and hyphens (/uptime), and not one of the dashboard's own pages.
 func CheckPagePath(p string) error {
 	if !pagePathRE.MatchString(p) {
 		return fmt.Errorf("%q is not a path such as /uptime: one word of lower-case letters, digits and hyphens after the /", p)
@@ -267,6 +290,8 @@ func CheckPagePath(p string) error {
 	return nil
 }
 
+// pagePath is a text setting holding a status page path ("/uptime"); a missing leading slash is
+// added.
 func pagePath(dst *string, key, def string) Field {
 	f := text(dst, key, def)
 	f.parse = func(raw string) error {

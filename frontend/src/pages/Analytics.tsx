@@ -9,6 +9,9 @@ import { Pager, usePaged } from '../components/Pager';
 import { formatBytes, formatDuration } from '../format';
 import { usePoll } from '../hooks/usePoll';
 
+// Analytics: every server over a day to a year. Data is one row a minute, rolled up into hours
+// for long ranges, so a range reads back as about 300 points of means and peaks.
+
 const RANGES: { value: AnalyticsRangeName; label: string }[] = [
   { value: '24h', label: '24 hours' },
   { value: '7d', label: '7 days' },
@@ -25,6 +28,7 @@ const METRICS: { value: Metric; label: string; unit: string; max?: number }[] = 
   { value: 'disk', label: 'Fullest disk', unit: '%', max: 100 },
 ];
 
+// line is one metric of a server's points, with a gap where buckets of `step` seconds are missing.
 const line = (points: AnalyticsPoint[], pick: (p: AnalyticsPoint) => number | null, step: number): Point[] =>
   withGaps(
     points.map((p) => ({ t: p.t, v: pick(p) })),
@@ -43,11 +47,13 @@ function when(ts: number): string {
   return new Date(ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+// Spark is a table cell's trend line, on its own scale.
 function Spark({ points, unit }: { points: Point[]; unit: string }) {
   if (points.filter((p) => p.v !== null).length < 2) return null;
   return <TrendChart series={[{ label: unit, color: 'var(--series-1)', points }]} height={24} compact format={(v) => `${Math.round(v)}${unit}`} emptyText="" />;
 }
 
+// Tile is one of the headline numbers across every server.
 function Tile({ label, value, sub, to }: { label: string; value: string; sub: string; to?: string }) {
   const body = (
     <>
@@ -100,6 +106,7 @@ function Tiles({ hosts, label }: { hosts: HostAnalytics[]; label: string }) {
   );
 }
 
+// fullIn says when a disk fills at its current rate.
 export function fullIn(days: number): string {
   if (days < 1) return 'full within a day';
   if (days > 365) return 'full in over a year';
@@ -194,11 +201,13 @@ function HostsTable({ hosts, step }: { hosts: HostAnalytics[]; step: number }) {
   );
 }
 
+// Trends draws one metric for every server that has it, side by side on the same scale.
 function Trends({ hosts, step }: { hosts: HostAnalytics[]; step: number }) {
   const [metric, setMetric] = useState<Metric>('cpu');
   const m = METRICS.find((x) => x.value === metric)!;
   const pick = (p: AnalyticsPoint) => p[metric];
   const shown = hosts.filter((h) => h.points.some((p) => pick(p) !== null));
+  // One scale for all so the charts compare at a glance.
   const top = m.max ?? Math.max(1, ...shown.flatMap((h) => h.points.map((p) => (metric === 'temp' ? (p.temp_max ?? p.temp ?? 0) : (pick(p) ?? 0))))) * 1.1;
   const options = METRICS.filter((x) => hosts.some((h) => h.points.some((p) => p[x.value] !== null)));
   return (
@@ -267,6 +276,8 @@ export function AnalyticsPage() {
   const fetch = useCallback(() => api.analytics(range), [range]);
   const { data, error } = usePoll(fetch, 60000, true, `analytics:${range}`);
   const label = RANGES.find((r) => r.value === range)!.label;
+  // Points come back null when the database couldn't be read; treat as none so the page can say
+  // why.
   const hosts = useMemo(() => (data?.hosts ?? []).map((h) => ({ ...h, points: h.points ?? [] })), [data]);
   return (
     <main>

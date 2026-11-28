@@ -17,6 +17,8 @@ func (s *Server) cleanupView(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.ctx.MediaCleanup.View())
 }
 
+// cleanupScan runs a pass now: it lists what qualifies and, with the cleanup on, removes what is
+// due.
 func (s *Server) cleanupScan(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.MediaCleanup == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("The media cleanup is not available"))
@@ -31,6 +33,7 @@ func (s *Server) cleanupScan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.ctx.MediaCleanup.View())
 }
 
+// cleanupKeep spares an item (PUT) or lets it be listed again (DELETE).
 func (s *Server) cleanupKeep(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.MediaCleanup == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("The media cleanup is not available"))

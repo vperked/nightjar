@@ -14,6 +14,7 @@ import { usePoll } from '../hooks/usePoll';
 
 const count = (v: number) => String(Math.round(v));
 const mbps = (v: number) => (v === 0 ? '0' : v.toFixed(v < 10 ? 1 : 0));
+// sinceWhen is when the charts start: "3:15 PM" today, "Nov 10, 3:15 PM" on an earlier day.
 const sinceWhen = (ts: number) => {
   const d = new Date(ts * 1000);
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -21,6 +22,7 @@ const sinceWhen = (ts: number) => {
 };
 const KIND: Record<string, string> = { movie: 'movies', show: 'shows', artist: 'artists', photo: 'photos' };
 
+// Recent lists finished streams; each opens how it was delivered.
 function Recent({ plays, now, onOpen }: { plays: PlexPlay[]; now: number; onOpen: (p: PlexPlay) => void }) {
   const open = (e: KeyboardEvent, p: PlexPlay) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -64,6 +66,7 @@ function Body({ p, onChange }: { p: PlexState; onChange: (r: PlexResponse) => vo
   const bandwidth = useMemo(() => [{ label: 'Mbps', color: 'var(--series-1)', points: p.samples.map((s) => ({ t: s.ts, v: s.bandwidth_kbps / 1000 })) }], [p.samples]);
   const peak = p.samples.reduce((m, s) => Math.max(m, s.direct, s.transcode), 0);
   const peakTotal = p.samples.reduce((m, s) => Math.max(m, s.direct + s.transcode), 0);
+  // Stream counts are whole numbers; an even max keeps the midpoint tick an integer.
   const countMax = Math.max(2, Math.ceil((peak + 1) / 2) * 2);
   const items = p.libraries.reduce((n, l) => n + l.count, 0);
   const srv = p.server;
@@ -192,13 +195,19 @@ function Body({ p, onChange }: { p: PlexState; onChange: (r: PlexResponse) => vo
   );
 }
 
+// FULL_EVERY is how often the page fetches the whole state (chart samples, finished plays,
+// libraries). In between it polls the light summary and adds each new check's counts to the charts.
 const FULL_EVERY = 60_000;
 
 const ids = (p: PlexState) => p.streams.map((s) => s.id).join();
 
+// usePlex polls Plex every 5 seconds: the summary, and the whole state every FULL_EVERY, when a
+// stream starts or ends, and when the libraries were recounted.
 function usePlex() {
   const full = useRef<PlexState>();
   const fullAt = useRef(0);
+  // recheck asks for the whole state after the next check: a stopped stream leaves the list at once
+  // but reaches the finished plays only when Plex is checked again.
   const recheck = useRef(0);
   const fetchPlex = useCallback(async (): Promise<PlexResponse> => {
     const have = full.current;
@@ -220,6 +229,7 @@ function usePlex() {
       recheck.current = changed ? now.checked_at : 0;
       return whole();
     }
+    // A successful check recorded one sample of these counts; failed checks record none.
     const last = have.samples.at(-1)?.ts ?? 0;
     if (now.status === 'up' && !now.detail && now.checked_at > last) {
       full.current = { ...have, samples: [...have.samples, { ts: now.checked_at, direct: now.direct, transcode: now.transcode, bandwidth_kbps: now.bandwidth_kbps }] };

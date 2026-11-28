@@ -1,3 +1,5 @@
+// Mapping from browser keyboard events to X11 keysyms.
+
 const NAMED: Record<string, number> = {
   Backspace: 0xff08,
   Tab: 0xff09,
@@ -36,8 +38,13 @@ const BY_CODE: Record<string, number> = {
   NumpadEnter: 0xff8d,
 };
 
+/** Keysyms the viewer sends directly. */
 export const XK = { Control_L: 0xffe3, Alt_L: 0xffe9, Delete: 0xffff, Super_L: 0xffeb, Tab: 0xff09, Escape: 0xff1b, Return: 0xff0d };
 
+/**
+ * Returns the keysym for a key event, or undefined if it has none (e.g. dead keys). Printable keys
+ * are sent as the typed character, so the remote side sees the user's layout.
+ */
 export function keysym(e: { key: string; code: string }): number | undefined {
   if (e.code === 'AltRight' && e.key === 'AltGraph') return NAMED.AltGraph;
   const byCode = BY_CODE[e.code];
@@ -54,6 +61,7 @@ export function keysym(e: { key: string; code: string }): number | undefined {
   return undefined;
 }
 
+/** Returns the keysym for a Unicode code point: Latin-1 maps directly, the rest to 0x01000000 + cp. */
 export function charKeysym(cp: number): number {
   if ((cp >= 0x20 && cp <= 0x7e) || (cp >= 0xa0 && cp <= 0xff)) return cp;
   if (cp === 0x0a || cp === 0x0d) return XK.Return;

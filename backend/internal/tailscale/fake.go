@@ -9,16 +9,22 @@ import (
 	"sync"
 )
 
+// Fake is a stand-in tailscale command for tests: a machine on a tailnet with two others, one
+// offering to be an exit node. Pass its Exec to a Manager.
 type Fake struct {
-	mu        sync.Mutex
+	mu sync.Mutex
+	// Backend is tailscaled's state; LoggedOut is a logout having happened.
 	Backend   string
 	LoggedOut bool
 	AuthURL   string
 	Prefs     map[string]any
-	Calls     []string
-	AuthKey   string
+	// Calls are the commands run, joined by spaces.
+	Calls []string
+	// AuthKey is the auth key the last login read from its file.
+	AuthKey string
 }
 
+// NewFake is a machine logged in and connected.
 func NewFake() *Fake {
 	return &Fake{Backend: "Running", Prefs: map[string]any{
 		"RouteAll": false, "ExitNodeID": "", "ExitNodeIP": "", "ExitNodeAllowLANAccess": false, "CorpDNS": true,
@@ -26,6 +32,7 @@ func NewFake() *Fake {
 	}}
 }
 
+// Exec answers like tailscale would.
 func (f *Fake) Exec(_ context.Context, _ string, args ...string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -107,6 +114,7 @@ func (f *Fake) Exec(_ context.Context, _ string, args ...string) (string, error)
 	return "", nil
 }
 
+// Pref is one of the settings in place.
 func (f *Fake) Pref(name string) any {
 	f.mu.Lock()
 	defer f.mu.Unlock()

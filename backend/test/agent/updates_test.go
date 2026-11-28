@@ -16,6 +16,8 @@ import (
 	"nightjar/internal/updates"
 )
 
+// aptMachine is a pretend server with one Debian package at 1.0, and 2.0 to install. While hold is
+// set, installing waits for it to close.
 type aptMachine struct {
 	mu                   sync.Mutex
 	installed, candidate string
@@ -70,6 +72,7 @@ func (a *aptMachine) count() int {
 
 var plex = updates.Spec{ID: "plex", Name: "Plex", Kind: updates.KindApt, Package: "plexmediaserver"}
 
+// agentUpdates is an agent's update manager on a pretend machine, its targets in a file in dir.
 func agentUpdates(t *testing.T, dir string, m *aptMachine) *agent.Updates {
 	t.Helper()
 	store, err := updates.OpenFileStore(filepath.Join(dir, "updates.json"))
@@ -156,6 +159,7 @@ func TestTheDashboardManagesTheAgentsUpdates(t *testing.T) {
 	if a := callAgent(t, h, tok, http.MethodPost, agent.UpdatesPath+"/nope/check", "{}"); a.code != http.StatusNotFound || a.body["error"] != updates.ErrNotFound.Error() {
 		t.Fatalf("no such target: %+v", a)
 	}
+	// The agent is never a target of its own: the dashboard updates it.
 	a = callAgent(t, h, tok, http.MethodPost, agent.UpdatesPath, `{"id":"tool","name":"Tool","kind":"release","repo":"a/b","version_command":"tool -v","self":true}`)
 	if a.code != http.StatusCreated || a.body["target"].(map[string]any)["self"] != nil {
 		t.Fatalf("add: %+v", a)
@@ -218,6 +222,7 @@ func TestTheAgentsUpdatesChangeOnlyOverHTTPS(t *testing.T) {
 	}
 }
 
+// The agent checks and installs on its own schedule, as the settings say.
 func TestTheAgentTicksItsUpdatesAsTheSettingsSay(t *testing.T) {
 	machine := newAptMachine()
 	u := agentUpdates(t, t.TempDir(), machine)
@@ -259,6 +264,8 @@ func TestTheAgentTicksItsUpdatesAsTheSettingsSay(t *testing.T) {
 	}
 }
 
+// While it updates something on its server, the agent does not replace itself: the restart would
+// cut the update off. The dashboard tries again later.
 func TestTheAgentRefusesANewBuildWhileUpdating(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nightjar-agent")

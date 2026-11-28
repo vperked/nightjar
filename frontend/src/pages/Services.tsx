@@ -19,6 +19,9 @@ export function ServiceRow({ s, now, onEdit, server }: { s: Service; now: number
   const navigate = useNavigate();
   const href = `/services/${encodeURIComponent(s.name)}`;
   return (
+    // A click on the name's own link is left to the link, so it adds one history entry and
+    // Ctrl-click
+    // opens a tab without moving this one.
     <tr className="link" onClick={(e) => !(e.target as Element).closest('a') && navigate(href)}>
       <td className="shrink hide-sm">
         <State status={s.status} />
@@ -68,11 +71,15 @@ export function ServicesPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const canEdit = useCanEdit();
+  // A viewer cannot add or edit checks, so #add opens nothing for them.
   const [addOpen, setAdding] = useState(location.hash === '#add');
   const adding = canEdit && addOpen;
+  // A server's page opens the form for a check of something on it (?server=id#add).
   const presetServer = new URLSearchParams(location.search).get('server') ?? undefined;
   const servers = useServerNames();
   const [editing, setEditing] = useState<CheckSpec>();
+  // #add opens the form when followed while already on the page (the Finder's "Add an uptime
+  // check").
   useEffect(() => {
     if (location.hash !== '#add') return;
     setEditing(undefined);
@@ -84,6 +91,7 @@ export function ServicesPage() {
   const now = useNow(5000);
   const list = useMemo(() => data?.services ?? [], [data]);
   const counts = { all: list.length, up: list.filter((s) => s.status === 'up').length, down: list.filter((s) => s.status === 'down').length };
+  // edit opens the form on the full definition, which the status list doesn't carry.
   const edit = async (name: string) => {
     try {
       const spec = (await api.checks()).checks.find((c) => c.name === name);
@@ -202,6 +210,7 @@ export function ServicesPage() {
   );
 }
 
+// useServerNames names the watched servers by id, for the checks that belong to one.
 function useServerNames(): Record<string, string> {
   const [names, setNames] = useState<Record<string, string>>({});
   useEffect(() => {

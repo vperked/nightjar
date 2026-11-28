@@ -19,6 +19,8 @@ import (
 	"nightjar/internal/storage"
 )
 
+// public are the routes anyone may call: the page's own config, health, the status page, signing in,
+// and the endpoints with their own credential (a heartbeat's token, Discord's signature).
 var public = map[string]bool{
 	"GET /health":                true,
 	"GET /api/config":            true,
@@ -29,6 +31,7 @@ var public = map[string]bool{
 	"POST /discord/interactions": true,
 }
 
+// Every route the server has, read from its source, so a new one cannot be added unguarded.
 func routes(t *testing.T) []string {
 	src, err := os.ReadFile("../../internal/api/server.go")
 	if err != nil {

@@ -87,6 +87,8 @@ func TestStatusPageCustomCode(t *testing.T) {
 		t.Fatalf("accepted CSS over the limit: %d", code)
 	}
 
+	// The page may load images and fonts from other sites; scripts stay its own, and the dashboard
+	// keeps the strict policy.
 	policy := func(path string) string {
 		rec := httptest.NewRecorder()
 		m.srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -106,6 +108,7 @@ func TestStatusPageShowsNinetyDays(t *testing.T) {
 	if code, body := m.send(t, http.MethodPost, "/api/checks", `{"name":"web","type":"tcp","target":"127.0.0.1:1","interval":60}`); code != http.StatusCreated {
 		t.Fatalf("add: %d %v", code, body)
 	}
+	// Yesterday: 100 checks, 10 failed. Three days ago: all fine. Nothing before.
 	_, offset := time.Now().Zone()
 	midnight := float64((time.Now().Unix()+int64(offset))/86400*86400 - int64(offset))
 	for i := range 100 {

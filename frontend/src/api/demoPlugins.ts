@@ -1,5 +1,7 @@
 import type { CheckResult, Plugin, PluginCard, PluginChange } from './types';
 
+// The demo's plugins: the shipped examples plus one that cannot run. Changes last for the tab.
+
 const DIR = '/opt/nightjar/plugins';
 const now = () => Date.now() / 1000;
 
@@ -95,6 +97,7 @@ function checkDNS(argument: string): CheckResult {
   return { up: true, latency_ms: 9, detail: `${name} is 93.184.215.14` };
 }
 
+// demoCheckResult is a plugin check's result in the demo.
 export function demoPluginCheck(target: string): CheckResult {
   const [id, ...rest] = target.split(':');
   const p = plugins.find((x) => x.id === id);
@@ -105,6 +108,7 @@ export function demoPluginCheck(target: string): CheckResult {
 
 type Reply = (body: unknown, status?: number) => Response;
 
+// pluginRoute answers the plugin API, or is undefined for any other path.
 export function pluginRoute(method: string, path: string, body: unknown, json: Reply, error: (status: number, message: string) => Response): Response | undefined {
   if (!path.startsWith('/api/plugins')) return undefined;
   if (method === 'GET' && path === '/api/plugins') return json({ dir: DIR, plugins });

@@ -1,3 +1,4 @@
+// Package api serves the JSON API and the built React frontend.
 package api
 
 import (
@@ -37,52 +38,69 @@ var log = logx.Component("Web")
 const (
 	authFailLimit  = 10
 	authFailWindow = time.Minute
-	historyPoints  = 720
+	// historyPoints is the most points one response-time chart gets; longer ranges are bucketed.
+	historyPoints = 720
 )
 
+// Config is what the server needs from settings.
 type Config struct {
-	Host, Port    string
-	Accounts      *accounts.Accounts
+	Host, Port string
+	// Accounts is the admin account everything needs, nil only in tests: then AuthToken alone
+	// guards the API, and no token leaves it open.
+	Accounts *accounts.Accounts
+	// AuthToken lets scripts use the API without signing in.
 	AuthToken     string
 	AllowedOrigin string
 	FrontendDir   string
-	StatusProxy   func(*statusproxy.Options)
-	Version       string
-	Store         *storage.Store
-	Restart       func()
-	Detect        func() []updates.Spec
+	// StatusProxy adjusts the nginx set-up for the status page's domain; tests point it at a
+	// temporary nginx folder and fake commands.
+	StatusProxy func(*statusproxy.Options)
+	Version     string
+	// Store holds dashboard settings; Restart applies them (nil in tests).
+	Store   *storage.Store
+	Restart func()
+	// Detect finds update targets for the dashboard's "Detect" button (updates.Detect when nil).
+	Detect func() []updates.Spec
 }
 
+// Server is the HTTP API. Monitor state comes from the loop's context; nothing here
+// blocks on slow collectors beyond a short cache.
 type Server struct {
 	cfg  Config
 	ctx  *monitor.Context
 	http *http.Server
 
 	failMu   sync.Mutex
-	failures map[string][]time.Time
-	held     map[string]*heldBack
-	hashing  chan struct{}
+	failures map[string][]time.Time // by client address (an IPv6 one's /64), within authFailWindow
+	held     map[string]*heldBack   // by account, or by a browser known to it (see limitKey)
+	hashing  chan struct{}          // a slot for each password check running
 
+	// noRealIP and noForwarded are set once requests through a proxy on this machine show that it
+	// does not set that header, so whatever it holds is the client's own (see learnProxy).
 	noRealIP, noForwarded atomic.Bool
-	proxyMu               sync.Mutex
-	proxySeen             []bool
-	proxyNext             int
+	// proxyMu guards proxySeen, the last requests from this machine that carried just one of the
+	// two headers (true for X-Real-IP), and proxyNext, where the next one goes.
+	proxyMu   sync.Mutex
+	proxySeen []bool
+	proxyNext int
 
 	statsMu  sync.Mutex
 	stats    *Stats
 	statsAt  time.Time
 	statsTTL time.Duration
 
-	days     dayCache
-	ends     endedCache
-	findings findingCache
+	days     dayCache     // the status page's days per check
+	ends     endedCache   // when recent incidents ended, for the status page's notices
+	findings findingCache // what the log's warnings point to, for the log viewer
 
 	testMu   sync.Mutex
-	lastTest time.Time
+	lastTest time.Time // when a test alert last went out
 }
 
+// testAlertGap keeps test alerts from being sent over and over, by a stuck button or a script.
 const testAlertGap = 10 * time.Second
 
+// allowTestAlert claims the next test alert, or says how long until one is allowed.
 func (s *Server) allowTestAlert() (wait time.Duration) {
 	s.testMu.Lock()
 	defer s.testMu.Unlock()
@@ -93,6 +111,7 @@ func (s *Server) allowTestAlert() (wait time.Duration) {
 	return 0
 }
 
+// tooSoon answers a test alert asked for within testAlertGap of the last.
 func tooSoon(w http.ResponseWriter, wait time.Duration) {
 	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 	writeJSON(w, http.StatusTooManyRequests, errBody(fmt.Sprintf("A test alert was just sent; try again in %ds.", int(wait.Seconds())+1)))
@@ -107,6 +126,7 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	mux.HandleFunc("POST /api/auth/setup", s.fromDashboard(s.createAdmin))
 	mux.HandleFunc("POST /api/auth/login", s.fromDashboard(s.login))
 	mux.HandleFunc("POST /api/auth/logout", s.fromDashboard(s.logout))
+	// Any signed-in account changes its own password, a viewer included.
 	mux.Handle("POST /api/auth/password", s.auth(s.fromDashboard(s.logged(s.changePassword))))
 	mux.Handle("POST /api/auth/2fa/begin", s.writable(s.beginTwoFactor))
 	mux.Handle("POST /api/auth/2fa/enable", s.writable(s.enableTwoFactor))
@@ -117,6 +137,7 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	mux.Handle("DELETE /api/auth/viewers/{name}", s.writable(s.removeViewer))
 	mux.Handle("GET /api/activity", s.auth(s.activity))
 	mux.Handle("GET /api/backup", s.admin(s.makeBackup))
+	// A backup can be larger than other changes, so it skips their size limit for its own.
 	mux.Handle("POST /api/backup/restore", s.admin(s.logged(func(w http.ResponseWriter, r *http.Request) {
 		if !s.sameOrigin(w, r) {
 			return
@@ -150,6 +171,7 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	mux.Handle("GET /api/statuspage", s.auth(s.statusPageDesign))
 	mux.Handle("PUT /api/statuspage", s.writableUpTo(maxDesignBody, s.saveStatusPageDesign))
 	mux.Handle("GET /api/statuspage/proxy", s.admin(s.statusProxy))
+	// Testing nginx, reloading it and certbot's challenge take a while.
 	mux.Handle("POST /api/statuspage/proxy", s.writable(slow(5*time.Minute, s.setUpStatusProxy)))
 	mux.Handle("DELETE /api/statuspage/proxy", s.writable(slow(time.Minute, s.removeStatusProxy)))
 	mux.Handle("GET /api/stats", s.auth(s.serveStats))
@@ -232,6 +254,7 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	mux.Handle("DELETE /api/checks/{name}", s.writable(s.deleteCheck))
 	mux.Handle("POST /api/checks/{name}/repair", s.writable(slow(3*time.Minute, s.repairCheck)))
 	mux.Handle("GET /api/repairs", s.auth(s.repairs))
+	// Discord signs each button click with the bot's key; the bot checks it, and who clicked.
 	mux.HandleFunc("POST /discord/interactions", func(w http.ResponseWriter, r *http.Request) {
 		if s.ctx.DiscordBot == nil {
 			http.NotFound(w, r)
@@ -239,6 +262,7 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 		}
 		s.ctx.DiscordBot.Interactions(w, r)
 	})
+	// A heartbeat's token is its credential; jobs ping without signing in.
 	mux.HandleFunc("/ping/{token}", s.ping)
 	mux.HandleFunc("/ping/{token}/{kind}", s.ping)
 	mux.Handle("GET /api/settings", s.admin(s.settings))
@@ -247,6 +271,7 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	mux.Handle("GET /api/setup", s.admin(s.setupStatus))
 	mux.Handle("POST /api/alerts/test", s.writable(s.testAlerts))
 	mux.Handle("GET /api/units", s.auth(s.listUnits))
+	// A service's journal can hold secrets (qBittorrent prints its first WebUI password there).
 	mux.Handle("GET /api/units/{name}/logs", s.admin(s.unitLogs))
 	mux.Handle("POST /api/units/{name}/{action}", s.writable(slow(90*time.Second, s.controlUnit)))
 	mux.Handle("GET /api/drives", s.auth(s.drives))
@@ -264,10 +289,12 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	mux.Handle("POST /api/firewall/locks", s.writable(s.lockLocalPort))
 	mux.Handle("PUT /api/firewall/locks/{lock}", s.writable(s.relockLocalPort))
 	mux.Handle("DELETE /api/firewall/locks/{lock}", s.writable(s.unlockLocalPort))
+	// Account names and key fingerprints are for admins, like the dashboard's own SSH keys.
 	mux.Handle("GET /api/sshd", s.admin(s.localSSHD))
 	mux.Handle("POST /api/sshd/keys", s.writable(s.addLocalSSHKey))
 	mux.Handle("PUT /api/sshd/keys-only", s.writable(slow(sshdBudget, s.setLocalKeysOnly)))
 	mux.Handle("POST /api/sshd/keys-only/keep", s.writable(slow(sshdBudget, s.keepLocalKeysOnly)))
+	// Tailnet machines, their addresses and owners are for admins, like SSH logins.
 	mux.Handle("GET /api/tailscale", s.admin(slow(tailscaleBudget, s.localTailscale)))
 	mux.Handle("POST /api/tailscale/login", s.writable(slow(tailscaleBudget, s.localTailscaleLogin)))
 	mux.Handle("PUT /api/tailscale/settings", s.writable(slow(tailscaleBudget, s.setLocalTailscale)))
@@ -276,6 +303,7 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	mux.Handle("GET /api/updates", s.auth(s.updates))
 	mux.Handle("POST /api/updates", s.writable(s.needUpdates(s.saveUpdateTarget)))
 	mux.Handle("POST /api/updates/check", s.writable(s.needUpdates(s.checkUpdates)))
+	// Looking for apps can take a couple of minutes, as on an agent.
 	mux.Handle("POST /api/updates/detect", s.writable(slow(detectBudget, s.needUpdates(s.detectUpdates))))
 	mux.Handle("PUT /api/updates/{id}", s.writable(s.needUpdates(s.saveUpdateTarget)))
 	mux.Handle("DELETE /api/updates/{id}", s.writable(s.needUpdates(s.deleteUpdateTarget)))
@@ -294,16 +322,26 @@ func New(cfg Config, ctx *monitor.Context) *Server {
 	return s
 }
 
+// sshBudget is the longest an SSH action takes: finding the server's architecture, then the action
+// itself (an agent reinstall streams the whole build over).
 const sshBudget = 30*time.Second + 5*time.Minute
 
+// hostFirewallBudget is the longest a call to a server's agent about its firewall takes.
 const hostFirewallBudget = 30 * time.Second
 
+// hostSSHDBudget is the longest a change of a server's SSH logins through its agent takes.
 const hostSSHDBudget = time.Minute
 
+// sshAuthorizeBudget is the longest putting a key on a server takes: checking its host key (a scan
+// and fingerprinting each key it presents), then a minute's password login.
 const sshAuthorizeBudget = 30*time.Second + time.Minute
 
+// slow lets a handler whose work may outlast the server's WriteTimeout still answer: otherwise a
+// minute-long unit restart or agent reinstall would be carried out, but the browser would get no
+// reply and report it failed. budget is the longest the work may take.
 func slow(budget time.Duration, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Not every writer can (a test's recorder cannot); those have no deadline to extend.
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(budget + 30*time.Second))
 		next(w, r)
 	}
@@ -316,6 +354,7 @@ func (s *Server) detect() []updates.Spec {
 	return updates.Detect(updates.Exec)
 }
 
+// Handler exposes the routes for tests.
 func (s *Server) Handler() http.Handler { return s.http.Handler }
 
 func isLoopback(host string) bool {
@@ -326,8 +365,11 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ErrPublicWithoutToken refuses to expose host metrics on a public interface unauthenticated.
 var ErrPublicWithoutToken = errors.New("refusing to bind dashboard to a non-loopback address without WEB_AUTH_TOKEN; set WEB_AUTH_TOKEN, or set WEB_HOST=127.0.0.1 for local-only access")
 
+// Start listens in the background. With the admin account every address is safe to listen on;
+// without it (tests), a public address needs a token.
 func (s *Server) Start() error {
 	if !isLoopback(s.cfg.Host) && s.cfg.AuthToken == "" && s.cfg.Accounts == nil {
 		return ErrPublicWithoutToken
@@ -350,9 +392,12 @@ func (s *Server) Shutdown(ctx context.Context) error { return s.http.Shutdown(ct
 func (s *Server) headers(next http.Handler) http.Handler {
 	csp := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
 		"font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+	// The status page, and its designer's preview, may show the owner's images, fonts and
+	// stylesheets from other sites. Scripts stay the page's own.
 	custom := "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; " +
 		"font-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Before anything else, so a rebound page cannot even teach learnProxy anything.
 		if !s.knownHost(r) {
 			log.Debug("Refused a request for an unknown host name", "host", r.Host)
 			http.Error(w, "Nightjar does not know this address. Open it by IP address or localhost, or set DASHBOARD_URL to the address you use.", http.StatusForbidden)
@@ -368,6 +413,8 @@ func (s *Server) headers(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		// Only a site named in the settings may read answers from another origin. Left unset, no
+		// header goes out: "null" would let sandboxed frames and local files read them.
 		if o := s.cfg.AllowedOrigin; o != "" && o != "null" {
 			h.Set("Access-Control-Allow-Origin", s.cfg.AllowedOrigin)
 			h.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
@@ -386,6 +433,9 @@ func (s *Server) headers(next http.Handler) http.Handler {
 	})
 }
 
+// knownHost guards against DNS rebinding. When listening on loopback, a Host header for the
+// dashboard's port must be an IP, localhost, or a configured name; other ports are assumed to come
+// through a local reverse proxy.
 func (s *Server) knownHost(r *http.Request) bool {
 	if !isLoopback(s.cfg.Host) || r.Host == "" {
 		return true
@@ -411,6 +461,9 @@ func (s *Server) knownHost(r *http.Request) bool {
 	return cfg.StatusPageDomain != "" && strings.EqualFold(cfg.StatusPageDomain, host)
 }
 
+// clientIPs returns the client addresses used for sign-in limits. Behind a local proxy it trusts
+// X-Real-IP or the last X-Forwarded-For hop, narrowed to the one the proxy sets once learnProxy
+// knows; from anywhere else those headers are ignored.
 func (s *Server) clientIPs(r *http.Request) []string {
 	host, local := peer(r)
 	if !local {
@@ -436,18 +489,22 @@ func (s *Server) clientIPs(r *http.Request) []string {
 	return out
 }
 
+// proxyWindow is how many of the latest telling requests learnProxy weighs, and proxyEvidence how
+// many it waits for before it believes any.
 const (
 	proxyWindow   = 64
 	proxyEvidence = 16
 )
 
+// learnProxy infers which forwarding header the local proxy omits, by majority over recent proxied
+// requests carrying only one, so a single forged request can't decide it.
 func (s *Server) learnProxy(r *http.Request) {
 	if _, local := peer(r); !local {
 		return
 	}
 	realIP, forwarded := r.Header.Get("X-Real-IP") != "", len(r.Header.Values("X-Forwarded-For")) > 0
 	if realIP == forwarded {
-		return
+		return // neither (this machine asking for itself) or both: nothing to learn
 	}
 	s.proxyMu.Lock()
 	if len(s.proxySeen) < proxyWindow {
@@ -465,19 +522,24 @@ func (s *Server) learnProxy(r *http.Request) {
 	others := len(s.proxySeen) - reals
 	learned := false
 	if len(s.proxySeen) >= proxyEvidence && reals != others {
+		// The proxy sets the header most requests had, and leaves the other to the client.
 		noForwarded := reals > others
 		learned = s.noForwarded.Swap(noForwarded) != noForwarded
 		learned = s.noRealIP.Swap(!noForwarded) != !noForwarded || learned
 	}
 	s.proxyMu.Unlock()
 	if learned && s.cfg.Store != nil {
+		// Kept, so a restart does not reopen the window in which a made-up header counts failures
+		// against someone else's address until the proxy shows itself again.
 		value := s.proxyMeta()
 		go s.cfg.Store.SetMeta(proxyKey, value)
 	}
 }
 
+// proxyKey is the meta key holding what learnProxy found out, as proxyMeta writes it.
 const proxyKey = "proxy.unset_headers"
 
+// proxyMeta is the headers the proxy is known to leave out, comma-separated.
 func (s *Server) proxyMeta() string {
 	var unset []string
 	if s.noRealIP.Load() {
@@ -489,6 +551,7 @@ func (s *Server) proxyMeta() string {
 	return strings.Join(unset, ",")
 }
 
+// recallProxy restores what learnProxy found out before the last restart.
 func (s *Server) recallProxy() {
 	if s.cfg.Store == nil {
 		return
@@ -503,6 +566,7 @@ func (s *Server) recallProxy() {
 	}
 }
 
+// peer is the address the request came from, and whether that is this machine.
 func peer(r *http.Request) (host string, local bool) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -512,18 +576,25 @@ func peer(r *http.Request) (host string, local bool) {
 	return host, ip != nil && ip.IsLoopback()
 }
 
+// clientIP is the one address to act on for the client, such as the one the firewall keeps
+// reachable.
 func (s *Server) clientIP(r *http.Request) string { return s.clientIPs(r)[0] }
 
+// clientNames names the client for the logs: every address the proxy gave, when they differ.
 func (s *Server) clientNames(r *http.Request) string { return strings.Join(s.clientIPs(r), " or ") }
 
+// access is what a request's credentials come to.
 type access int
 
 const (
 	denied access = iota
 	allowed
-	lockedOut
+	lockedOut // a token was sent from a client locked out for guessing, and was not looked at
 )
 
+// access authenticates a request by session cookie or WEB_AUTH_TOKEN and reports who made it.
+// Cookies are accepted even while the address is locked out, since they can't be guessed; tokens are
+// checked only when not locked out, and every wrong one counts.
 func (s *Server) access(r *http.Request) (access, accounts.Who) {
 	if s.cfg.Accounts != nil {
 		if who, ok := s.cfg.Accounts.SessionWho(sessionCookie(r)); ok {
@@ -553,6 +624,8 @@ func (s *Server) access(r *http.Request) (access, accounts.Who) {
 	return denied, accounts.Who{}
 }
 
+// authorized reports whether the request is signed in, for the public endpoints that only say more
+// when it is.
 func (s *Server) authorized(r *http.Request) bool {
 	a, _ := s.access(r)
 	return a == allowed
@@ -560,6 +633,7 @@ func (s *Server) authorized(r *http.Request) bool {
 
 type whoKey struct{}
 
+// whoFrom is who a request that went through auth is from.
 func whoFrom(r *http.Request) accounts.Who {
 	who, _ := r.Context().Value(whoKey{}).(accounts.Who)
 	return who
@@ -575,10 +649,15 @@ func presentedToken(r *http.Request) string {
 	return ""
 }
 
+// signInRequired reports whether every request must be signed in (always, outside tests).
 func (s *Server) signInRequired() bool { return s.cfg.Accounts != nil || s.cfg.AuthToken != "" }
 
+// maxFailClients is how many clients' failures are kept at most.
 const maxFailClients = 1024
 
+// failKeys is what the client's failures count against: each of its addresses, an IPv6 one as its
+// /64. One machine is handed a whole /64, and could otherwise take a fresh address every few
+// guesses.
 func (s *Server) failKeys(r *http.Request) []string {
 	var keys []string
 	for _, ip := range s.clientIPs(r) {
@@ -589,6 +668,7 @@ func (s *Server) failKeys(r *http.Request) []string {
 	return keys
 }
 
+// netKey is an IPv4 address as it is, and an IPv6 one as its /64 ("2001:db8::/64").
 func netKey(addr string) string {
 	ip := net.ParseIP(addr)
 	if ip == nil || ip.To4() != nil {
@@ -598,6 +678,7 @@ func netKey(addr string) string {
 	return (&net.IPNet{IP: ip.Mask(mask), Mask: mask}).String()
 }
 
+// throttled reports whether the client has failed too often of late, under any of its addresses.
 func (s *Server) throttled(r *http.Request) bool {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
@@ -613,6 +694,7 @@ func (s *Server) throttledLocked(ips []string) bool {
 	return false
 }
 
+// recentLocked is ip's failures within the window; older ones are forgotten.
 func (s *Server) recentLocked(ip string) []time.Time {
 	var recent []time.Time
 	for _, t := range s.failures[ip] {
@@ -628,6 +710,7 @@ func (s *Server) recentLocked(ip string) []time.Time {
 	return recent
 }
 
+// recordFailure counts a failure against each of the client's addresses.
 func (s *Server) recordFailure(r *http.Request) {
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
@@ -644,6 +727,8 @@ func (s *Server) addFailureLocked(ip string, at time.Time) {
 	s.failures[ip] = append(s.failures[ip], at)
 }
 
+// evictLocked makes room for one more client: clients whose failures have all expired go first, and
+// failing that the one whose last failure is oldest, so the clients failing right now are kept.
 func (s *Server) evictLocked() {
 	var oldest string
 	var oldestAt time.Time
@@ -662,27 +747,39 @@ func (s *Server) evictLocked() {
 	}
 }
 
+// Per-account sign-in limits, on top of per-address ones, since local clients can spoof their
+// address. Past accountFreeTries, sign-ins wait accountFirstHold, doubling up to accountMaxHold.
+// Browsers with the account's device cookie have separate limits.
 const (
 	accountFreeTries = 20
 	accountFirstHold = 30 * time.Second
 	accountMaxHold   = 15 * time.Minute
-	accountForget    = 24 * time.Hour
-	maxHeldKeys      = 4096
+	// accountForget is how long after the last wrong try an account's count starts again.
+	accountForget = 24 * time.Hour
+	// maxHeldKeys is how many accounts' (and browsers') counts are kept, a made-up name each at
+	// most.
+	maxHeldKeys = 4096
 )
 
+// heldBack is the wrong tries counted against one account or browser.
 type heldBack struct {
-	n     int
-	last  time.Time
-	until time.Time
+	n     int       // wrong tries, one after another
+	last  time.Time // the last of them
+	until time.Time // tries are held back until then
 }
 
+// setupAccount stands for the setup code in the per-account limits.
 const setupAccount = "\x00setup"
 
+// limitKey is what a try at account counts against in the per-account limits: the account, or the
+// browser itself when its device cookie shows it signed in to that account before. label names it
+// in the log.
 func (s *Server) limitKey(r *http.Request, account string) (key, label string) {
 	if account == setupAccount {
 		return "setup", "the setup code"
 	}
 	name := strings.ToLower(strings.TrimSpace(account))
+	// Longer is no account's name; this keeps a made-up one from taking much room.
 	if len(name) > 64 {
 		name = name[:64]
 	}
@@ -696,6 +793,7 @@ func (s *Server) limitKey(r *http.Request, account string) (key, label string) {
 	return "account:" + name, name
 }
 
+// heldLocked is how much longer tries counting against key are held back (none when not positive).
 func (s *Server) heldLocked(key string, now time.Time) time.Duration {
 	f := s.held[key]
 	if f == nil {
@@ -708,6 +806,7 @@ func (s *Server) heldLocked(key string, now time.Time) time.Duration {
 	return f.until.Sub(now)
 }
 
+// holdBackLocked counts a wrong try against key, holding its tries back once there are too many.
 func (s *Server) holdBackLocked(key, label string, now time.Time) {
 	f := s.held[key]
 	if f == nil || now.Sub(f.last) > accountForget {
@@ -726,6 +825,9 @@ func (s *Server) holdBackLocked(key, label string, now time.Time) {
 	}
 }
 
+// evictHeldLocked makes room for one more count: those long forgotten go first, then the one whose
+// last wrong try is oldest. One held back now is kept, so a flood of made-up names cannot set it
+// free.
 func (s *Server) evictHeldLocked(now time.Time) {
 	var oldest string
 	var oldestAt time.Time
@@ -746,6 +848,7 @@ func (s *Server) evictHeldLocked(now time.Time) {
 	}
 }
 
+// heldBackReply answers a try at an account whose sign-ins are held back.
 func heldBackReply(w http.ResponseWriter, wait time.Duration) {
 	secs := int(wait.Seconds()) + 1
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
@@ -756,19 +859,25 @@ func heldBackReply(w http.ResponseWriter, wait time.Duration) {
 	writeJSON(w, http.StatusTooManyRequests, errBody("Too many wrong tries for this account. Try again in "+in+"."))
 }
 
+// tryResult is how a try that passwordTry let in went.
 type tryResult int
 
 const (
-	notAGuess tryResult = iota
-	wrongGuess
-	rightGuess
+	notAGuess  tryResult = iota // nothing was guessed (the password was right, and a code is yet to come)
+	wrongGuess                  // a wrong password, code or setup code
+	rightGuess                  // the password, code or setup code was right
 )
 
+// How many password checks (600,000 rounds of PBKDF2 each) may run at once, and how long a sign-in
+// waits for its turn. Without a cap, a flood of sign-ins would keep every core busy hashing.
 const (
 	maxHashing = 2
 	hashWait   = 5 * time.Second
 )
 
+// passwordTry admits one password, code or setup-code attempt for account. It counts the attempt
+// before the slow hash check, so concurrent guesses can't race past the limit, and returns false
+// (after responding) when limited. finish records the outcome.
 func (s *Server) passwordTry(w http.ResponseWriter, r *http.Request, account string) (finish func(tryResult), ok bool) {
 	ips := s.failKeys(r)
 	key, label := s.limitKey(r, account)
@@ -813,6 +922,8 @@ func (s *Server) passwordTry(w http.ResponseWriter, r *http.Request, account str
 		writeJSON(w, http.StatusServiceUnavailable, errBody("The request was cancelled"))
 		return nil, false
 	}
+	// Tries sent together all passed the account's check above before any of them was found wrong.
+	// Looked at again holding a slot, only the few running already go on once it is held back.
 	s.failMu.Lock()
 	held := s.heldLocked(key, time.Now())
 	s.failMu.Unlock()
@@ -823,6 +934,7 @@ func (s *Server) passwordTry(w http.ResponseWriter, r *http.Request, account str
 		return nil, false
 	}
 	return func(res tryResult) {
+		// Counted before the slot is given up, so the next try waiting for it sees the count.
 		switch res {
 		case wrongGuess:
 			s.failMu.Lock()
@@ -847,8 +959,13 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 		case allowed:
 			next(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, who)))
 		case lockedOut:
+			// The token is not looked at, so a client that is guessing learns nothing while locked
+			// out.
 			writeJSON(w, http.StatusTooManyRequests, errBody("Too Many Requests"))
 		default:
+			// Only a wrong token counts towards the limit. A session cookie cannot be guessed, and
+			// a stale one (signed out elsewhere, or expired) comes with every request a page makes
+			// at once, which would lock its owner out of signing in again; it is cleared instead.
 			if sessionCookie(r) != "" {
 				s.setCookie(w, r, "", -1)
 			}
@@ -857,6 +974,8 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// admin is auth for what only the admin may do or see: every change, and what holds secrets
+// (settings, backups, SSH keys, the agent). A viewer is turned away with 403.
 func (s *Server) admin(next http.HandlerFunc) http.Handler {
 	return s.auth(adminOnly(next))
 }
@@ -871,6 +990,10 @@ func adminOnly(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// statusRefused answers a request Nightjar carried out but that something it talks to turned down
+// or did not answer: Plex, qBittorrent, systemd, a server over SSH. Not a 5xx: a proxy in front
+// (Cloudflare) swaps those for its own page, and the reason in the body would never reach the
+// dashboard.
 const statusRefused = http.StatusUnprocessableEntity
 
 func errBody(msg string) map[string]string { return map[string]string{"error": msg} }
@@ -884,6 +1007,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func nowSeconds() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
+// config is what the page needs before it draws. Signed out, that is only enough to sign in: what
+// runs on the machine, its version and the admin's name are left out.
 func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 	a, who := s.access(r)
 	signedIn := a == allowed
@@ -904,12 +1029,14 @@ func (s *Server) config(w http.ResponseWriter, r *http.Request) {
 		out["needs_setup"] = s.needsSetup()
 		out["version"] = s.cfg.Version
 		out["hidden"] = append([]string{}, s.ctx.Config().HiddenSections...)
+		// Weekly maintenance and quiet hours run on the server's clock, so the page names it.
 		name, offset := serverZone(time.Now())
 		out["time_zone"] = map[string]any{"name": name, "offset": offset}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
+// serverZone is the server's time zone and its offset now (see collect.TimeZone).
 func serverZone(now time.Time) (string, int) { return collect.TimeZone(now) }
 
 type check struct {
@@ -928,6 +1055,7 @@ func round(v float64, places int) *float64 {
 	return &r
 }
 
+// health is public so uptime probes work; without credentials it returns the overall status only.
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	status := "ok"
 	var issues []string
@@ -938,6 +1066,8 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 			status = "degraded"
 		}
 	}
+	// The loop's latest reading: measuring here would reset the CPU baseline the loop measures
+	// from, and anyone can call this as often as they like.
 	if latest := s.ctx.Latest(); latest != nil {
 		pct := latest.CPUPercent
 		checks["cpu"] = check{Status: "ok", UsagePercent: round(pct, 1)}
@@ -992,6 +1122,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, body)
 }
 
+// Stats is the dashboard payload.
 type Stats struct {
 	Timestamp   float64                 `json:"timestamp"`
 	System      collect.System          `json:"system"`
@@ -1025,6 +1156,7 @@ type NetworkStats struct {
 	Interfaces []collect.Interface `json:"interfaces"`
 }
 
+// collectStats builds a fresh payload, reusing the loop's latest snapshot for the slow parts.
 func (s *Server) collectStats() *Stats {
 	st := &Stats{Timestamp: nowSeconds(), System: collect.SystemInfo(), Fans: []collect.Fan{}}
 	st.CPU.Cores = collect.CPUCount()
@@ -1051,6 +1183,9 @@ func (s *Server) collectStats() *Stats {
 	}
 	st.Network.Interfaces = collect.Interfaces()
 	st.Processes = s.ctx.Processes.Overview(5)
+	// The dashboard shows names and percentages; command lines (kept for alerts) would be most of
+	// the payload. The lists share their entries with the scanner's cache, which the loop's alerts
+	// read, so they are copied before being trimmed.
 	st.Processes.TopCPU, st.Processes.TopMemory = slices.Clone(st.Processes.TopCPU), slices.Clone(st.Processes.TopMemory)
 	for _, list := range [][]collect.Process{st.Processes.TopCPU, st.Processes.TopMemory} {
 		for i := range list {
@@ -1071,6 +1206,8 @@ func (s *Server) serveStats(w http.ResponseWriter, r *http.Request) {
 	}
 	st := *s.stats
 	s.statsMu.Unlock()
+	// ?since=<ts> sends only newer history samples: the dashboard keeps the rest, so each poll
+	// carries one new sample instead of the last half hour.
 	if since, err := strconv.ParseFloat(r.URL.Query().Get("since"), 64); err == nil {
 		i := sort.Search(len(st.History), func(i int) bool { return st.History[i].TS > since })
 		st.History = st.History[i:]
@@ -1100,6 +1237,8 @@ func (s *Server) serviceHistory(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, errBody("hours must be a number"))
 			return
 		}
+		// NaN and the infinities parse, but cannot be written back as JSON once the answer has
+		// begun.
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			writeJSON(w, http.StatusBadRequest, errBody("hours must be a number"))
 			return
@@ -1123,10 +1262,12 @@ func (s *Server) plex(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "plex": s.ctx.Plex.Snapshot(summary)})
 }
 
+// needsSetup is true until the monitor has somewhere to send alerts and something to check.
 func (s *Server) needsSetup() bool {
 	return len(s.ctx.Channels) == 0 || s.ctx.Services == nil || len(s.ctx.Services.Specs()) == 0
 }
 
+// qbittorrent serves what the monitoring loop last saw in qBittorrent.
 func (s *Server) qbittorrent(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.QBittorrentBoard == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
@@ -1135,6 +1276,8 @@ func (s *Server) qbittorrent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "qbittorrent": s.ctx.QBittorrentBoard.View()})
 }
 
+// frontend serves the SPA, falling back to index.html for client-side routes. It reads FrontendDir
+// from disk when set (handy while iterating on the UI) and the embedded build otherwise.
 func (s *Server) frontend() http.Handler {
 	var files fs.FS
 	if s.cfg.FrontendDir != "" {
@@ -1162,6 +1305,7 @@ func (s *Server) frontend() http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-cache")
+		// The status page, wherever it is, says so in its HTML (see markStatusPage).
 		if s.isStatusPage(r) {
 			if index, err := fs.ReadFile(files, "index.html"); err == nil {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")

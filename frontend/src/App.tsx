@@ -27,6 +27,7 @@ import { revealTheme, useCountUp, useEdgeLight, useTitleDecode } from './motion'
 import { startingTheme, type Theme } from './theme';
 import { chartsOf, useAppearance } from './appearance';
 
+// Pages other than the overview load on demand, then all once the browser is idle.
 const pages = {
   analytics: () => import('./pages/Analytics'),
   docs: () => import('./pages/Docs'),
@@ -55,6 +56,9 @@ const pages = {
   account: () => import('./components/AccountSettings'),
 };
 
+// A tab left open across a UI update can request a page file that no longer exists. Reload to the
+// new build when that loses nothing: online, nothing edited or in flight, at most once a minute so
+// an outage can't loop. The idle prefetch below never reloads.
 function opened<T>(load: Promise<T>): Promise<T> {
   return load.catch((err) => {
     if (navigator.onLine && safe()) {
@@ -65,7 +69,9 @@ function opened<T>(load: Promise<T>): Promise<T> {
           window.location.reload();
           return new Promise<T>(() => {});
         }
-      } catch {}
+      } catch {
+        /* storage unavailable: no loop guard, so no reload */
+      }
     }
     throw err;
   });
@@ -97,6 +103,10 @@ const SystemServicesPage = lazy(() => opened(pages.system()).then((m) => ({ defa
 const UpdatesPage = lazy(() => opened(pages.updates()).then((m) => ({ default: m.UpdatesPage })));
 const ViewerAccountPage = lazy(() => opened(pages.account()).then((m) => ({ default: m.ViewerAccountPage })));
 
+/**
+ * Fetches every page's code once the current page has loaded, two at a time, when the browser is
+ * idle. Fetches nothing when the browser is asked to save data.
+ */
 function usePrefetchPages(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
@@ -146,9 +156,12 @@ function useTheme(): [Theme, () => void] {
       document.documentElement.dataset.theme = next;
       flushSync(() => setTheme(next));
     };
+    // Only a choice made here is remembered; until then the starting theme applies.
     try {
       localStorage.setItem('nightjar.theme', next);
-    } catch {}
+    } catch {
+      /* storage unavailable */
+    }
     const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready?: Promise<unknown> } | undefined };
     if (doc.startViewTransition && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) revealTheme(doc.startViewTransition(apply)?.ready);
     else apply();
@@ -156,6 +169,7 @@ function useTheme(): [Theme, () => void] {
   return [theme, toggle];
 }
 
+/** Slides one highlight under the active tab. */
 function useNavIndicator(deps: unknown[]) {
   const nav = useRef<HTMLElement>(null);
   const place = useCallback(() => {
@@ -171,7 +185,7 @@ function useNavIndicator(deps: unknown[]) {
     el.style.setProperty('--ind-o', '1');
     requestAnimationFrame(() => el.classList.add('ind-ready'));
   }, []);
-  useLayoutEffect(place, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(place, deps);
   useEffect(() => {
     const el = nav.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -182,11 +196,15 @@ function useNavIndicator(deps: unknown[]) {
   return nav;
 }
 
+// Tab icons: 24px grid, 1.8px strokes, drawn in currentColor. pathLength lets motion.css draw each
+// along its stroke.
 const icon = (d: string) => () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d={d} pathLength={1} />
   </svg>
 );
+// Five tabs; related pages share one (Services, Media, Apps). `also` lists other paths a tab is
+// active on.
 const TABS: { to: string; label: string; end?: boolean; also?: string[]; media?: boolean; badge?: boolean; section?: SectionID; Icon: () => JSX.Element }[] = [
   { to: '/', label: 'Overview', end: true, Icon: icon('M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z') },
   { to: '/services', label: 'Services', also: ['/system'], Icon: icon('M3 12h4l3-8 4 16 3-8h4') },
@@ -204,6 +222,7 @@ const GearIcon = () => (
   </svg>
 );
 
+/** Brand is the wordmark; its mark shows the server's health. */
 function Brand({ enabled }: { enabled: boolean }) {
   const down = useProblems(enabled);
   const health = !enabled ? '' : down ? 'bad' : 'good';
@@ -230,11 +249,17 @@ function Brand({ enabled }: { enabled: boolean }) {
 
 type Tab = (typeof TABS)[number];
 
+/** tabActive says whether a path is a tab's page or one it gathers (`also`). */
 const tabActive = (t: Pick<Tab, 'to' | 'end' | 'also'>, path: string) => (t.end ? path === t.to : path === t.to || path.startsWith(`${t.to}/`)) || !!t.also?.some((p) => path.startsWith(p));
 
+// Settings and the pages it leads to have no tab of their own.
 const SETTINGS_PAGES = ['/settings', '/setup', '/status-page', '/plugins'];
 const onSettings = (path: string) => SETTINGS_PAGES.some((p) => path === p || path.startsWith(`${p}/`));
 
+/**
+ * NavTab is one tab of the masthead. Its accessible name includes waiting updates, and it is the
+ * current page wherever it gathers one.
+ */
 function NavTab({ t, path }: { t: Tab; path: string }) {
   const waiting = useWaitingUpdates().total;
   const active = tabActive(t, path);
@@ -252,6 +277,10 @@ function NavTab({ t, path }: { t: Tab; path: string }) {
   );
 }
 
+/**
+ * SetupBanner points a new monitor at the setup guide until alerts and checks exist, or it is
+ * dismissed.
+ */
 function SetupBanner() {
   const [hidden, setHidden] = useState(() => {
     try {
@@ -265,7 +294,9 @@ function SetupBanner() {
     setHidden(true);
     try {
       localStorage.setItem('nightjar.setup.dismissed', '1');
-    } catch {}
+    } catch {
+      /* storage unavailable */
+    }
   };
   return (
     <div className="setup-banner" role="note">
@@ -282,6 +313,7 @@ function SetupBanner() {
   );
 }
 
+/** NotFound stands in for an address the dashboard has no page at. */
 function NotFound() {
   const { pathname } = useLocation();
   return (
@@ -304,6 +336,7 @@ function NotFound() {
   );
 }
 
+/** AdminOnly stands in for a page a viewer cannot open. */
 function AdminOnly() {
   return (
     <section className="admin-only">
@@ -331,6 +364,10 @@ function Freshness({ version }: { version?: string }) {
   );
 }
 
+/**
+ * ApplyAppearance puts the look on the page: style, charts and density as attributes for the
+ * stylesheets, and the owner's CSS in a style element after every other stylesheet.
+ */
 function ApplyAppearance() {
   const a = useAppearance();
   const charts = chartsOf(a);
@@ -360,7 +397,10 @@ function Shell() {
   useCountUp(location.pathname);
   const turn = useRef({ path: location.pathname, dir: '' });
 
+  // The public status page needs none of the dashboard's config, which its own domain does not
+  // serve.
   const statusPage = onStatusPage(location.pathname);
+  // A config that does not arrive (monitor restarting, say) is retried with growing delays.
   useEffect(() => {
     if (statusPage) return;
     let done = false;
@@ -389,6 +429,8 @@ function Shell() {
   }, []);
 
   useEffect(() => onUnauthorized(() => setSignedOut(true)), []);
+  // The loading screen stays until the config says what to show; the public status page lifts it
+  // itself.
   useEffect(() => {
     if (config && !statusPage) bootDone();
   }, [config, statusPage]);
@@ -410,10 +452,13 @@ function Shell() {
       </Suspense>
     );
 
+  // Media opens on Plex, or on qBittorrent when Plex is not watched; hidden when neither is.
   const shown = (id: SectionID) => !config?.hidden?.includes(id);
   const tabs = TABS.filter((t) => (!t.section || shown(t.section)) && (!t.media || config?.plex_enabled || config?.qbittorrent_enabled)).map((t) =>
     t.media && !config?.plex_enabled ? { ...t, to: '/qbittorrent', also: ['/plex'] } : t,
   );
+  // Page turn direction follows the masthead side of the tab (Settings and its pages are right of
+  // every tab). Computed once per path change so a strict-mode rerender keeps it.
   const tabOf = (path: string) => {
     const i = tabs.findIndex((t) => tabActive(t, path));
     if (i >= 0) return i;
@@ -424,8 +469,11 @@ function Shell() {
     const to = tabOf(location.pathname);
     turn.current = { path: location.pathname, dir: from < 0 || to < 0 || from === to ? '' : to > from ? ' turn-forward' : ' turn-back' };
   }
+  // A fresh install shows nothing until the admin exists, then nothing until signed in. Only the
+  // config says which, so wait for it.
   const gate = !config ? <Loading /> : config.account && !config.account.configured ? <CreateAdmin onDone={signedIn} /> : <SignIn onDone={signedIn} />;
   const gated = (el: JSX.Element) => (signedOut ? gate : el);
+  // Viewers are read-only: pages with settings and secrets are admin-only.
   const viewer = config?.account?.role === 'viewer';
   const adminOnly = (el: JSX.Element) => (signedOut ? gate : viewer ? <AdminOnly /> : el);
   const section = (id: SectionID, el: JSX.Element) => gated(shown(id) ? el : <SectionOff id={id} />);
@@ -523,6 +571,7 @@ function Shell() {
                       <Route path="/updates" element={section('apps', <UpdatesPage />)} />
                       <Route path="/apps" element={section('apps', <AppsPage />)} />
                       <Route path="/logs" element={gated(<LogsPage />)} />
+                      {/* The docs hold nothing private, so they open before sign-in. */}
                       <Route path="/docs" element={<DocsPage />} />
                       <Route path="/docs/:slug" element={<DocsPage />} />
                       <Route path="/notifications" element={gated(<NotificationsPage />)} />

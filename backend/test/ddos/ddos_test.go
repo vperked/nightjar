@@ -23,6 +23,9 @@ func TestTheKernelsCountersAndTablesAreRead(t *testing.T) {
 	if p, b, ok := ddos.ParseDev([]byte(dev), "eth0"); !ok || p != 50 || b != 5000 {
 		t.Fatalf("dev: %d %d %v", p, b, ok)
 	}
+	// 1.2.3.4 established twice to the web server, 5.6.7.8 half-open, localhost ignored, and this
+	// machine's own connection out to 13.12.11.10 not counted: nothing listens on the port it is
+	// from. Addresses are little-endian words.
 	tcp := `  sl  local_address rem_address   st
    0: 0100007F:1F90 0100007F:D431 01 00000000:00000000
    1: 1100A8C0:01BB 04030201:C350 01 00000000:00000000
@@ -51,11 +54,11 @@ func TestOnlyThoseSSHLetInAreLoggedIn(t *testing.T) {
 		return fmt.Sprintf("   0: %s %s %s 00000000:00000000 00:00000000 00000000     0        0 %d 1 0 20 4 30 10 -1\n", local, remote, state, inode)
 	}
 	tcp := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
-		row("00000000:08AE", "00000000:0000", "0A", 10) +
-		row("1100A8C0:08AE", "C86433C6:C350", "01", 11) +
-		row("1100A8C0:08AE", "077100CB:C351", "01", 12) +
-		row("00000000:177A", "00000000:0000", "0A", 13) +
-		row("1100A8C0:177A", "090071CB:C352", "01", 14)
+		row("00000000:08AE", "00000000:0000", "0A", 10) + // sshd listening on 2222
+		row("1100A8C0:08AE", "C86433C6:C350", "01", 11) + // logged in from 198.51.100.200
+		row("1100A8C0:08AE", "077100CB:C351", "01", 12) + // 203.0.113.7, still before the password
+		row("00000000:177A", "00000000:0000", "0A", 13) + // the session's own X11 or ssh -R listener on 6010
+		row("1100A8C0:177A", "090071CB:C352", "01", 14) // 203.0.113.9 connected to that forward, not a login
 	os.WriteFile(filepath.Join(dir, "net", "tcp"), []byte(tcp), 0o644)
 	proc := func(pid int, title string, inode int) {
 		p := filepath.Join(dir, fmt.Sprint(pid))
@@ -81,6 +84,7 @@ func TestOnlyThoseSSHLetInAreLoggedIn(t *testing.T) {
 	}
 }
 
+// machine fakes the counters a watcher reads, advancing them by rates each step.
 type machine struct {
 	c   ddos.Counters
 	now time.Time

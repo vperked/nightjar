@@ -11,6 +11,7 @@ import (
 	"nightjar/internal/incidents"
 )
 
+// ConnectBot wires the Discord bot's alert buttons, when a bot is set up.
 func ConnectBot(c *Context) {
 	for _, ch := range c.Channels {
 		if b, ok := ch.(*discord.Bot); ok {
@@ -27,6 +28,7 @@ func ConnectBot(c *Context) {
 	}
 }
 
+// buttons returns the actions offered under an alert about subject.
 func buttons(c *Context, subject string) []discord.Button {
 	kind, name, _ := strings.Cut(subject, ":")
 	mute := discord.Button{ID: "mute:" + subject, Label: "Mute 1 hour", Style: 2}
@@ -60,6 +62,7 @@ func buttons(c *Context, subject string) []discord.Button {
 	return nil
 }
 
+// act runs a button's action.
 func act(c *Context, ctx context.Context, id string) (string, error) {
 	verb, arg, _ := strings.Cut(id, ":")
 	switch verb {

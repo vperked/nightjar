@@ -1,7 +1,6 @@
-# Built output and installed packages.
 node_modules/
 dist/
 coverage/
 *.tsbuildinfo
-# The guides are prose: their wording and line breaks are kept as written.
+# Docs keep their hand-written line breaks
 src/docs/*.md

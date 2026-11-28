@@ -18,6 +18,9 @@ import type {
   WeeklyReport,
 } from './types';
 
+// The demo's incidents, repairs and heartbeat: one open incident and four over the last ten days,
+// one per kind of cause. Times are relative to now.
+
 const now = () => Date.now() / 1000;
 const MIN = 60;
 const HOUR = 3600;
@@ -27,6 +30,8 @@ let nextID = 9000;
 
 type Ev = [offset: number, role: IncidentEvent['role'], severity: IncidentEvent['severity'], area: string, title: string, body?: string, subject?: string];
 
+// Draws the machine's minutes from half an hour before to ten minutes after, shaped by the
+// incident: memory filling, busy CPU, or a nearly full disk.
 function readings(start: number, end: number, shape: 'memory' | 'cpu' | 'disk' | 'calm') {
   const out: Incident['series'] = [];
   for (let t = Math.floor((start - 30 * MIN) / 60) * 60; t <= end + 10 * MIN; t += 60) {
@@ -76,6 +81,7 @@ function incident(
   };
 }
 
+// Feedback, notices and maintenance windows last for the tab.
 function kept<T>(key: string): Map<string, T> {
   try {
     return new Map(Object.entries(JSON.parse(sessionStorage.getItem(key) ?? '{}')));
@@ -86,12 +92,16 @@ function kept<T>(key: string): Map<string, T> {
 function keep<T>(key: string, m: Map<string, T>) {
   try {
     sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(m)));
-  } catch {}
+  } catch {
+    // Storage unavailable: lasts until the page reloads.
+  }
 }
 const feedback = kept<IncidentFeedback>('nightjar.demo.feedback');
 const notices = kept<IncidentNotice>('nightjar.demo.notices');
+// Incidents are rebuilt on every request, so feedback and notices are kept by start.
 const keyOf = (i: Incident) => String(Math.round(i.started / 60));
 
+// draft words an incident for visitors, as the backend does.
 function draft(i: Incident): IncidentNotice | null {
   const names = i.affected.filter((a) => a.kind === 'check').map((a) => (a.label === 'plex' ? 'Movies & TV' : a.label === 'nas-backup' ? 'Backups' : a.label));
   if (!names.length) return null;
@@ -282,6 +292,7 @@ export function demoRepairNow(spec: CheckSpec): RepairAttempt {
   return rec;
 }
 
+// demoPings: the nightly backup ran at 03:00 today and took 14 minutes.
 export function demoPings(): Pings {
   const start = new Date();
   start.setHours(3, 0, 0, 0);
@@ -321,6 +332,7 @@ function seedWindows(): MaintenanceWindow[] {
   return windows;
 }
 
+// occurrence is a window's current or next time, as the backend works it out.
 function occurrence(w: MaintenanceWindow, t: number): { start: number; end: number } | null {
   if (!w.days?.length) return (w.end ?? 0) > t ? { start: w.start ?? 0, end: w.end ?? 0 } : null;
   const [fh, fm] = (w.from ?? '00:00').split(':').map(Number);
@@ -426,6 +438,7 @@ export function demoReport(checks: { name: string; uptime_7d: number | null }[])
   };
 }
 
+// demoPlexStats is a household's week or month on Plex.
 export function demoPlexStats(days: number): PlexStats {
   const t = now();
   const k = days / 7;

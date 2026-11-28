@@ -17,10 +17,12 @@ import { Actions, TorrentRow, useActions } from './qbittorrent/Torrents';
 import { useArrivals } from '../hooks/useArrivals';
 
 type Filter = 'all' | Group;
+// Errors covers torrents in error and with missing files, the other half of "Needs attention".
 const FILTERS: Filter[] = ['all', 'downloading', 'stalled', 'seeding', 'paused', 'error'];
 const FILTER_WORD: Partial<Record<Filter, string>> = { error: 'Errors' };
-const mbs = (v: number) => (v < 10 ? String(Number(v.toFixed(1))) : v.toFixed(0));
+const mbs = (v: number) => (v < 10 ? String(Number(v.toFixed(1))) : v.toFixed(0)); // "5", not "5.0", beside "10"
 
+// The list's order: by state (what needs attention first) or by a column.
 type SortKey = 'state' | 'name' | 'progress' | 'speed' | 'ratio';
 interface Sort {
   key: SortKey;
@@ -35,16 +37,21 @@ const compare: Record<SortKey, (a: QBTorrent, b: QBTorrent) => number> = {
   speed: (a, b) => a.dlspeed + a.upspeed - (b.dlspeed + b.upspeed),
   ratio: (a, b) => a.ratio - b.ratio,
 };
+// A figure's first click puts the biggest first; names go A to Z.
 const startsDesc = (k: SortKey) => k === 'progress' || k === 'speed' || k === 'ratio';
 
+// The order is remembered in this browser.
 function savedSort(): Sort {
   try {
     const s = JSON.parse(localStorage.getItem(SORT_STORE) ?? 'null') as Sort | null;
     if (s && s.key in compare) return { key: s.key, desc: !!s.desc };
-  } catch {}
+  } catch {
+    /* storage unavailable or unreadable */
+  }
   return DEFAULT_SORT;
 }
 
+// Phones hide the columns, so order is chosen from a menu instead.
 const PHONE_SORTS: { value: string; label: string; sort: Sort }[] = [
   { value: 'state', label: 'By state', sort: DEFAULT_SORT },
   { value: 'ratio-desc', label: 'Ratio, highest first', sort: { key: 'ratio', desc: true } },
@@ -72,6 +79,7 @@ function SortHeader({ k, label, sort, onSort, className = '' }: { k: SortKey; la
 function Body({ q, refresh }: { q: QBState; refresh: () => void }) {
   const now = useNow(5000);
   const actions = useActions(refresh);
+  // A viewer gets no add form or selection, since every selection action changes something.
   const canEdit = useCanEdit();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string>();
@@ -79,6 +87,7 @@ function Body({ q, refresh }: { q: QBState; refresh: () => void }) {
   const location = useLocation();
   const add = params.get('add') === '1';
   const [adding, setAdding] = useState(add);
+  // ?add=1 opens the form when followed while already on the page (the Finder's "Add a torrent").
   useEffect(() => {
     if (add) setAdding(true);
   }, [add, location.key]);
@@ -89,8 +98,11 @@ function Body({ q, refresh }: { q: QBState; refresh: () => void }) {
     setSortState(s);
     try {
       localStorage.setItem(SORT_STORE, JSON.stringify(s));
-    } catch {}
+    } catch {
+      /* storage unavailable */
+    }
   };
+  // Clicking the sorted column reverses it; another column starts its own way.
   const sortBy = (k: SortKey) => setSort(sort.key === k ? { key: k, desc: !sort.desc } : { key: k, desc: startsDesc(k) });
   const phoneSort = PHONE_SORTS.find((o) => o.sort.key === sort.key && o.sort.desc === sort.desc)?.value ?? 'state';
   const counts = useMemo(() => {
@@ -104,6 +116,7 @@ function Body({ q, refresh }: { q: QBState; refresh: () => void }) {
       .filter((t) => (filter === 'all' || group(t.state) === filter) && (t.name + ' ' + t.category).toLowerCase().includes(needle))
       .sort((a, b) => (sort.desc ? -1 : 1) * compare[sort.key](a, b) || a.name.localeCompare(b.name));
   }, [q.torrents, filter, query, sort]);
+  // A torrent added while the page is open slides in.
   const arrived = useArrivals(
     shown.map((t) => ({ key: t.hash, at: t.added_on })),
     `${filter}\u0000${query}`,
@@ -115,6 +128,8 @@ function Body({ q, refresh }: { q: QBState; refresh: () => void }) {
     ],
     [q.history],
   );
+  // Selections only hold torrents that still exist and are shown, so a hidden one doesn't come back
+  // selected when the filter is cleared.
   const picked = shown.filter((t) => selected.has(t.hash));
   useEffect(() => {
     setSelected((s) => {

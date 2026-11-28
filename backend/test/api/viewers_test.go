@@ -16,6 +16,7 @@ import (
 	"nightjar/internal/storage"
 )
 
+// A viewer sees what the admin sees, except secrets, and can change nothing; the admin manages viewers.
 func TestViewerIsReadOnly(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "v.db"))
 	t.Cleanup(db.Close)
@@ -100,6 +101,8 @@ func TestViewerIsReadOnly(t *testing.T) {
 		t.Errorf("admin settings: %d", code)
 	}
 
+	// A viewer changes its own password: the right current one is needed, its other browsers are
+	// signed out, this one stays, and the admin's password is untouched.
 	other := &browser{}
 	if code, _ := call(other, "POST", "/api/auth/login", `{"username":"sam","password":"sam's long password"}`); code != http.StatusOK {
 		t.Fatalf("viewer second browser: %d", code)

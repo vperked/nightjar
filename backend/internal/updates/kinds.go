@@ -23,13 +23,16 @@ import (
 	"nightjar/internal/selfcheck"
 )
 
+// Result is what a check found.
 type Result struct {
-	Installed string   `json:"installed,omitempty"`
-	Latest    string   `json:"latest,omitempty"`
-	Available bool     `json:"available"`
-	Pending   []string `json:"pending,omitempty"`
+	Installed string `json:"installed,omitempty"`
+	Latest    string `json:"latest,omitempty"`
+	Available bool   `json:"available"`
+	// Pending lists what an update would bring: packages, snaps or commits.
+	Pending []string `json:"pending,omitempty"`
 }
 
+// key identifies the update on offer, so it is announced and auto-installed once.
 func (r Result) key() string {
 	if r.Latest != "" {
 		return r.Latest
@@ -37,6 +40,7 @@ func (r Result) key() string {
 	return strings.Join(r.Pending, "\n")
 }
 
+// round is one pass over the targets; shared work (apt package lists, GitHub answers) runs once.
 type round struct {
 	aptRefreshed bool
 	aptErr       error
@@ -48,6 +52,7 @@ var (
 	errLostSetuid = errors.New("lost the right to switch users (CAP_SETUID), which apt and git need: restart Nightjar to get it back")
 )
 
+// run is a command runner with the manager's defaults filled in.
 func (m *Manager) run(ctx context.Context, c Command, okCodes ...int) (Output, error) {
 	if c.Timeout == 0 {
 		c.Timeout = 2 * time.Minute
@@ -57,6 +62,7 @@ func (m *Manager) run(ctx context.Context, c Command, okCodes ...int) (Output, e
 		c.Output = l
 	}
 	out, err := m.opt.Run(ctx, c)
+	// Another apt holding the lock, or a half-done install, is cleared and the command rerun.
 	if err == nil && out.Code != 0 && isAptCommand(c.Argv) {
 		if retry, rerr := m.recoverApt(ctx, out); rerr != nil {
 			log.Warn("Could not clear what stopped apt", "err", rerr)
@@ -107,6 +113,7 @@ func (m *Manager) probe(ctx context.Context, r *round, s Spec) (Result, error) {
 	return Result{}, fmt.Errorf("unknown kind %q", s.Kind)
 }
 
+// install applies the update the last check found and returns a short note on what it did.
 func (m *Manager) install(ctx context.Context, s Spec, res Result, auto bool) (string, error) {
 	long := m.opt.Timeout
 	switch s.Kind {
@@ -136,6 +143,8 @@ func (m *Manager) install(ctx context.Context, s Spec, res Result, auto bool) (s
 			}
 			c.Env = append(c.Env, "ASSET_URL="+url, "ASSET_SHA256="+sum)
 		}
+		// Runs in the folder as its owner, as git targets do: a root build in a folder another
+		// account can change would run that account's code as root.
 		if s.Dir != "" {
 			as, err := owner(s.Dir)
 			if err != nil {
@@ -158,13 +167,14 @@ var (
 	errNoCheck = errors.New("GitHub lists no SHA-256 checksum for it, so the download cannot be checked and is not installed")
 )
 
+// releaseAsset is the download URL and SHA-256 of a file in a repository's latest release.
 func (m *Manager) releaseAsset(ctx context.Context, repo, name string) (string, string, error) {
 	var rel struct {
 		Tag    string `json:"tag_name"`
 		Assets []struct {
 			Name   string `json:"name"`
 			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
+			Digest string `json:"digest"` // "sha256:…", for releases since mid-2025
 		} `json:"assets"`
 	}
 	api := strings.TrimRight(m.opt.GitHubAPI, "/") + "/repos/" + repo + "/releases/latest"
@@ -233,6 +243,7 @@ var packageManagers = []packageManager{
 			if _, err := m.run(ctx, Command{Argv: []string{"pacman", "-Sy", "--noconfirm"}, Root: true, Timeout: 10 * time.Minute}); err != nil {
 				return nil, err
 			}
+			// -Qu exits 1 when nothing is upgradable.
 			qu, err := m.run(ctx, Command{Argv: []string{"pacman", "-Qu"}}, 1)
 			return nonEmptyLines(qu.Stdout, ""), err
 		},
@@ -240,6 +251,7 @@ var packageManagers = []packageManager{
 	},
 }
 
+// rpmManager is dnf or yum: check-update exits 100 and lists packages when upgrades are pending.
 func rpmManager(name string) packageManager {
 	return packageManager{
 		name: name, binary: name,
@@ -274,6 +286,7 @@ func nonEmptyLines(s, skipPrefix string) []string {
 	return out
 }
 
+// aptRefresh downloads the package lists once per round.
 func (m *Manager) aptRefresh(ctx context.Context, r *round) error {
 	if !r.aptRefreshed {
 		r.aptRefreshed = true
@@ -298,7 +311,7 @@ func (m *Manager) probeSnap(ctx context.Context) (Result, error) {
 	}
 	var pending []string
 	for i, line := range nonEmptyLines(out.Stdout, "") {
-		if f := strings.Fields(line); i > 0 && len(f) >= 2 {
+		if f := strings.Fields(line); i > 0 && len(f) >= 2 { // the first line is the header
 			pending = append(pending, f[0]+" "+f[1])
 		}
 	}
@@ -343,6 +356,7 @@ type arrConfig struct {
 	BindAddress string `xml:"BindAddress"`
 }
 
+// arrEndpoint is the app's API root (…/api/v3 or …/api/v1) and key.
 func (m *Manager) arrEndpoint(ctx context.Context, s Spec) (string, string, error) {
 	base, key := s.URL, s.APIKey
 	if s.ConfigFile != "" && (base == "" || key == "") {
@@ -359,6 +373,7 @@ func (m *Manager) arrEndpoint(ctx context.Context, s Spec) (string, string, erro
 			if urlBase != "" {
 				urlBase = "/" + urlBase
 			}
+			// An app bound to one address listens only there; bound to "*", loopback too.
 			host := "127.0.0.1"
 			if ip := net.ParseIP(strings.TrimSpace(c.BindAddress)); ip != nil && !ip.IsUnspecified() {
 				host = ip.String()
@@ -416,11 +431,14 @@ func (m *Manager) probeArr(ctx context.Context, s Spec) (Result, error) {
 	return res, nil
 }
 
+// installArr asks the app to update itself, then waits for it to come back on the new version.
 func (m *Manager) installArr(ctx context.Context, s Spec, res Result, auto bool) error {
 	api, key, err := m.arrEndpoint(ctx, s)
 	if err != nil {
 		return err
 	}
+	// The *arr apps install a new major version only when asked explicitly, as their Install
+	// button does; automatic updates leave major versions alone.
 	major := majorVersion(res.Installed) != "" && majorVersion(res.Latest) != "" && majorVersion(res.Installed) != majorVersion(res.Latest)
 	if major && auto {
 		return fmt.Errorf("%s → %s is a major update, which automatic updates leave to you: press Update to install it", res.Installed, res.Latest)
@@ -446,6 +464,7 @@ func (m *Manager) installArr(ctx context.Context, s Spec, res Result, auto bool)
 			return ctx.Err()
 		}
 		var status struct{ Version string }
+		// The app is unreachable while it restarts.
 		if err := m.getJSON(ctx, api+"/system/status", key, &status); err != nil {
 			if !down {
 				noteStep(ctx, "It stopped answering: restarting")
@@ -460,6 +479,7 @@ func (m *Manager) installArr(ctx context.Context, s Spec, res Result, auto bool)
 		if Compare(status.Version, res.Latest) >= 0 {
 			return nil
 		}
+		// The command reports how the update went until the app restarts and forgets it.
 		if cmd.ID == 0 || restarted {
 			continue
 		}
@@ -474,10 +494,11 @@ func (m *Manager) installArr(ctx context.Context, s Spec, res Result, auto bool)
 		case "failed", "aborted", "cancelled", "orphaned":
 			return fmt.Errorf("%s turned the update down: %s", s.Name, cmp.Or(c.Message, c.Status+"; see its System → Logs"))
 		case "completed":
+			// It has the update and is restarting to install it; one that does not never will.
 			if finished.IsZero() {
 				finished = time.Now()
 				noteStep(ctx, "It has the update, and restarts to install it")
-			} else if time.Since(finished) > 30*m.opt.Poll {
+			} else if time.Since(finished) > 30*m.opt.Poll { // a minute at the usual 2s
 				return fmt.Errorf("%s finished its update command without updating%s; see its System → Logs", s.Name, cmp.Or(": "+c.Message, ""))
 			}
 		}
@@ -485,6 +506,7 @@ func (m *Manager) installArr(ctx context.Context, s Spec, res Result, auto bool)
 	return fmt.Errorf("still not on %s after %s; see the app's System → Logs", res.Latest, limit)
 }
 
+// majorVersion is a version's first number: "2" for "2.3.7.5365".
 func majorVersion(v string) string {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	major, _, _ := strings.Cut(v, ".")
@@ -494,10 +516,13 @@ func majorVersion(v string) string {
 	return major
 }
 
+// owner is the account that owns dir, so git runs as it and pulled files keep their owner. A
+// checkout owned by a uid with no account is refused rather than run as the monitor, as its
+// owner could set hooks or a credential helper that would run as root.
 func owner(dir string) (string, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
-		return "", nil
+		return "", nil // git says what is wrong
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -506,13 +531,15 @@ func owner(dir string) (string, error) {
 	u, err := user.LookupId(strconv.Itoa(int(st.Uid)))
 	switch {
 	case err != nil && int(st.Uid) == os.Geteuid():
-		return "", nil
+		return "", nil // the monitor's own, account or not
 	case err != nil:
 		return "", fmt.Errorf("%s belongs to uid %d, which has no account to run git as; give it to a user with chown", dir, st.Uid)
 	}
 	return u.Username, nil
 }
 
+// gitUser is who runs git in a checkout: its owner, except for the monitor's own checkout,
+// which uses the monitor's account (and its GitHub login and toolchain).
 func gitUser(s Spec) (string, error) {
 	if s.Self {
 		return "", nil
@@ -520,6 +547,7 @@ func gitUser(s Spec) (string, error) {
 	return owner(s.Dir)
 }
 
+// gitEnv makes git fail at once instead of waiting for a password nobody will type.
 var gitEnv = []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true"}
 
 func (m *Manager) git(ctx context.Context, s Spec, timeout time.Duration, args ...string) (string, error) {
@@ -600,6 +628,7 @@ func (m *Manager) probeRelease(ctx context.Context, r *round, s Spec) (Result, e
 	return res, nil
 }
 
+// latestTag is the repository's newest release tag, or its highest tag starting with prefix.
 func (m *Manager) latestTag(ctx context.Context, r *round, repo, prefix string) (string, error) {
 	key := repo + "\x00" + prefix
 	if t, ok := r.latest[key]; ok {
@@ -637,6 +666,7 @@ func (m *Manager) latestTag(ctx context.Context, r *round, repo, prefix string) 
 
 var errNotFoundHTTP = errors.New("HTTP 404")
 
+// getJSON fetches url into v. key is an *arr API key; GitHub requests carry the token instead.
 func (m *Manager) getJSON(ctx context.Context, url, key string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -682,12 +712,14 @@ func (m *Manager) do(req *http.Request, key string, v any) error {
 	if v == nil {
 		return nil
 	}
+	// An empty answer is no data, not a failure.
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
 	return nil
 }
 
+// verifyRunning restarts the unit when asked, then waits for systemd to report it active.
 func (m *Manager) verifyRunning(ctx context.Context, s Spec) error {
 	if s.Unit == "" || s.Self {
 		return nil
@@ -698,6 +730,7 @@ func (m *Manager) verifyRunning(ctx context.Context, s Spec) error {
 		}
 	}
 	var state string
+	// Active on two consecutive checks, so a service that crashes on start does not pass.
 	for i, streak := 0, 0; i < 30; i++ {
 		out, _ := m.opt.Run(ctx, Command{Argv: []string{"systemctl", "is-active", s.Unit}, Timeout: 10 * time.Second})
 		if state = strings.TrimSpace(out.Stdout); state == "active" {

@@ -20,6 +20,8 @@ import (
 	"nightjar/internal/storage"
 )
 
+// An install's log can hold the app's first-time admin password, fished out of its journal. The
+// admin reads it; a viewer sees that a job ran and how it ended, but not a line of its log.
 func TestViewerDoesNotReadAppJobLogs(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "v.db"))
 	t.Cleanup(db.Close)

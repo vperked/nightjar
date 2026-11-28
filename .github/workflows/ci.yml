@@ -1,4 +1,4 @@
-# Runs every test on each push and pull request, and builds release binaries for tags (v*).
+# Tests every push and PR; builds release binaries for v* tags.
 name: CI
 
 on:

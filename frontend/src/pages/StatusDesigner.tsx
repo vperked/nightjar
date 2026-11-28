@@ -11,6 +11,9 @@ import { Seg } from '../components/ui';
 import { useUnsaved } from '../freshness';
 import { StatusView, uptimeOf } from './StatusPage';
 
+// The status page designer: the public page's contents edited on the left and previewed live on the
+// right with real check state. Only checks added here are ever shown publicly.
+
 type Group = StatusDesign['groups'][number];
 
 const move = <T,>(list: T[], from: number, to: number): T[] => {
@@ -144,6 +147,7 @@ const CODE: Record<CodeKey, { tab: string; limit: number; hint: string; placehol
   },
 };
 
+// The page's parts, for the owner's CSS.
 const CLASSES: [string, string][] = [
   ['.status-page', 'the whole page'],
   ['.status-custom-top', 'your top HTML'],
@@ -161,6 +165,9 @@ const CLASSES: [string, string][] = [
   ['.status-footer', 'the footer'],
 ];
 
+// CodePanel is the owner's own CSS and HTML, one at a time.
+// AddressPanel is where the page lives: a path on the dashboard's address, or a domain of its own,
+// for which it can set up nginx and HTTPS or show the server block to set up by hand.
 function AddressPanel() {
   const config = useConfig();
   const notify = useToast();
@@ -173,6 +180,7 @@ function AddressPanel() {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState<'' | 'install' | 'remove'>('');
   const [steps, setSteps] = useState<StatusProxyStep[]>();
+  // The fields follow the saved values when the config arrives or changes elsewhere.
   useEffect(() => setDomain(savedDomain), [savedDomain]);
   useEffect(() => setPath(savedPath), [savedPath]);
   useEffect(() => {
@@ -406,15 +414,18 @@ export function StatusDesignerPage() {
     );
   }, []);
 
+  // Empty custom code is the same as none, so typing and deleting it is no change.
   const same = (a?: StatusDesign, b?: StatusDesign) => {
     const plain = (d?: StatusDesign) => d && JSON.stringify({ ...d, css: d.css ?? '', header_html: d.header_html ?? '', footer_html: d.footer_html ?? '' });
     return plain(a) === plain(b);
   };
   const dirty = !!loaded && !same(design, loaded.design);
+  // The design is edited with buttons and pickers: hold off reloading onto a new build.
   useUnsaved(dirty);
   const used = useMemo(() => new Set(design?.groups.flatMap((g) => g.items.map((i) => i.check)) ?? []), [design]);
   const available = (loaded?.checks ?? []).filter((c) => !used.has(c));
 
+  // The preview is the public page as it would be, from the checks' real state.
   const preview = useMemo<PublicStatus | undefined>(() => {
     if (!design) return undefined;
     const byName = new Map((live?.services ?? []).map((s) => [s.name, s]));

@@ -18,12 +18,16 @@ type Notify = (t: ToastInput) => void;
 
 const Ctx = createContext<Notify>(() => {});
 
+// Errors stay long enough to read; confirmations get out of the way.
 const DURATION: Record<Tone, number> = { ok: 4000, info: 5000, warning: 7000, error: 9000 };
 const MAX = 4;
+// Fade-out duration; matches toast-out in toasts.css.
 const LEAVE_MS = 160;
 
 const GLYPH: Record<Tone, string> = { ok: 'M7.5 12.5l3 3 6-6.5', info: 'M12 11v5.5M12 7.5v.5', warning: 'M12 7v6M12 16.5v.5', error: 'M8 8l8 8M16 8l-8 8' };
 
+// ToastItem counts down its own time, paused on pointer hover or keyboard focus, and shows what is
+// left as a hairline.
 function ToastItem({ toast, onDone }: { toast: Toast; onDone: (id: number) => void }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -66,10 +70,12 @@ function ToastItem({ toast, onDone }: { toast: Toast; onDone: (id: number) => vo
   );
 }
 
+// ToastProvider shows short messages in a corner stack, announced to screen readers.
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(1);
 
+  // Fade out first, then leave the stack.
   const dismiss = useCallback((id: number) => {
     setToasts((ts) => ts.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
     setTimeout(() => setToasts((ts) => ts.filter((t) => t.id !== id)), LEAVE_MS);
@@ -91,4 +97,5 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// useToast returns a stable function that shows a toast.
 export const useToast = () => useContext(Ctx);

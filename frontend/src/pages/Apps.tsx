@@ -7,8 +7,12 @@ import { Skeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toasts';
 import { AppsTabs, Seg } from '../components/ui';
 
+// The app store: torrent, media and home-server apps installed from official releases as systemd
+// services. Apps already installed (swizzin, packages) show as installed and are left alone.
+
 const CATEGORIES = ['All', 'Download clients', 'Indexers', 'Automation', 'Media', 'Files and sync', 'Network', 'Self-hosting', 'Notifications'];
 
+// The usual torrent pipeline, left to right, with each app's state.
 const STACK: [string, string][] = [
   ['prowlarr', 'finds releases'],
   ['sonarr', 'shows'],
@@ -17,16 +21,20 @@ const STACK: [string, string][] = [
   ['unpackerr', 'unpacks'],
 ];
 
+// address is where an app's web interface answers, from this browser.
 function address(a: StoreApp): string | undefined {
   if (!a.installed || !a.port) return undefined;
   const host = window.location.hostname;
+  // swizzin puts its apps behind nginx at /<name>.
   if (a.by === 'swizzin') return `${window.location.protocol}//${host}/${a.id}/`;
   return `http://${host}:${a.port}`;
 }
 
+// Logos are bundled so the store needs nothing from the internet.
 const LOGOS = import.meta.glob<string>('../assets/apps/*.{svg,png}', { eager: true, import: 'default' });
 const logoOf = (id: string) => LOGOS[`../assets/apps/${id}.svg`] ?? LOGOS[`../assets/apps/${id}.png`];
 
+// Tile is an app's icon: its logo on a tinted tile, or its initial without one.
 function Tile({ a, size = 44 }: { a: Pick<StoreApp, 'id' | 'name' | 'color'>; size?: number }) {
   const logo = logoOf(a.id);
   return (
@@ -48,13 +56,16 @@ function StateLine({ a }: { a: StoreApp }) {
   );
 }
 
+// opens says whether an app has a sheet: one to install, or one the store manages.
 const opens = (a: StoreApp) => (a.installed ? a.by === 'store' : a.available);
 
 function AppCard({ a, busy, onOpen }: { a: StoreApp; busy: boolean; onOpen: () => void }) {
   const url = address(a);
+  // A viewer can't install or remove, so the card opens no sheet.
   const canEdit = useCanEdit();
   const clickable = canEdit && opens(a) && !busy;
   return (
+    // The whole card opens the sheet; its own links and buttons keep working.
     <article
       className={`app-card ${a.installed ? 'is-installed' : ''}${clickable ? ' opens' : ''}`}
       onClick={(e) => {
@@ -94,6 +105,7 @@ function AppCard({ a, busy, onOpen }: { a: StoreApp; busy: boolean; onOpen: () =
   );
 }
 
+// Console shows a job's log, following new lines.
 function Console({ job }: { job: AppJob }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -114,10 +126,12 @@ function Console({ job }: { job: AppJob }) {
   );
 }
 
+// NtfyHookup points the monitor's alerts at a freshly installed ntfy server.
 function NtfyHookup({ a }: { a: StoreApp }) {
   const notify = useToast();
   const [busy, setBusy] = useState(false);
   const topic = useMemo(() => `nightjar-${Math.random().toString(36).slice(2, 10)}`, []);
+  // From the box itself (an SSH tunnel), the browser's host is no use to a phone.
   const host = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname) ? '<box-ip>' : window.location.hostname;
   const use = async () => {
     setBusy(true);
@@ -154,7 +168,11 @@ function InstallSheet({ a, job, user, onClose, onStarted }: { a: StoreApp; job: 
   const [purge, setPurge] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState('');
+  // starting is the action in flight; buttons wait so a double click can't send a second request
+  // (the server would reject it as busy).
   const [starting, setStarting] = useState<'' | 'install' | 'remove'>('');
+  // The sheet follows a running job, or one started from it; an old finished job would hide the
+  // reinstall and remove buttons.
   const [followed, setFollowed] = useState(job && job.app === a.id && !job.finished ? job.id : 0);
   const mine = job && job.app === a.id && (!job.finished || job.id === followed) ? job : null;
   const running = !!mine && !mine.finished;
@@ -337,6 +355,8 @@ export function AppsPage() {
   const notify = useToast();
   const canEdit = useCanEdit();
 
+  // load reads the apps. A failure persists until a read works, and replaces the list only when
+  // there is none yet.
   const load = useCallback(
     () =>
       api.apps().then(
@@ -353,6 +373,8 @@ export function AppsPage() {
     load();
   }, [load]);
 
+  // While a job runs, follow its log every second, one request at a time; reload the apps when it
+  // ends.
   const running = !!job && !job.finished;
   const runningId = running ? job.id : 0;
   const latest = useRef({ job, data, load, notify });
@@ -372,6 +394,7 @@ export function AppsPage() {
       const next = r.job;
       const { data, load, notify } = latest.current;
       if (!next || next.id !== runningId) {
+        // The monitor restarted mid-job, which ends it.
         setJob(next);
         load();
         return;

@@ -7,9 +7,12 @@ import (
 	"nightjar/internal/storage"
 )
 
+// Each day runs from its own start to the next one's, so a 23-hour day (the clocks going forward)
+// or a 25-hour one puts every check in the day it was made on.
 func TestDaysUseEachDaysOwnStart(t *testing.T) {
 	s := storage.Open(":memory:")
 	defer s.Close()
+	// Day 0 is 23 hours long; day 1 is 25.
 	starts := []float64{0, 23 * 3600, 48 * 3600}
 	end := 72 * 3600.0
 	for _, c := range []struct {
@@ -29,6 +32,8 @@ func TestDaysUseEachDaysOwnStart(t *testing.T) {
 	}
 }
 
+// When there are more notifications than the limit, the newest are kept, still oldest first: the
+// callers explain what happened just before the end of the range.
 func TestNotificationsBetweenKeepsTheNewest(t *testing.T) {
 	s := storage.Open(":memory:")
 	defer s.Close()
@@ -44,6 +49,7 @@ func TestNotificationsBetweenKeepsTheNewest(t *testing.T) {
 	}
 }
 
+// A restore's meta values and settings are saved together; an empty setting removes it.
 func TestRestoreSavesMetaAndSettings(t *testing.T) {
 	s := storage.Open(":memory:")
 	s.SaveSettings(map[string]string{"A": "1", "B": "2"})

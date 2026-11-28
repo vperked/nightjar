@@ -317,6 +317,7 @@ describe('Firewall manager', () => {
     const { t } = target();
     const before = await t.load();
     const after = { ...before, default: 'drop', pending: { default: 'drop', until: Date.now() / 1000 + 60 } } as FirewallStatus;
+    // The first read answers at once; the 15 s one hangs, with the firewall from before the change.
     let reads = 0;
     let release: () => void = () => {};
     t.load = () => (++reads === 2 ? new Promise((res) => (release = () => res(before))) : Promise.resolve(reads === 1 ? before : after));
@@ -360,6 +361,8 @@ describe('Firewall manager', () => {
   });
 
   describe('Block SSH', () => {
+    // sshTarget is a machine's SSH logins that behaves like the agent: keys counted per account,
+    // keys only waiting two minutes to be kept.
     function sshTarget(over: Partial<SSHAccess> = {}) {
       let a: SSHAccess = {
         ports: [22],
@@ -649,6 +652,7 @@ describe('Analytics', () => {
 });
 
 describe('viewer: change controls left out', () => {
+  // as wraps a page in a signed-in account: the admin, or a read-only viewer.
   const as = (role: 'admin' | 'viewer', page: React.ReactNode) => (
     <ConfigContext.Provider value={{ auth_required: true, authorized: true, status_page_enabled: false, status_page_title: '', account: { configured: true, username: 'sam', role } }}>
       <ToastProvider>{page}</ToastProvider>

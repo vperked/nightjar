@@ -70,6 +70,7 @@ func TestAdminAccountGuardsEverything(t *testing.T) {
 		t.Fatalf("a second account: %d", rec.Code)
 	}
 
+	// Signing out ends the session for good, even if the cookie is replayed.
 	stolen := cookie
 	call("POST", "/api/auth/logout", "{}", "10.0.0.1")
 	cookie = stolen
@@ -79,6 +80,7 @@ func TestAdminAccountGuardsEverything(t *testing.T) {
 	if cookie.Value != "" || cookie.MaxAge >= 0 {
 		t.Fatalf("a stale cookie is cleared: %+v", cookie)
 	}
+	// A page full of requests with a stale cookie must not lock its owner out of signing back in.
 	for range 15 {
 		cookie = stolen
 		call("GET", "/api/services", "", "10.0.0.7")
@@ -107,6 +109,7 @@ func TestAdminAccountGuardsEverything(t *testing.T) {
 		t.Fatalf("token: %d", r.Code)
 	}
 
+	// Guessing passwords is throttled per client, even behind a local reverse proxy.
 	cookie = nil
 	for range 10 {
 		call("POST", "/api/auth/login", `{"username":"jay","password":"guess guess guess"}`, "203.0.113.9")

@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// Source is a Plex server: the HTTP Client, or a fake in tests.
 type Source interface {
 	URL() string
 	Server() (Server, error)
@@ -32,9 +33,11 @@ const (
 	libraryInterval = 900.0
 	maxSamples      = 2880
 	maxRecent       = 50
-	chartPoints     = 360
+	// chartPoints caps the samples one API response carries; older ones are merged by bucket.
+	chartPoints = 360
 )
 
+// Sample is one poll's stream counts, for the concurrency and bandwidth charts.
 type Sample struct {
 	TS            float64 `json:"ts"`
 	Direct        int     `json:"direct"`
@@ -42,30 +45,36 @@ type Sample struct {
 	BandwidthKbps int     `json:"bandwidth_kbps"`
 }
 
+// Play is a finished stream, as last seen before it disappeared.
 type Play struct {
-	User       string  `json:"user"`
-	Kind       string  `json:"kind"`
-	Title      string  `json:"title"`
-	Subtitle   string  `json:"subtitle"`
-	Player     string  `json:"player"`
-	Decision   string  `json:"decision"`
-	Started    float64 `json:"started"`
-	Ended      float64 `json:"ended"`
-	Progress   float64 `json:"progress"`
-	Local      bool    `json:"local"`
-	DurationMS int64   `json:"duration_ms"`
-	Reason     string  `json:"reason,omitempty"`
-	Last       *Stream `json:"last,omitempty"`
+	User     string  `json:"user"`
+	Kind     string  `json:"kind"`
+	Title    string  `json:"title"`
+	Subtitle string  `json:"subtitle"`
+	Player   string  `json:"player"`
+	Decision string  `json:"decision"`
+	Started  float64 `json:"started"`
+	Ended    float64 `json:"ended"`
+	Progress float64 `json:"progress"`
+	Local    bool    `json:"local"`
+	// DurationMS is the length of what was played.
+	DurationMS int64 `json:"duration_ms"`
+	// Reason is why it was converted, if it was.
+	Reason string `json:"reason,omitempty"`
+	// Last is the stream as it was last seen playing: how it was delivered, its formats, the player.
+	Last *Stream `json:"last,omitempty"`
 }
 
+// Event is a state change the caller may want to notify about.
 type Event struct {
 	Kind     string
 	Detail   string
 	Downtime float64
 	Stream   Stream
-	Play     Play
+	Play     Play // a finished stream, with EventStreamEnd
 }
 
+// Snapshot is the monitor's state for the API.
 type Snapshot struct {
 	URL           string    `json:"url"`
 	Status        string    `json:"status"`
@@ -85,6 +94,7 @@ type Snapshot struct {
 	Recent        []Play    `json:"recent"`
 }
 
+// Monitor polls on its own interval. A server is down after more than Retries consecutive failures.
 type Monitor struct {
 	src      Source
 	interval float64
@@ -110,10 +120,12 @@ type Monitor struct {
 	libsBusy                     atomic.Bool
 }
 
+// NewMonitor polls src every interval seconds; the server is down after more than retries failed polls.
 func NewMonitor(src Source, interval float64, retries int) *Monitor {
 	return &Monitor{src: src, interval: interval, retries: retries, status: StatusPending, active: map[string]Stream{}}
 }
 
+// Poll checks the server if its interval has elapsed and returns what changed.
 func (m *Monitor) Poll(now float64) []Event {
 	if now < m.nextPoll {
 		return nil
@@ -203,6 +215,8 @@ func (m *Monitor) fail(now float64, err error) []Event {
 	if m.status == StatusDown || m.failures <= m.retries {
 		return nil
 	}
+	// Streams are unknown while unreachable; forget them so recovery doesn't announce every stream
+	// already playing.
 	m.status, m.since = StatusDown, now
 	m.streams, m.active, m.seeded = nil, map[string]Stream{}, false
 	return []Event{{Kind: EventDown, Detail: m.detail}}
@@ -220,6 +234,8 @@ func (m *Monitor) refreshLibraries() {
 	m.mu.Unlock()
 }
 
+// Stop ends the stream with the given ID, showing reason on its player. The stream leaves the list
+// at once and the next poll records it among the finished plays.
 func (m *Monitor) Stop(id, reason string) (Stream, error) {
 	m.mu.RLock()
 	var target Stream
@@ -246,6 +262,7 @@ func (m *Monitor) Stop(id, reason string) (Stream, error) {
 	return target, nil
 }
 
+// Transcodes is how many active streams are being transcoded.
 func (m *Monitor) Transcodes() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -258,6 +275,7 @@ func (m *Monitor) Transcodes() int {
 	return n
 }
 
+// Failures is the current run of consecutive failed polls.
 func (m *Monitor) Failures() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -268,12 +286,15 @@ func (m *Monitor) Retries() int { return m.retries }
 
 func (m *Monitor) URL() string { return m.src.URL() }
 
+// Detail is the last poll's error, or "" after a successful poll.
 func (m *Monitor) Detail() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.detail
 }
 
+// Snapshot is the full state for the Plex page. With summary set it leaves out the chart samples,
+// recent plays and libraries, which the overview does not show.
 func (m *Monitor) Snapshot(summary bool) Snapshot {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -301,6 +322,8 @@ func (m *Monitor) Snapshot(summary bool) Snapshot {
 	return s
 }
 
+// downsample merges consecutive samples into n buckets, keeping each bucket's peak so short
+// spikes in streams or bandwidth stay visible.
 func downsample(samples []Sample, n int) []Sample {
 	if len(samples) <= n {
 		return append([]Sample{}, samples...)
@@ -317,18 +340,22 @@ func downsample(samples []Sample, n int) []Sample {
 	return out
 }
 
+// Viewed is one entry of Plex's own watch history: something watched to the end, or marked watched.
 type Viewed struct {
 	At    float64 `json:"at"`
 	User  string  `json:"user"`
-	Kind  string  `json:"kind"`
+	Kind  string  `json:"kind"` // movie, episode, track
 	Title string  `json:"title"`
-	Show  string  `json:"show,omitempty"`
+	Show  string  `json:"show,omitempty"` // an episode's show, a track's artist
 }
 
+// historySource is a Plex server that can say what was watched, as the HTTP Client can.
 type historySource interface {
 	History(since float64) ([]Viewed, error)
 }
 
+// History is Plex's own watch history since a time, newest first: what was watched even while
+// Nightjar was not running. It is nil when the source keeps none.
 func (m *Monitor) History(since float64) ([]Viewed, error) {
 	if h, ok := m.src.(historySource); ok {
 		return h.History(since)
@@ -336,12 +363,14 @@ func (m *Monitor) History(since float64) ([]Viewed, error) {
 	return nil, nil
 }
 
+// Active is the streams playing now.
 func (m *Monitor) Active() []Stream {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return slices.Clone(m.streams)
 }
 
+// Libraries is the libraries as last counted.
 func (m *Monitor) Libraries() []Library {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

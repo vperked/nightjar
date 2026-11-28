@@ -13,6 +13,8 @@ import (
 	"nightjar/internal/remote"
 )
 
+// A token that crossed the network over plain HTTP is no secret any more, and over HTTPS it is also
+// the agent's key: moving an agent to HTTPS takes a new one.
 func TestMovingToHTTPSNeedsANewToken(t *testing.T) {
 	ctx := context.Background()
 	m := newMonitor(t, openDB(t), &alerts{})

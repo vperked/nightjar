@@ -1,5 +1,8 @@
+// How qBittorrent's torrent states read on the page: a group, a word, and a tone.
+
 export type Group = 'downloading' | 'stalled' | 'seeding' | 'paused' | 'error' | 'other';
 
+// group sorts qBittorrent's states into what someone watching the box cares about.
 export function group(state: string): Group {
   if (state === 'stalleddl') return 'stalled';
   if (['downloading', 'forceddl', 'metadl', 'forcedmetadl', 'allocating', 'queueddl', 'checkingdl'].includes(state)) return 'downloading';
@@ -33,7 +36,9 @@ export const WORD: Record<string, string> = {
   checkingresumedata: 'Checking',
 };
 
+// Pill tones reuse the update states: blue busy, green good, amber attention, red broken.
 export const TONE: Record<Group, string> = { downloading: 'busy', stalled: 'warn', seeding: 'good', paused: 'idle', error: 'crit', other: 'idle' };
 export const ORDER: Group[] = ['error', 'stalled', 'downloading', 'seeding', 'paused', 'other'];
 
+// UNKNOWN_ETA is how qBittorrent writes "no idea when".
 export const UNKNOWN_ETA = 8640000;

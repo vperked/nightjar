@@ -1,5 +1,10 @@
 package sshd
 
+// Accounts that can log in over SSH and their keys. Nightjar runs as root while each ~/.ssh belongs
+// to the user, so keys are written without trusting anything there: no following symlinks planted
+// for ~/.ssh or authorized_keys (which could redirect root's write to /etc/shadow), no writing
+// through another name of a file, and the new file is renamed into place whole, then chowned.
+
 import (
 	"bufio"
 	"bytes"
@@ -16,12 +21,14 @@ import (
 	"syscall"
 )
 
+// User is an account that can log in over SSH, and its authorized keys.
 type User struct {
 	Name         string   `json:"name"`
 	Keys         int      `json:"keys"`
 	Fingerprints []string `json:"fingerprints"`
 }
 
+// account is a line of the passwd file.
 type account struct {
 	name     string
 	uid, gid int
@@ -29,8 +36,12 @@ type account struct {
 	shell    string
 }
 
+// noLogin are shells that turn a login away.
 var noLogin = map[string]bool{"nologin": true, "false": true, "sync": true, "halt": true, "shutdown": true}
 
+// accounts returns the accounts that can log in over SSH: root and people's accounts (uid 1000 and
+// up) with a login shell and an existing home. System accounts are excluded, since a key added to
+// one would be an unexpected way in.
 func (m *Manager) accounts() []account {
 	b, err := os.ReadFile(m.passwd())
 	if err != nil {
@@ -75,6 +86,7 @@ func (m *Manager) account(name string) (account, error) {
 	return account{}, fmt.Errorf("there is no account %q here that can log in over SSH (root, or a person's account with a login shell and a home folder)", clip(name, 64))
 }
 
+// users are the accounts that can log in, with the keys each has.
 func (m *Manager) users() []User {
 	users := []User{}
 	for _, a := range m.accounts() {
@@ -88,6 +100,7 @@ func (m *Manager) users() []User {
 	return users
 }
 
+// readKeys returns the keys in a home's .ssh/authorized_keys, read without leaving the directory.
 func readKeys(home string) []Key {
 	root, err := os.OpenRoot(home)
 	if err != nil {
@@ -103,12 +116,15 @@ func readKeys(home string) []Key {
 	return keysIn(b)
 }
 
+// maxKeysFile is the most of an authorized_keys file read.
 const maxKeysFile = 1 << 20
 
+// errSymlink is ~/.ssh or authorized_keys being a symbolic link.
 func errSymlink(user, name string) error {
 	return fmt.Errorf("%s's %s is a symbolic link; Nightjar won't write through one, as root, into a file the account chose. Replace it with the real file and try again", user, name)
 }
 
+// writeKey adds a key to an account's authorized_keys, unless the same key is there already.
 func writeKey(a account, k Key) error {
 	root, err := os.OpenRoot(a.home)
 	if err != nil {
@@ -116,6 +132,7 @@ func writeKey(a account, k Key) error {
 	}
 	defer root.Close()
 
+	// ~/.ssh: created if missing, owned by the account and closed to others, as sshd requires.
 	made := false
 	st, err := root.Lstat(".ssh")
 	switch {
@@ -141,6 +158,7 @@ func writeKey(a account, k Key) error {
 		return err
 	}
 	defer dir.Close()
+	// The directory opened must be the one just checked, not something swapped in since.
 	d, err := dir.Open(".")
 	if err != nil {
 		return err
@@ -158,6 +176,7 @@ func writeKey(a account, k Key) error {
 		}
 	}
 
+	// The keys there now, kept as they are.
 	var old []byte
 	if st, err := dir.Lstat("authorized_keys"); err == nil {
 		if st.Mode()&fs.ModeSymlink != 0 {
@@ -166,6 +185,8 @@ func writeKey(a account, k Key) error {
 		if !st.Mode().IsRegular() {
 			return fmt.Errorf("%s's ~/.ssh/authorized_keys is not a plain file", a.name)
 		}
+		// A file with other names or another owner may be a different file entirely (a hard link to
+		// /etc/shadow); copying it into the new file would leak its contents.
 		if sys, ok := st.Sys().(*syscall.Stat_t); ok && (sys.Nlink > 1 || (int(sys.Uid) != a.uid && sys.Uid != 0)) {
 			return fmt.Errorf("%s's ~/.ssh/authorized_keys has other names or belongs to another account; Nightjar won't copy it. Fix it by hand and try again", a.name)
 		}
@@ -196,6 +217,7 @@ func writeKey(a account, k Key) error {
 		}
 	}
 
+	// The new file is written whole then renamed over the old, so sshd never reads half of it.
 	next := old
 	if len(next) > 0 && next[len(next)-1] != '\n' {
 		next = append(next, '\n')

@@ -1,42 +1,59 @@
+// Package apps is the dashboard's app store: torrent and media apps installed from their official
+// releases as individual systemd services and tracked so they can be removed cleanly. Apps already
+// installed by something else (swizzin, a package) show as installed and are left alone.
 package apps
 
+// App is one entry in the store: where to get it and how to run it.
 type App struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Category string `json:"category"`
 	Summary  string `json:"summary"`
 	Homepage string `json:"homepage"`
-	Port     int    `json:"port"`
-	SignIn   string `json:"sign_in,omitempty"`
-	Color    string `json:"color"`
+	// Port is the default web port; 0 means the app has no web interface.
+	Port int `json:"port"`
+	// SignIn says how to get in the first time.
+	SignIn string `json:"sign_in,omitempty"`
+	// Color is the tile's colour in the store.
+	Color string `json:"color"`
 
-	source  source
-	binary  string
+	source source
+	// binary is the executable inside the download.
+	binary string
+	// exec, env, prepare, setup and after are templates: {{dir}} is the install directory, {{data}}
+	// the settings and database, {{port}} the web port, {{user}} the account it runs as.
 	exec    string
 	env     []string
-	prepare string
-	setup   string
-	after   string
-	dotnet  bool
-	caps    []string
-	units   []string
-	lock    string
+	prepare string // shell run as root before setup, e.g. to install a package the app needs
+	setup   string // shell run as the app's user before the first start, e.g. to write a config file
+	after   string // shell run once it answers, e.g. to print a first-time password
+	// dotnet marks apps that need ICU (the servarr family).
+	dotnet bool
+	// caps are capabilities granted to the service, e.g. CAP_NET_BIND_SERVICE for DNS on port 53.
+	caps []string
+	// units and lock are signs another installer already put the app here: unit files and swizzin locks.
+	units []string
+	lock  string
 }
 
+// source is where a release comes from.
 type source struct {
-	github string
-	assets map[string]string
-	urls   map[string]string
-	single bool
+	github string            // owner/repo: the latest release's asset matching assets[arch]
+	assets map[string]string // GOARCH → regular expression on the asset name
+	urls   map[string]string // GOARCH → a URL that redirects to the latest release
+	single bool              // the download is the executable itself, not an archive
 }
 
+// servarr is the Sonarr family's update service, which redirects to the newest release.
 func servarr(app string) source {
 	u := "https://" + app + ".servarr.com/v1/update/master/updatefile?os=linux&runtime=netcore&arch="
 	return source{urls: map[string]string{"amd64": u + "x64", "arm64": u + "arm64"}}
 }
 
+// servarrConfig writes the port to config.xml before first start; the app fills in the rest.
 const servarrConfig = `[ -f {{data}}/config.xml ] || printf '<Config>\n  <Port>{{port}}</Port>\n  <BindAddress>*</BindAddress>\n  <LaunchBrowser>False</LaunchBrowser>\n</Config>\n' > {{data}}/config.xml`
 
+// Catalog is every app the store offers, in display order.
 var Catalog = []App{
 	{
 		ID: "qbittorrent", Name: "qBittorrent", Category: "Download clients", Color: "#2f67ba", Port: 8086,
@@ -139,8 +156,9 @@ var Catalog = []App{
 			assets: map[string]string{"amd64": `_linux_amd64\.tar\.gz$`, "arm64": `_linux_arm64\.tar\.gz$`}},
 		binary: "ntfy",
 		exec:   "{{dir}}/ntfy serve --config {{data}}/server.yml",
-		setup:  `[ -f {{data}}/server.yml ] || printf 'base-url: "http://%s:{{port}}"\nlisten-http: ":{{port}}"\ncache-file: "{{data}}/cache.db"\nattachment-cache-dir: "{{data}}/attachments"\nupstream-base-url: "https://ntfy.sh"\n' "$(hostname -I | awk '{print $1}')" > {{data}}/server.yml`,
-		units:  []string{"ntfy.service"},
+		// upstream-base-url relays wake-ups through ntfy.sh, which iPhones need for instant delivery.
+		setup: `[ -f {{data}}/server.yml ] || printf 'base-url: "http://%s:{{port}}"\nlisten-http: ":{{port}}"\ncache-file: "{{data}}/cache.db"\nattachment-cache-dir: "{{data}}/attachments"\nupstream-base-url: "https://ntfy.sh"\n' "$(hostname -I | awk '{print $1}')" > {{data}}/server.yml`,
+		units: []string{"ntfy.service"},
 	},
 	{
 		ID: "navidrome", Name: "Navidrome", Category: "Media", Color: "#0d6efd", Port: 4533,
@@ -173,9 +191,10 @@ var Catalog = []App{
 		source: source{github: "syncthing/syncthing",
 			assets: map[string]string{"amd64": `^syncthing-linux-amd64-v[\d.]+\.tar\.gz$`, "arm64": `^syncthing-linux-arm64-v[\d.]+\.tar\.gz$`}},
 		binary: "syncthing",
-		env:    []string{"STNOUPGRADE=1"},
-		exec:   "{{dir}}/syncthing serve --no-browser --home={{data}} --gui-address=0.0.0.0:{{port}}",
-		units:  []string{"syncthing.service", "syncthing@.service"}, lock: "syncthing",
+		// Nightjar keeps it up to date, so it does not replace itself.
+		env:   []string{"STNOUPGRADE=1"},
+		exec:  "{{dir}}/syncthing serve --no-browser --home={{data}} --gui-address=0.0.0.0:{{port}}",
+		units: []string{"syncthing.service", "syncthing@.service"}, lock: "syncthing",
 	},
 	{
 		ID: "filebrowser", Name: "File Browser", Category: "Files and sync", Color: "#40c4ff", Port: 8090,
@@ -186,9 +205,10 @@ var Catalog = []App{
 			assets: map[string]string{"amd64": `^linux-amd64-filebrowser\.tar\.gz$`, "arm64": `^linux-arm64-filebrowser\.tar\.gz$`}},
 		binary: "filebrowser",
 		exec:   "{{dir}}/filebrowser -c {{data}}/filebrowser.json",
-		setup:  `[ -f {{data}}/filebrowser.json ] || printf '{"port": {{port}}, "address": "0.0.0.0", "database": "{{data}}/filebrowser.db", "root": "%s"}\n' "$(getent passwd {{user}} | cut -d: -f6)" > {{data}}/filebrowser.json`,
-		after:  `sleep 2; journalctl -u filebrowser.service -n 80 --no-pager -o cat | grep -i "password" | tail -n 1 || true`,
-		units:  []string{"filebrowser.service"}, lock: "filebrowser",
+		// It shows the home folder of the account the apps run as, where their files are.
+		setup: `[ -f {{data}}/filebrowser.json ] || printf '{"port": {{port}}, "address": "0.0.0.0", "database": "{{data}}/filebrowser.db", "root": "%s"}\n' "$(getent passwd {{user}} | cut -d: -f6)" > {{data}}/filebrowser.json`,
+		after: `sleep 2; journalctl -u filebrowser.service -n 80 --no-pager -o cat | grep -i "password" | tail -n 1 || true`,
+		units: []string{"filebrowser.service"}, lock: "filebrowser",
 	},
 	{
 		ID: "adguardhome", Name: "AdGuard Home", Category: "Network", Color: "#68bc71", Port: 3080,
@@ -199,8 +219,9 @@ var Catalog = []App{
 			assets: map[string]string{"amd64": `^AdGuardHome_linux_amd64\.tar\.gz$`, "arm64": `^AdGuardHome_linux_arm64\.tar\.gz$`}},
 		binary: "AdGuardHome",
 		exec:   "{{dir}}/AdGuardHome --work-dir {{data}} --config {{data}}/AdGuardHome.yaml --web-addr 0.0.0.0:{{port}} --no-check-update",
-		caps:   []string{"CAP_NET_BIND_SERVICE"},
-		units:  []string{"AdGuardHome.service", "adguardhome.service"},
+		// Port 53 needs this unless running as root.
+		caps:  []string{"CAP_NET_BIND_SERVICE"},
+		units: []string{"AdGuardHome.service", "adguardhome.service"},
 	},
 	{
 		ID: "gitea", Name: "Gitea", Category: "Self-hosting", Color: "#609926", Port: 3000,
@@ -230,6 +251,7 @@ var Catalog = []App{
 	},
 }
 
+// Find returns the catalog entry with id.
 func Find(id string) (App, bool) {
 	for _, a := range Catalog {
 		if a.ID == id {

@@ -2,12 +2,15 @@ package services
 
 import "nightjar/internal/storage"
 
+// Checks are summarised in 5-minute slots covering the longest window (30 days), so uptime and
+// the 7d / 30d charts are in-memory scans with no database work per request.
 const (
 	slotSeconds = 300
 	slotCount   = 30 * 86400 / slotSeconds
 	slotSpan    = slotSeconds * slotCount
 )
 
+// slot summarises the checks that landed in one 5-minute slot.
 type slot struct {
 	index      int64
 	checks     int32
@@ -17,6 +20,7 @@ type slot struct {
 	failDetail string
 }
 
+// slotRing is indexed by slot number modulo slotCount; a slot from an earlier lap resets on reuse.
 type slotRing []slot
 
 func (r slotRing) at(ts float64) *slot {
@@ -28,6 +32,7 @@ func (r slotRing) at(ts float64) *slot {
 	return s
 }
 
+// record adds one live check result.
 func (r slotRing) record(ts float64, res Result) {
 	s := r.at(ts)
 	s.checks++
@@ -42,6 +47,7 @@ func (r slotRing) record(ts float64, res Result) {
 	}
 }
 
+// merge adds a slot's worth of stored history, at startup.
 func (r slotRing) merge(c storage.Count) {
 	s := r.at(c.TS)
 	s.checks += int32(c.Checks)
@@ -53,6 +59,7 @@ func (r slotRing) merge(c storage.Count) {
 	}
 }
 
+// uptime is the percent of checks up from the slot containing `cutoff`, or nil with no checks.
 func (r slotRing) uptime(cutoff float64) *float64 {
 	first := int64(cutoff) / slotSeconds
 	var checks, ups int64
@@ -69,6 +76,8 @@ func (r slotRing) uptime(cutoff float64) *float64 {
 	return &v
 }
 
+// buckets merges the slots between since and until into at most n points, oldest first, in the
+// shape of the store's bucketed query.
 func (r slotRing) buckets(since, until float64, n int) []storage.Point {
 	type acc struct {
 		slot

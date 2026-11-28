@@ -21,18 +21,19 @@ import (
 
 const day = 86400
 
+// world is a fake Plex, qBittorrent and Radarr, and what was asked of them.
 type world struct {
 	mu      sync.Mutex
 	now     time.Time
-	ratio   float64
+	ratio   float64 // of the never-watched movie's torrent
 	calls   []string
 	history string
 
-	pack       bool
-	plexDeny   bool
-	arrHistory string
-	onHistory  func()
-	onQBDelete func()
+	pack       bool   // qBittorrent also has a collection whose name has Plex Only's title and year
+	plexDeny   bool   // Plex refuses to delete media
+	arrHistory string // "fail": Radarr's download history cannot be read
+	onHistory  func() // called as Radarr is asked for a download history
+	onQBDelete func() // called as qBittorrent is asked to delete
 }
 
 func (w *world) log(s string) {
@@ -56,6 +57,7 @@ func (w *world) plex(t *testing.T) *httptest.Server {
 				rw.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			// Someone watched an episode of show 30, so the show stays.
 			fmt.Fprint(rw, `{"MediaContainer":{"Metadata":[{"ratingKey":"31","parentRatingKey":"301","grandparentRatingKey":"30"}]}}`)
 		case r.URL.Path == "/library/sections":
 			fmt.Fprint(rw, `{"MediaContainer":{"Directory":[{"key":"1","title":"Movies","type":"movie"},{"key":"2","title":"TV","type":"show"},{"key":"3","title":"Music","type":"artist"}]}}`)
@@ -244,6 +246,7 @@ func TestGiveUpOnRatio(t *testing.T) {
 	if got := strings.Join(w.calls, "|"); got != "qb delete bbbb files=true|plex delete /library/metadata/13" {
 		t.Fatalf("Plex Only seeded past 1.0 goes; Heat waits: %v", w.calls)
 	}
+	// 30 days after it was due, Heat goes anyway, through Plex without Radarr.
 	w.now = w.now.Add(20 * day * time.Second)
 	m.Scan(context.Background())
 	if got := strings.Join(w.calls, "|"); !strings.Contains(got, "qb delete aaaa files=true|plex delete /library/metadata/10") {
@@ -294,6 +297,7 @@ func TestHurryWhenTheDiskIsFull(t *testing.T) {
 	}
 }
 
+// A pass that failed before a restart is retried within minutes, not left on the page for an hour.
 func TestRetrySoonAfterAFailedPass(t *testing.T) {
 	store := storage.Open(":memory:")
 	m := &mediacleanup.Manager{Store: store, Config: func() config.Settings { return config.Settings{} }, Now: time.Now}
@@ -306,6 +310,7 @@ func TestRetrySoonAfterAFailedPass(t *testing.T) {
 	}
 }
 
+// setup is a manager over w's fakes, with Radarr when radarr is set, and an item's key by title.
 func setup(t *testing.T, w *world, cfg *config.Settings, radarr bool) (*mediacleanup.Manager, func(string) mediacleanup.Item) {
 	t.Helper()
 	px, qs, rs := w.plex(t), w.qb(t), w.radarr(t)
@@ -339,6 +344,8 @@ func cleanupOn() *config.Settings {
 	return &config.Settings{PlexMonitor: true, MediaCleanup: true, MediaCleanupDays: 60, MediaCleanupNoticeDays: 7, MediaCleanupRatio: 1, MediaCleanupRatioDays: 30, MediaCleanupLibraries: []string{"movies"}}
 }
 
+// A torrent found only by name keeps its files unless it plainly holds the item alone: a
+// collection with the title and year in its name goes without them, so the other films stay.
 func TestPackFoundByNameKeepsItsFiles(t *testing.T) {
 	w := &world{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.Local), ratio: 5, pack: true}
 	m, item := setup(t, w, cleanupOn(), false)
@@ -356,6 +363,8 @@ func TestPackFoundByNameKeepsItsFiles(t *testing.T) {
 	}
 }
 
+// When Radarr's download history cannot be read, the torrents are not guessed by name: the movie
+// waits for a pass that can tell.
 func TestUnreadableDownloadHistoryWaits(t *testing.T) {
 	w := &world{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.Local), ratio: 5, arrHistory: "fail"}
 	m, item := setup(t, w, cleanupOn(), true)
@@ -375,6 +384,8 @@ func TestUnreadableDownloadHistoryWaits(t *testing.T) {
 	}
 }
 
+// Keep clicked while a pass runs: before the removal it spares the item; during it, it is refused,
+// rather than said to have worked while the item goes and then shows as kept.
 func TestKeepDuringAPass(t *testing.T) {
 	w := &world{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.Local), ratio: 5}
 	m, item := setup(t, w, cleanupOn(), true)
@@ -394,6 +405,7 @@ func TestKeepDuringAPass(t *testing.T) {
 		t.Fatalf("kept: %+v", v)
 	}
 
+	// Let it go again; this time Keep comes while its torrent is being deleted.
 	if err := m.Keep(key, false); err != nil {
 		t.Fatal(err)
 	}
@@ -411,6 +423,8 @@ func TestKeepDuringAPass(t *testing.T) {
 	}
 }
 
+// A failed removal does not stay due while the cleanup is off: turned back on, it is listed with
+// a fresh notice instead of removed in that pass.
 func TestFailedStartsOverWhenTurnedOff(t *testing.T) {
 	w := &world{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.Local), ratio: 5, plexDeny: true}
 	cfg := cleanupOn()

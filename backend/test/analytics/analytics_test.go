@@ -18,6 +18,7 @@ func openDB(t *testing.T) *storage.Store {
 	return db
 }
 
+// clock is a time the test moves.
 type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time       { return c.t }
@@ -29,6 +30,7 @@ func TestReadingsFoldIntoMinutes(t *testing.T) {
 	c := &clock{time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)}
 	r := analytics.NewRecorder(db)
 	r.Now = c.now
+	// Six readings in one minute: CPU 10..60, one hot spike, one missed check.
 	for i := range 6 {
 		up := i != 3
 		x := analytics.Reading{Up: up}
@@ -38,7 +40,7 @@ func TestReadingsFoldIntoMinutes(t *testing.T) {
 		r.Add("nas", x)
 		c.add(10 * time.Second)
 	}
-	r.Add("nas", analytics.Reading{Up: true, CPU: f(5)})
+	r.Add("nas", analytics.Reading{Up: true, CPU: f(5)}) // the next minute stores the first
 	h := analytics.Read(db, "nas", analytics.RangeNamed("1h"), c.now(), true)
 	if len(h.Points) != 1 {
 		t.Fatalf("one finished minute: %+v", h.Points)
@@ -95,6 +97,7 @@ func TestOutagesAndTheDiskForecast(t *testing.T) {
 		t.Fatalf("two days of a seven-day range: %v", s.Coverage)
 	}
 
+	// The monitor's own machine has no uptime to speak of: it only records while it runs.
 	local := analytics.Read(db, "nas", analytics.RangeNamed("7d"), now, false)
 	if local.Summary.Uptime != nil || len(local.Incidents) != 0 {
 		t.Fatalf("no uptime for the local machine: %+v", local.Summary)
@@ -105,6 +108,7 @@ func TestOutagesAndTheDiskForecast(t *testing.T) {
 	}
 }
 
+// A spike shows as the peak however wide the range's buckets are.
 func TestPeaksAreNotSmoothedAway(t *testing.T) {
 	db := openDB(t)
 	c := &clock{time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)}

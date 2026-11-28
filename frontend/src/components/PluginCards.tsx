@@ -5,6 +5,8 @@ import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 import { Section } from './ui';
 
+// Cards printed by plugins, shown on the overview: labelled values, a line of text, or both.
+
 export function PluginCardBody({ card }: { card: PluginCard }) {
   if (card.error) return <p className="plugin-card-error">{card.error}</p>;
   return (
@@ -25,6 +27,7 @@ export function PluginCardBody({ card }: { card: PluginCard }) {
   );
 }
 
+// PluginCards renders every enabled plugin's card, refreshed as the plugins run.
 export function PluginCards() {
   const { data } = usePoll(api.pluginCards, 30000);
   const now = useNow(30000);

@@ -13,6 +13,7 @@ import (
 	"nightjar/internal/updates"
 )
 
+// qbtServer is a token-less API whose detection finds a release that installs a checked download.
 func qbtServer(t *testing.T) http.Handler {
 	store := storage.Open(":memory:")
 	t.Cleanup(store.Close)
@@ -31,6 +32,8 @@ func qbtServer(t *testing.T) http.Handler {
 	return srv.Handler()
 }
 
+// Without sign-in, not only the commands are locked: where a release's download comes from, which
+// service is restarted as root and where an app's stored API key is sent decide as much.
 func TestUpdatesWithoutSignInKeepWhatRunsAsRoot(t *testing.T) {
 	h := qbtServer(t)
 	if code, body := call(t, h, http.MethodPost, "/api/updates/detect", `{}`); code != http.StatusOK || len(body["added"].([]any)) != 1 {
@@ -46,6 +49,7 @@ func TestUpdatesWithoutSignInKeepWhatRunsAsRoot(t *testing.T) {
 		"the repository":            `"repo":"evil/qBittorrent"`,
 	} {
 		spec := `{` + same + `,` + change + `}`
+		// A later key wins in JSON, so the change replaces what same says.
 		code, body := call(t, h, http.MethodPut, "/api/updates/qbt", spec)
 		if code != http.StatusForbidden || !strings.Contains(body["error"].(string), "WEB_AUTH_TOKEN") {
 			t.Errorf("changing %s without sign-in: %d %v", name, code, body)
@@ -56,6 +60,7 @@ func TestUpdatesWithoutSignInKeepWhatRunsAsRoot(t *testing.T) {
 	}
 }
 
+// A target named "Settings" gets an id of its own, not the settings route's.
 func TestATargetNamedSettingsIsSaved(t *testing.T) {
 	h := updatesServer(t, "tok")
 	code, body := call(t, h, http.MethodPost, "/api/updates", `{"name":"Settings","kind":"system"}`)

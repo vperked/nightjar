@@ -1,3 +1,6 @@
+// Package storage keeps the monitor's SQLite database: check results (for uptime and response-time
+// series), the checks, dashboard settings, update targets, every alert raised, and who is signed
+// in.
 package storage
 
 import (
@@ -115,25 +118,31 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 `
 
+// Point is one stored check result.
 type Point struct {
 	TS        float64  `json:"ts"`
 	Up        bool     `json:"up"`
 	LatencyMS *float64 `json:"latency_ms"`
 	Detail    string   `json:"detail,omitempty"`
-	Fails     int      `json:"fails,omitempty"`
+	// Fails counts the failed checks a bucketed point stands for; Up is false when it is non-zero.
+	Fails int `json:"fails,omitempty"`
 }
 
+// Store is safe for concurrent use and never returns database errors to callers: a broken store is
+// logged and monitoring carries on without history.
 type Store struct {
 	mu sync.Mutex
 	db *sql.DB
 }
 
+// added lists columns later versions added to tables an older database already has.
 var added = []struct{ table, column, kind string }{
 	{"samples", "mem_max", "REAL"},
 	{"samples", "latency_max", "REAL"},
 	{"sessions", "user", "TEXT NOT NULL DEFAULT ''"},
 }
 
+// migrate adds the columns an older database lacks.
 func migrate(db *sql.DB) error {
 	for _, a := range added {
 		var n int
@@ -149,7 +158,10 @@ func migrate(db *sql.DB) error {
 	return nil
 }
 
+// Open opens (creating if needed) the database at path. The returned store may be unavailable.
 func Open(path string) *Store {
+	// A process holding the database briefly (a backup, the sqlite3 shell) is waited for rather
+	// than leaving the monitor without its database.
 	dsn := path + "?_pragma=busy_timeout(5000)"
 	if strings.Contains(path, "?") {
 		dsn = path + "&_pragma=busy_timeout(5000)"
@@ -169,12 +181,16 @@ func Open(path string) *Store {
 		}
 		return &Store{}
 	}
+	// It holds agent tokens, password and session hashes and the two-factor secret: readable by its
+	// owner alone, whatever the umask, as are SQLite's WAL files.
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {
 		os.Chmod(p, 0o600)
 	}
 	return &Store{db: db}
 }
 
+// lock takes the store's lock and returns the database, nil when closed or never opened (a nil
+// store included). Checking under the lock keeps writes from racing Close.
 func (s *Store) lock() (*sql.DB, func()) {
 	if s == nil {
 		return nil, func() {}
@@ -189,6 +205,7 @@ func (s *Store) Available() bool {
 	return db != nil
 }
 
+// Close closes the database; later calls see it as unavailable.
 func (s *Store) Close() {
 	db, unlock := s.lock()
 	defer unlock()
@@ -198,6 +215,7 @@ func (s *Store) Close() {
 	}
 }
 
+// Record appends one result.
 func (s *Store) Record(service string, ts float64, up bool, latency *float64, detail string) {
 	if len(detail) > 500 {
 		detail = detail[:500]
@@ -213,6 +231,8 @@ func (s *Store) Record(service string, ts float64, up bool, latency *float64, de
 	}
 }
 
+// Count summarises the checks in one time slot starting at TS: how many, how many were up, the
+// latency total of successful checks, and one failure's detail.
 type Count struct {
 	TS         float64
 	Checks     int
@@ -222,6 +242,8 @@ type Count struct {
 	FailDetail string
 }
 
+// Counts groups the last `slots` slots of `width` seconds by slot, for rebuilding the in-memory
+// uptime and chart summaries at startup.
 func (s *Store) Counts(service string, width float64, slots int) []Count {
 	db, unlock := s.lock()
 	defer unlock()
@@ -247,6 +269,8 @@ func (s *Store) Counts(service string, width float64, slots int) []Count {
 	return out
 }
 
+// LastCheckTime is when the latest check result of any service was stored, or 0 for none: roughly
+// when Nightjar was last running.
 func (s *Store) LastCheckTime() float64 {
 	db, unlock := s.lock()
 	defer unlock()
@@ -258,6 +282,7 @@ func (s *Store) LastCheckTime() float64 {
 	return ts.Float64
 }
 
+// LastStatus reports whether the most recent stored check was up; ok is false when there is none.
 func (s *Store) LastStatus(service string) (isUp, ok bool) {
 	db, unlock := s.lock()
 	defer unlock()
@@ -268,6 +293,7 @@ func (s *Store) LastStatus(service string) (isUp, ok bool) {
 	return isUp, err == nil
 }
 
+// Series returns the most recent `limit` results since `since`, oldest first.
 func (s *Store) Series(service string, since float64, limit int) []Point {
 	db, unlock := s.lock()
 	defer unlock()
@@ -299,6 +325,9 @@ func (s *Store) Series(service string, since float64, limit int) []Point {
 	return out
 }
 
+// Buckets summarises results since `since` into at most n time buckets, oldest first: first
+// timestamp, mean latency of successful checks, failure count and latest failure detail. Buckets
+// narrower than the check interval hold one check each, so short ranges come back unchanged.
 func (s *Store) Buckets(service string, since, until float64, n int) []Point {
 	if until <= since || n < 1 {
 		return nil
@@ -335,6 +364,8 @@ func (s *Store) Buckets(service string, since, until float64, n int) []Point {
 	return out
 }
 
+// Prune deletes results older than the cutoff, and the repair attempts made as long ago, and
+// returns how many results were removed.
 func (s *Store) Prune(olderThan float64) int64 {
 	n := s.pruneChecks(olderThan)
 	s.PruneRepairs(olderThan)
@@ -356,12 +387,16 @@ func (s *Store) pruneChecks(olderThan float64) int64 {
 	return n
 }
 
+// Day is one calendar day of a service's checks.
 type Day struct {
-	Start  float64
+	Start  float64 // local midnight, unix seconds
 	Checks int
 	Ups    int
 }
 
+// Days summarises a service's checks per day, from its start to the next one's (the last day's to
+// end), oldest first, omitting days without checks. The caller supplies each day's local midnight:
+// using today's UTC offset for every day would put days before a clock change an hour out.
 func (s *Store) Days(service string, starts []float64, end float64) []Day {
 	db, unlock := s.lock()
 	defer unlock()

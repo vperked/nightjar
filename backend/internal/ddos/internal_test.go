@@ -11,12 +11,14 @@ import (
 	"time"
 )
 
+// tcpRow is one line of /proc/net/tcp or tcp6 as the kernel writes it.
 func tcpRow(local, remote, state string, inode int) string {
 	return fmt.Sprintf("   0: %s %s %s 00000000:00000000 00:00000000 00000000     0        0 %d 1 0000000000000000 20 4 30 10 -1\n", local, remote, state, inode)
 }
 
 const tcpHeader = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 
+// Addresses in /proc/net/tcp{,6} are 32-bit words in the machine's (little-endian) byte order.
 func TestHexAddrAndLocalPort(t *testing.T) {
 	cases := map[string]string{
 		"0100007F:1F90":                         "127.0.0.1",
@@ -24,7 +26,7 @@ func TestHexAddrAndLocalPort(t *testing.T) {
 		"22D8B85D:01BB":                         "93.184.216.34",
 		"00000000:0000":                         "0.0.0.0",
 		"B80D0120000000000000000001000000:0016": "2001:db8::1",
-		"0000000000000000FFFF0000077100CB:01BB": "203.0.113.7",
+		"0000000000000000FFFF0000077100CB:01BB": "203.0.113.7", // IPv4-mapped: one key with IPv4
 		"00000000000000000000000001000000:0016": "::1",
 		"000080FE000000000000000001000000:0016": "fe80::1",
 	}
@@ -46,26 +48,28 @@ func TestHexAddrAndLocalPort(t *testing.T) {
 	}
 }
 
+// Only inbound connections to a listening port count, per source: not outbound, loopback or
+// TIME_WAIT; half-open always count. Listener order and tcp6 IPv4-mapped peers must not matter.
 func TestParseTCPCountsInboundPerSource(t *testing.T) {
 	tcp := tcpHeader +
-		tcpRow("0A00000A:1F90", "0B7100CB:D000", "01", 1) +
-		tcpRow("00000000:01BB", "00000000:0000", "0A", 2) +
-		tcpRow("00000000:0016", "00000000:0000", "0A", 3) +
-		tcpRow("0A00000A:01BB", "077100CB:C822", "01", 4) +
-		tcpRow("0A00000A:01BB", "077100CB:C823", "01", 5) +
-		tcpRow("0A00000A:0016", "097100CB:D431", "01", 6) +
-		tcpRow("0A00000A:9C40", "22D8B85D:01BB", "01", 7) +
-		tcpRow("0100007F:01BB", "0100007F:D000", "01", 8) +
-		tcpRow("0A00000A:01BB", "016433C6:3039", "03", 9) +
-		tcpRow("0A00000A:01BB", "327100CB:3039", "06", 10) +
+		tcpRow("0A00000A:1F90", "0B7100CB:D000", "01", 1) + // 203.0.113.11 -> :8080, before 8080's listener
+		tcpRow("00000000:01BB", "00000000:0000", "0A", 2) + // listening :443
+		tcpRow("00000000:0016", "00000000:0000", "0A", 3) + // listening :22
+		tcpRow("0A00000A:01BB", "077100CB:C822", "01", 4) + // 203.0.113.7 -> :443
+		tcpRow("0A00000A:01BB", "077100CB:C823", "01", 5) + // 203.0.113.7 -> :443 again
+		tcpRow("0A00000A:0016", "097100CB:D431", "01", 6) + // 203.0.113.9 -> :22
+		tcpRow("0A00000A:9C40", "22D8B85D:01BB", "01", 7) + // this machine -> 93.184.216.34:443 (outbound)
+		tcpRow("0100007F:01BB", "0100007F:D000", "01", 8) + // loopback
+		tcpRow("0A00000A:01BB", "016433C6:3039", "03", 9) + // SYN_RECV from 198.51.100.1
+		tcpRow("0A00000A:01BB", "327100CB:3039", "06", 10) + // TIME_WAIT from 203.0.113.50
 		"garbage\n" +
 		tcpRow("0A00000A:01BB", "ZZZZZZZZ:3039", "01", 11) +
-		tcpRow("00000000:1F90", "00000000:0000", "0A", 12)
+		tcpRow("00000000:1F90", "00000000:0000", "0A", 12) // listening :8080, listed last
 	tcp6 := tcpHeader +
 		tcpRow("00000000000000000000000000000000:01BB", "00000000000000000000000000000000:0000", "0A", 20) +
-		tcpRow("0000000000000000FFFF00000A00000A:01BB", "0000000000000000FFFF0000077100CB:C900", "01", 21) +
-		tcpRow("B80D0120000000000000000002000000:01BB", "B80D0120000000000000000001000000:C901", "01", 22) +
-		tcpRow("00000000000000000000000001000000:01BB", "00000000000000000000000001000000:C902", "01", 23)
+		tcpRow("0000000000000000FFFF00000A00000A:01BB", "0000000000000000FFFF0000077100CB:C900", "01", 21) + // ::ffff:203.0.113.7
+		tcpRow("B80D0120000000000000000002000000:01BB", "B80D0120000000000000000001000000:C901", "01", 22) + // 2001:db8::1
+		tcpRow("00000000000000000000000001000000:01BB", "00000000000000000000000001000000:C902", "01", 23) // ::1
 
 	var tb Table
 	ParseTCP(strings.NewReader(tcp), &tb)
@@ -100,6 +104,8 @@ func TestParseTCPCountsInboundPerSource(t *testing.T) {
 	}
 }
 
+// sshd names a session's process "sshd: user@tty" (or "sshd-session: ..." from OpenSSH 9.8) only
+// once it has let someone in; every pre-auth title must not read as a login.
 func TestSSHSessionTitle(t *testing.T) {
 	logins := []string{"sshd: alice@pts/0", "sshd: root@notty", "sshd-session: alice@pts/3", "sshd: deploy@notty"}
 	notLogins := []string{
@@ -119,15 +125,17 @@ func TestSSHSessionTitle(t *testing.T) {
 	}
 }
 
+// A fake /proc: an OpenSSH 9.8 sshd-session login over IPv6 is found; a pre-auth connection and a
+// process that only calls itself sshd in its command line are not.
 func TestSSHDSocketsFakeProc(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)
 	tcp := tcpHeader +
-		tcpRow("0A00000A:0016", "427100CB:C350", "01", 54)
+		tcpRow("0A00000A:0016", "427100CB:C350", "01", 54) // 203.0.113.66 -> :22, held by a fake
 	tcp6 := tcpHeader +
 		tcpRow("00000000000000000000000000000000:0016", "00000000000000000000000000000000:0000", "0A", 50) +
-		tcpRow("B80D0120000000000000000002000000:0016", "B80D0120000000000000000001000000:C350", "01", 51) +
-		tcpRow("B80D0120000000000000000002000000:0016", "B80D0120000000000000000003000000:C351", "01", 52)
+		tcpRow("B80D0120000000000000000002000000:0016", "B80D0120000000000000000001000000:C350", "01", 51) + // 2001:db8::1, logged in
+		tcpRow("B80D0120000000000000000002000000:0016", "B80D0120000000000000000003000000:C351", "01", 52) // 2001:db8::3, pre-auth
 	os.WriteFile(filepath.Join(dir, "net", "tcp"), []byte(tcp), 0o644)
 	os.WriteFile(filepath.Join(dir, "net", "tcp6"), []byte(tcp6), 0o644)
 	proc := func(pid int, comm, title string, inodes ...int) {
@@ -142,7 +150,7 @@ func TestSSHDSocketsFakeProc(t *testing.T) {
 	proc(102, "sshd-session", "sshd-session: alice@pts/0", 51)
 	proc(103, "sshd-session", "sshd-session: unknown [preauth]", 52)
 	proc(104, "bash", "sshd: mallory@pts/9", 54)
-	os.MkdirAll(filepath.Join(dir, "self"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "self"), 0o755) // not a pid
 
 	ports, logins := sshdSockets(dir)
 	if !slices.Contains(ports, 22) {
@@ -151,6 +159,7 @@ func TestSSHDSocketsFakeProc(t *testing.T) {
 	if fmt.Sprint(logins) != "[{2001:db8::1 22}]" {
 		t.Errorf("logins = %v, want only 2001:db8::1 on 22", logins)
 	}
+	// A /proc with no sshd at all: no logins, and 22 at least.
 	empty := t.TempDir()
 	if ports, logins := sshdSockets(empty); logins != nil || len(ports) == 0 {
 		t.Errorf("empty proc: ports %v logins %v", ports, logins)
@@ -163,6 +172,7 @@ func TestSSHDSocketsFakeProc(t *testing.T) {
 	}
 }
 
+// fakeProcess puts a process in a fake /proc: its name, title, program, real user, parent and sockets.
 func fakeProcess(dir string, pid int, comm, title, exe string, uid, ppid int, inodes ...int) {
 	p := filepath.Join(dir, fmt.Sprint(pid))
 	os.MkdirAll(filepath.Join(p, "fd"), 0o755)
@@ -176,19 +186,22 @@ func fakeProcess(dir string, pid int, comm, title, exe string, uid, ppid int, in
 	os.Symlink("/dev/null", filepath.Join(p, "fd", "0"))
 }
 
+// Any user can start a program called sshd. Only sshd's own program counts: as root for a listener
+// (else its port would stay open under a default drop), and for a session as root or with sshd's
+// root process as parent (else an attacker's address would be spared from blocks).
 func TestOnlySSHDsOwnProcessesCount(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)
 	tcp := tcpHeader +
-		tcpRow("00000000:0016", "00000000:0000", "0A", 50) +
-		tcpRow("00000000:D903", "00000000:0000", "0A", 60) +
-		tcpRow("00000000:D904", "00000000:0000", "0A", 61) +
-		tcpRow("00000000:D905", "00000000:0000", "0A", 62) +
-		tcpRow("0A00000A:0016", "427100CB:C350", "01", 70) +
-		tcpRow("0A00000A:0016", "437100CB:C351", "01", 71) +
-		tcpRow("0A00000A:0016", "447100CB:C352", "01", 72) +
-		tcpRow("0A00000A:0016", "457100CB:C353", "01", 73) +
-		tcpRow("0A00000A:0016", "467100CB:C354", "01", 74)
+		tcpRow("00000000:0016", "00000000:0000", "0A", 50) + // the real sshd on 22
+		tcpRow("00000000:D903", "00000000:0000", "0A", 60) + // 55555: a user's program called sshd
+		tcpRow("00000000:D904", "00000000:0000", "0A", 61) + // 55556: sshd's program, run by a user
+		tcpRow("00000000:D905", "00000000:0000", "0A", 62) + // 55557: sshd as root, upgraded since it started
+		tcpRow("0A00000A:0016", "427100CB:C350", "01", 70) + // 203.0.113.66: a fake session
+		tcpRow("0A00000A:0016", "437100CB:C351", "01", 71) + // 203.0.113.67: sshd's program, a user's parent
+		tcpRow("0A00000A:0016", "447100CB:C352", "01", 72) + // 203.0.113.68: sshd's program, orphaned to init
+		tcpRow("0A00000A:0016", "457100CB:C353", "01", 73) + // 203.0.113.69: bob, logged in for real
+		tcpRow("0A00000A:0016", "467100CB:C354", "01", 74) // 203.0.113.70: root, logged in for real
 	os.WriteFile(filepath.Join(dir, "net", "tcp"), []byte(tcp), 0o644)
 	fakeProcess(dir, 1, "systemd", "/sbin/init", "/usr/lib/systemd/systemd", 0, 0)
 	fakeProcess(dir, 100, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", "/usr/sbin/sshd", 0, 1, 50)
@@ -225,6 +238,8 @@ func TestOnlySSHDsOwnProcessesCount(t *testing.T) {
 	}
 }
 
+// Ports read from config are kept open by the firewall, so getting them wrong locks the owner out.
+// Covers Port lines (with = and comments), ListenAddress with and without ports, and Include.
 func TestSSHConfigPorts(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel, s string) string {
@@ -241,7 +256,7 @@ func TestSSHConfigPorts(t *testing.T) {
 		want string
 	}{
 		{main, "[2222 2223 2224]"},
-		{write("b/sshd_config", "ListenAddress 0.0.0.0:2200\nListenAddress [::]:2201\nPort 2222\n"), "[2200 2201]"},
+		{write("b/sshd_config", "ListenAddress 0.0.0.0:2200\nListenAddress [::]:2201\nPort 2222\n"), "[2200 2201]"}, // every address names its port
 		{write("c/sshd_config", "ListenAddress 10.0.0.1:2200\nListenAddress 10.0.0.2\nPort 2222\n"), "[2222 2200]"},
 		{write("d/sshd_config", "PermitRootLogin no\n"), "[22]"},
 		{write("e/sshd_config", "Include /nonexistent/*.conf\nPort = 2022\n"), "[2022]"},
@@ -252,12 +267,14 @@ func TestSSHConfigPorts(t *testing.T) {
 			t.Errorf("SSHConfigPorts(%s) = %s, want %s", c.path, got, c.want)
 		}
 	}
+	// A config that includes itself ends (the depth guard) rather than hanging.
 	loop := write("f/sshd_config", "Port 2022\nInclude sshd_config\n")
 	if got := SSHConfigPorts(loop); !slices.Contains(got, 2022) {
 		t.Errorf("self-including config = %v", got)
 	}
 }
 
+// sshd reads a relative Include relative to /etc/ssh, even from an included file.
 func TestSSHConfigNestedRelativeInclude(t *testing.T) {
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "sshd_config.d"), 0o755)
@@ -307,6 +324,8 @@ func TestConfigLineAddressPortAndSocketUnits(t *testing.T) {
 	}
 }
 
+// An IPv6 attacker has a /64 to send from: its addresses are gathered into one target, summed; one
+// SSH login in that /64 makes the whole /64 SSH (never blocked).
 func TestBlockTargetsAggregateIPv6Slash64(t *testing.T) {
 	got := blockTargets([]Source{
 		{Address: "2001:db8:1:2::a", Established: 200},
@@ -346,6 +365,8 @@ func TestBlockTargetsAggregateIPv6Slash64(t *testing.T) {
 	}
 }
 
+// Blocking must never cut off the owner: SSH logins (and their /64), local networks, name servers,
+// gateways, Cloudflare, trusted and pardoned addresses.
 func TestBlockLockedNeverBlocksTheOwner(t *testing.T) {
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	d := &Defender{Now: func() time.Time { return now }, Trusted: func() []string { return []string{"203.0.113.96/28", "garbage"} },
@@ -355,22 +376,22 @@ func TestBlockLockedNeverBlocksTheOwner(t *testing.T) {
 		Methods:   []string{ConnectionFlood},
 		Upstream:  []string{"9.9.9.9"},
 		Sources: []Source{
-			{Address: "203.0.113.7", Established: 400},
-			{Address: "203.0.113.8", Established: 100},
-			{Address: "192.168.1.50", Established: 1000},
-			{Address: "100.64.3.4", Established: 1000},
-			{Address: "198.51.100.200", Established: 500, SSH: true},
-			{Address: "9.9.9.9", Established: 500},
-			{Address: "104.16.1.1", Established: 500},
-			{Address: "203.0.113.99", Established: 500},
-			{Address: "203.0.113.50", Established: 500},
-			{Address: "2001:db8:1:2::a", Established: 200},
-			{Address: "2001:db8:1:2::b", Established: 200},
-			{Address: "2001:db8:5:5::1", Established: 400},
-			{Address: "2001:db8:5:5::2", SSH: true},
-			{Address: "fe80::1", Established: 1000},
-			{Address: "2606:4700:10::6816:1", Established: 1000},
-			{Address: "203.0.113.30", Established: 0, Requests: 9000},
+			{Address: "203.0.113.7", Established: 400},                // blocked
+			{Address: "203.0.113.8", Established: 100},                // under the limit
+			{Address: "192.168.1.50", Established: 1000},              // the LAN
+			{Address: "100.64.3.4", Established: 1000},                // carrier-grade NAT
+			{Address: "198.51.100.200", Established: 500, SSH: true},  // logged in over SSH
+			{Address: "9.9.9.9", Established: 500},                    // the name server
+			{Address: "104.16.1.1", Established: 500},                 // Cloudflare
+			{Address: "203.0.113.99", Established: 500},               // trusted
+			{Address: "203.0.113.50", Established: 500},               // pardoned by hand
+			{Address: "2001:db8:1:2::a", Established: 200},            // with ::b, one /64 over the limit
+			{Address: "2001:db8:1:2::b", Established: 200},            //
+			{Address: "2001:db8:5:5::1", Established: 400},            // shares a /64 with an SSH login
+			{Address: "2001:db8:5:5::2", SSH: true},                   //
+			{Address: "fe80::1", Established: 1000},                   // link-local
+			{Address: "2606:4700:10::6816:1", Established: 1000},      // Cloudflare IPv6
+			{Address: "203.0.113.30", Established: 0, Requests: 9000}, // requests don't count in a connection flood
 		},
 	}
 	d.blockLocked(s, d.trust(s), now)
@@ -386,17 +407,20 @@ func TestBlockLockedNeverBlocksTheOwner(t *testing.T) {
 		t.Fatalf("blocked %v, want only 203.0.113.7 and 2001:db8:1:2::/64", got)
 	}
 
+	// A SYN flood blocks nobody: its addresses are forged.
 	d2 := &Defender{}
 	d2.blockLocked(Situation{Methods: []string{SYNFlood}, Sources: []Source{{Address: "203.0.113.7", Established: 1000, SynRecv: 1000}}}, trustList{}, now)
 	if len(d2.blocked) != 0 {
 		t.Errorf("a SYN flood blocked %v", d2.blocked)
 	}
 
+	// An HTTP flood: 30+ requests a second and a twentieth of all; through a proxy only with a web
+	// deny file.
 	http := Situation{Methods: []string{HTTPFlood}, Interval: 10, Requests: 10000, Sources: []Source{
-		{Address: "203.0.113.20", Established: 2, Requests: 600},
-		{Address: "203.0.113.21", Established: 2, Requests: 400},
-		{Address: "203.0.113.22", Requests: 600},
-		{Address: "203.0.113.23", Established: 900, Requests: 1},
+		{Address: "203.0.113.20", Established: 2, Requests: 600}, // 60/s, 6%: blocked in the firewall
+		{Address: "203.0.113.21", Established: 2, Requests: 400}, // 40/s but 4%: not
+		{Address: "203.0.113.22", Requests: 600},                 // via the proxy: web only
+		{Address: "203.0.113.23", Established: 900, Requests: 1}, // many connections don't count here
 	}}
 	d3 := &Defender{}
 	d3.blockLocked(http, d3.trust(http), now)
@@ -410,6 +434,8 @@ func TestBlockLockedNeverBlocksTheOwner(t *testing.T) {
 	}
 }
 
+// Trusted addresses return before any block drops, replies to this machine's own connections pass,
+// and each block lands in its own family.
 func TestRulesTrustBeforeBlocks(t *testing.T) {
 	d := &Defender{}
 	s := Situation{Upstream: []string{"9.9.9.9", "2620:fe::fe"}, Sources: []Source{{Address: "198.51.100.200", SSH: true}}}
@@ -451,6 +477,8 @@ func TestRulesTrustBeforeBlocks(t *testing.T) {
 
 const webLine = `%s - - [09/Nov/2026:12:00:00 +0000] "GET /index.html HTTP/1.1" 200 612 "-" "Mozilla/5.0 (X11; Linux x86_64)"` + "\n"
 
+// LogTail: the first call finds the end; later calls count whole lines per address; a flood beyond
+// one read scales every address alike; truncation and rotation start over.
 func TestLogTailScalingAndRotation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "access.log")
 	os.WriteFile(path, []byte(fmt.Sprintf(webLine, "198.51.100.1")), 0o644)
@@ -463,6 +491,7 @@ func TestLogTailScalingAndRotation(t *testing.T) {
 		t.Fatalf("nothing new = %d %v", n, ok)
 	}
 
+	// 12 MiB of requests, three from one address to every one from another (equal-length lines).
 	a, b := fmt.Sprintf(webLine, "203.0.113.70"), fmt.Sprintf(webLine, "198.51.100.9")
 	block := a + a + a + b
 	reps := (12 << 20) / len(block)
@@ -486,6 +515,7 @@ func TestLogTailScalingAndRotation(t *testing.T) {
 		t.Errorf("after a scaled read, %d more lines were read: it should have moved to the end", n)
 	}
 
+	// A partial line waits until it is whole.
 	f, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString("203.0.113.5 - - [09/Nov/2026")
 	if n, _ := l.Requests(map[string]*Peer{}, nil); n != 0 {
@@ -498,10 +528,12 @@ func TestLogTailScalingAndRotation(t *testing.T) {
 		t.Errorf("the completed line: %d %v", n, by)
 	}
 
+	// Truncated (copytruncate): from the start.
 	os.WriteFile(path, []byte(fmt.Sprintf(webLine, "203.0.113.1")+fmt.Sprintf(webLine, "203.0.113.2")), 0o644)
 	if n, _ := l.Requests(map[string]*Peer{}, nil); n != 2 {
 		t.Errorf("after truncation: %d, want 2", n)
 	}
+	// Rotated (a new file at the path, the old one renamed): from the start of the new one.
 	os.Rename(path, path+".1")
 	os.WriteFile(path, bytes.Repeat([]byte(fmt.Sprintf(webLine, "203.0.113.3")), 3), 0o644)
 	if n, _ := l.Requests(map[string]*Peer{}, nil); n != 3 {
@@ -509,6 +541,7 @@ func TestLogTailScalingAndRotation(t *testing.T) {
 	}
 }
 
+// WebStats.add reads nginx's combined format, including requests that never finished arriving.
 func TestWebStatsAdd(t *testing.T) {
 	w := NewWebStats()
 	for _, line := range []string{

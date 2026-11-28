@@ -1,3 +1,6 @@
+/* The status page designer. The public page's own styles are in status-public.css. */
+
+/* Designer: editor on the left, the page as visitors will see it on the right. */
 .sd-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -126,6 +129,7 @@
   }
 }
 
+/* The owner's own CSS and HTML. */
 .sd-code-hint {
   margin: 10px 0 8px;
 }
@@ -191,6 +195,7 @@ textarea.sd-code.over {
   color: var(--ink-3);
 }
 @media (max-width: 560px) {
+  /* A check's name sits over its row, so the public-name box gets the full width beside the arrows. */
   .sd-items {
     gap: 10px;
   }
@@ -207,6 +212,7 @@ textarea.sd-code.over {
   }
 }
 
+/* Address: the path, its own domain, and nginx for that domain. */
 .sd-address-save {
   display: flex;
   gap: 8px;

@@ -13,11 +13,13 @@ const (
 	RecentBeats = 60
 )
 
+// Status values.
 const (
-	StatusUnknown     = "unknown"
-	StatusUp          = "up"
-	StatusDown        = "down"
-	StatusPaused      = "paused"
+	StatusUnknown = "unknown"
+	StatusUp      = "up"
+	StatusDown    = "down"
+	StatusPaused  = "paused"
+	// StatusMaintenance is a check resting in planned maintenance; it is only ever displayed.
 	StatusMaintenance = "maintenance"
 )
 
@@ -27,6 +29,7 @@ type beat struct {
 	latency *float64
 }
 
+// State is one service's status across cycles.
 type State struct {
 	Spec                Spec
 	Status              string
@@ -34,25 +37,37 @@ type State struct {
 	LastCheck           float64
 	LastChange          *float64
 	LastResult          *Result
-	runNow              bool
-	running             bool
-	stale               bool
-	held                bool
+	runNow              bool // set when the check changed, so it runs on the next cycle
+	running             bool // claimed by a check that has not reported back
+	stale               bool // the running check's type or target changed; its result is dropped
+	held                bool // last failure came while the machine settled; not counted
 	history             []beat
 	slots               slotRing
 }
 
+// Monitor tracks every configured service. It is safe for concurrent use by the check loop and
+// the HTTP API.
 type Monitor struct {
-	mu         sync.RWMutex
-	order      []string
-	states     map[string]*State
-	store      *storage.Store
+	mu     sync.RWMutex
+	order  []string
+	states map[string]*State
+	store  *storage.Store
+	// heartbeats is what each heartbeat check has heard, by token.
 	heartbeats map[string]*Pings
-	renamed    map[string]string
-	Resting    func(name string, now float64) bool
-	Settling   func(now float64) bool
+	// renamed maps the old name of a check renamed mid-run to its new one, so the result reported
+	// under the old name still lands and frees the check to run again.
+	renamed map[string]string
+	// Resting, when set, reports whether a check is in planned maintenance at now: it does not
+	// run, so it neither alerts nor counts against uptime, and shows as "maintenance".
+	Resting func(name string, now float64) bool
+	// Settling, when set, reports whether the machine is starting up or shutting down at now. A
+	// failure then is probably caused by that (network not up, local service not started), so it
+	// is held back: no uptime count, alert or repair, and the check is retried soon.
+	Settling func(now float64) bool
 }
 
+// NewMonitor builds a monitor; with an available store it resumes each service's last status
+// and recent beats, so a restart neither re-alerts nor hides an outage.
 func NewMonitor(specs []Spec, store *storage.Store) *Monitor {
 	m := &Monitor{states: map[string]*State{}}
 	if store.Available() {
@@ -65,6 +80,7 @@ func NewMonitor(specs []Spec, store *storage.Store) *Monitor {
 	return m
 }
 
+// restore builds a service's state from stored history, if any.
 func (m *Monitor) restore(spec Spec) *State {
 	st := &State{Spec: spec, Status: StatusUnknown, slots: make(slotRing, slotCount)}
 	if m.store == nil {
@@ -92,6 +108,7 @@ func (m *Monitor) Has(name string) bool {
 	return ok
 }
 
+// State returns a copy of one service's state (zero for an unknown name).
 func (m *Monitor) State(name string) State {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -104,8 +121,12 @@ func (m *Monitor) State(name string) State {
 	return cp
 }
 
+// defaultRetryInterval is how soon a failed check reruns while not yet down, unless the check
+// sets its own, so an outage is confirmed after Retries quick re-checks rather than whole
+// intervals.
 const defaultRetryInterval = 20.0
 
+// due reports whether the check should run at now.
 func (st *State) due(now float64) bool {
 	wait := st.Spec.Interval
 	if (st.ConsecutiveFailures > 0 || st.held) && st.Status != StatusDown {
@@ -114,11 +135,15 @@ func (st *State) due(now float64) bool {
 	return st.runNow || now-st.LastCheck >= wait
 }
 
+// Claimed is one claimed run of a check. Its result goes back with Report to the check it was
+// claimed from, even if the name has since passed to another check.
 type Claimed struct {
 	Spec Spec
 	st   *State
 }
 
+// Claim returns the active checks that are due and not running, and marks them running until
+// their result is recorded, so a slow check is never started twice.
 func (m *Monitor) Claim(now float64) []Spec {
 	runs := m.ClaimRuns(now)
 	due := make([]Spec, len(runs))
@@ -128,6 +153,7 @@ func (m *Monitor) Claim(now float64) []Spec {
 	return due
 }
 
+// ClaimRuns is Claim for results reported with Report rather than by name.
 func (m *Monitor) ClaimRuns(now float64) []Claimed {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -142,15 +168,23 @@ func (m *Monitor) ClaimRuns(now float64) []Claimed {
 	return due
 }
 
+// Record applies a result and returns "down" or "up" when the status changes. A service goes down
+// after Retries consecutive failures beyond the first. Results for deleted, paused or retargeted
+// checks are dropped.
 func (m *Monitor) Record(name string, r Result, now float64) string {
 	_, change, _ := m.RecordAs(name, r, now)
 	return change
 }
 
+// RecordAs is Record, also returning the name the result went to (new, for a renamed check)
+// and whether it was recorded: a dropped result must not alert or repair. A name can pass to
+// another check mid-run, so results are matched by name only here; the loop uses Report.
 func (m *Monitor) RecordAs(name string, r Result, now float64) (to, change string, recorded bool) {
 	held := m.settling(r, now)
 	m.mu.Lock()
 	st, ok := m.states[name]
+	// A check of this name that is not running has no result coming; this one is for the check
+	// renamed away from it.
 	if to, moved := m.renamed[name]; moved && (!ok || !st.running) {
 		delete(m.renamed, name)
 		name = to
@@ -168,15 +202,20 @@ func (m *Monitor) RecordAs(name string, r Result, now float64) (to, change strin
 	return name, change, recorded
 }
 
+// Report records a claimed run's result on the check it was claimed from, under that check's
+// name at now. It returns the check as it now is, for the alert, and whether the result was
+// recorded: one for a check deleted, paused or retargeted mid-run is dropped and must neither
+// alert nor repair.
 func (m *Monitor) Report(run Claimed, r Result, now float64) (spec Spec, change string, recorded bool) {
 	held := m.settling(r, now)
 	m.mu.Lock()
 	st := run.st
 	if st == nil || m.states[st.Spec.Name] != st {
 		m.mu.Unlock()
-		return run.Spec, "", false
+		return run.Spec, "", false // deleted while it ran (a new check may have its name)
 	}
 	name := st.Spec.Name
+	// The result is home: nothing still waits for it under an earlier name.
 	for from, to := range m.renamed {
 		if to == name {
 			delete(m.renamed, from)
@@ -191,10 +230,16 @@ func (m *Monitor) Report(run Claimed, r Result, now float64) (spec Spec, change 
 	return spec, change, recorded
 }
 
+// settling reports whether r is a failure that came while Nightjar's machine was starting up or
+// shutting down and so is not held against the check. Called before taking m.mu: it may ask
+// systemd.
 func (m *Monitor) settling(r Result, now float64) bool {
 	return !r.Up && m.Settling != nil && m.Settling(now)
 }
 
+// foldLocked ends st's run and folds its result into st, unless the check was paused or changed
+// mid-run, or held is set: a failure while the machine settles is not counted and the check is
+// retried at its retry interval. m.mu is held.
 func (m *Monitor) foldLocked(st *State, r Result, now float64, held bool) (change string, recorded bool) {
 	stale := st.stale
 	st.running, st.stale = false, false
@@ -232,6 +277,7 @@ func (m *Monitor) foldLocked(st *State, r Result, now float64, held bool) (chang
 	return change, true
 }
 
+// Uptime is the percent up since `since` (5-minute resolution, up to 30 days back).
 func (m *Monitor) Uptime(name string, since float64) *float64 {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -241,6 +287,9 @@ func (m *Monitor) Uptime(name string, since float64) *float64 {
 	return nil
 }
 
+// History returns results from `since` to `until`, oldest first, in at most `points` buckets.
+// Ranges with buckets of at least one slot (7d, 30d) come from the in-memory slots; shorter
+// ones read the store.
 func (m *Monitor) History(name string, since, until float64, points int) []storage.Point {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -267,6 +316,7 @@ func (m *Monitor) History(name string, since, until float64, points int) []stora
 	return out
 }
 
+// Prune drops stored history older than the cutoff.
 func (m *Monitor) Prune(olderThan float64) int64 {
 	if m.store == nil {
 		return 0
@@ -274,32 +324,40 @@ func (m *Monitor) Prune(olderThan float64) int64 {
 	return m.store.Prune(olderThan)
 }
 
+// Beat is one recent check for the dashboard strip.
 type Beat struct {
 	TS        float64  `json:"ts"`
 	Up        bool     `json:"up"`
 	LatencyMS *float64 `json:"latency_ms"`
 }
 
+// Summary is one service's row in the API. Viewers read it too, so Target is only what
+// ShownTarget allows (empty for a heartbeat).
 type Summary struct {
-	Name       string            `json:"name"`
-	Type       string            `json:"type"`
-	Target     string            `json:"target"`
-	Status     string            `json:"status"`
-	LatencyMS  *float64          `json:"latency_ms"`
-	Detail     string            `json:"detail"`
-	LastCheck  *float64          `json:"last_check"`
-	LastChange *float64          `json:"last_change"`
-	Uptime24h  *float64          `json:"uptime_24h"`
-	Uptime7d   *float64          `json:"uptime_7d"`
-	Uptime30d  *float64          `json:"uptime_30d"`
-	Recent     []Beat            `json:"recent"`
-	Cause      *diagnose.Finding `json:"cause,omitempty"`
-	Schedule   string            `json:"schedule,omitempty"`
-	Pings      *Pings            `json:"pings,omitempty"`
-	Repair     *Repair           `json:"repair,omitempty"`
-	Server     string            `json:"server,omitempty"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	Target     string   `json:"target"`
+	Status     string   `json:"status"`
+	LatencyMS  *float64 `json:"latency_ms"`
+	Detail     string   `json:"detail"`
+	LastCheck  *float64 `json:"last_check"`
+	LastChange *float64 `json:"last_change"`
+	Uptime24h  *float64 `json:"uptime_24h"`
+	Uptime7d   *float64 `json:"uptime_7d"`
+	Uptime30d  *float64 `json:"uptime_30d"`
+	Recent     []Beat   `json:"recent"`
+	// Cause explains a down check's detail in plain words, for known failures.
+	Cause *diagnose.Finding `json:"cause,omitempty"`
+	// A heartbeat's schedule and what it has heard.
+	Schedule string `json:"schedule,omitempty"`
+	Pings    *Pings `json:"pings,omitempty"`
+	// Repair is what Nightjar does when the check goes down.
+	Repair *Repair `json:"repair,omitempty"`
+	// Server is the id of the watched server it runs on, if any.
+	Server string `json:"server,omitempty"`
 }
 
+// Summaries returns every service's status, in configuration order.
 func (m *Monitor) Summaries(now float64) []Summary {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

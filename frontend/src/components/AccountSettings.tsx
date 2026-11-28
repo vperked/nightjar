@@ -7,6 +7,9 @@ import { SettingsGroup } from './SettingsGroup';
 import { configChanged } from './Sections';
 import { useToast } from './Toasts';
 
+// Account sections of Settings, kept apart from the sign-in screens that every visit loads.
+
+// AccountSection changes the admin password; other browsers are signed out.
 export function AccountSection() {
   const config = useConfig();
   const notify = useToast();
@@ -62,6 +65,7 @@ export function AccountSection() {
   );
 }
 
+// TwoFactor enables or disables authenticator-app sign-in codes.
 function TwoFactor({ on, left }: { on: boolean; left: number }) {
   const notify = useToast();
   const [setup, setSetup] = useState<{ secret: string; link: string }>();
@@ -70,6 +74,7 @@ function TwoFactor({ on, left }: { on: boolean; left: number }) {
   const [recovery, setRecovery] = useState<string[]>();
   const [error, setError] = useState('');
   const [turningOff, setTurningOff] = useState(false);
+  // The ref catches a second click before the disabled button has rendered.
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   const run = async (fn: () => Promise<void>) => {
@@ -114,6 +119,7 @@ function TwoFactor({ on, left }: { on: boolean; left: number }) {
       setTurningOff(false);
       setPassword('');
       setCode('');
+      // Previously issued codes are spent; don't keep showing them.
       setRecovery(undefined);
       configChanged();
       notify({ tone: 'ok', title: 'Two-factor sign-in is off' });
@@ -193,6 +199,7 @@ function TwoFactor({ on, left }: { on: boolean; left: number }) {
   );
 }
 
+// ViewersSection manages read-only viewer accounts.
 export function ViewersSection() {
   const config = useConfig();
   const notify = useToast();
@@ -311,6 +318,7 @@ export function ViewersSection() {
   );
 }
 
+// ViewerAccountPage is the /settings page for a viewer: password only.
 export function ViewerAccountPage() {
   return (
     <main>

@@ -51,6 +51,8 @@ func expectTitles(t *testing.T, wh *fakeSender, want ...string) {
 	}
 }
 
+// testContext alerts to wh with ordinary thresholds; an empty snapshot trips none of them,
+// and nothing that cleans, updates or restarts anything is enabled.
 func testContext(wh *fakeSender) *monitor.Context {
 	cfg := config.Settings{
 		CPUThreshold: 80, MemoryThreshold: 80, GPUThreshold: 80, TempThreshold: 80, TempAlertDuration: 30,
@@ -68,11 +70,12 @@ func testContext(wh *fakeSender) *monitor.Context {
 	return ctx
 }
 
+// evaluator runs the loop's alert handlers on synthetic snapshots.
 func evaluator(ctx *monitor.Context) func(monitor.Snapshot) {
 	l := monitor.NewLoop(ctx)
 	return func(s monitor.Snapshot) {
 		l.Evaluate(&s)
-		l.Wait()
+		l.Wait() // uptime checks run in the background; let them report
 	}
 }
 
@@ -108,7 +111,7 @@ func TestServiceDownAndRecoveryAlerts(t *testing.T) {
 	ctx.Services = services.NewMonitor([]services.Spec{{Name: "api", Type: "http", Target: upstream.URL, Retries: 1, Timeout: 2, Interval: 5}}, nil)
 	eval := evaluator(ctx)
 
-	eval(monitor.Snapshot{Now: 1000})
+	eval(monitor.Snapshot{Now: 1000}) // first failure is within retries
 	expectTitles(t, wh)
 	eval(monitor.Snapshot{Now: 1010})
 	expectTitles(t, wh, "api is down")
@@ -139,6 +142,7 @@ func TestServiceDownAgainAfterRecoveryAlertsAtOnce(t *testing.T) {
 	failing.Store(false)
 	eval(monitor.Snapshot{Now: 1010})
 	expectTitles(t, wh, "api is down", "api is back up")
+	// Down again well inside the old episode's cooldown: the recovery ended that episode.
 	failing.Store(true)
 	eval(monitor.Snapshot{Now: 1020})
 	expectTitles(t, wh, "api is down", "api is back up", "api is down")
@@ -180,7 +184,7 @@ func TestSlowCheckDoesNotHoldUpTheLoop(t *testing.T) {
 
 	start := time.Now()
 	l.Evaluate(&monitor.Snapshot{Now: 1000})
-	l.Evaluate(&monitor.Snapshot{Now: 1010})
+	l.Evaluate(&monitor.Snapshot{Now: 1010}) // due again, but still running
 	if took := time.Since(start); took > 500*time.Millisecond {
 		t.Fatalf("cycles waited %s for a hung check", took)
 	}

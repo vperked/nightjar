@@ -9,8 +9,11 @@ import (
 	"nightjar/internal/tailscale"
 )
 
+// tailscaleBudget is the longest a Tailscale change takes: logging in with a key waits up to twenty
+// seconds for tailscaled to connect.
 const tailscaleBudget = time.Minute
 
+// readTailscaleLogin reads {"auth_key": "tskey-…"}, or {} to log in with a link.
 func readTailscaleLogin(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var body struct {
 		AuthKey string `json:"auth_key"`
@@ -31,6 +34,7 @@ func readTailscaleSettings(w http.ResponseWriter, r *http.Request) (tailscale.Se
 	return s, true
 }
 
+// readTailscaleAction is the {action} in the path: up, down or logout.
 func readTailscaleAction(w http.ResponseWriter, r *http.Request) (string, bool) {
 	switch a := r.PathValue("action"); a {
 	case "up", "down", "logout":
@@ -48,6 +52,7 @@ func (s *Server) localTailscale(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.ctx.Tailscale.State(r.Context()))
 }
 
+// tailscaleChange runs a change of this machine's Tailscale and answers with it after.
 func (s *Server) tailscaleChange(w http.ResponseWriter, r *http.Request, change func() error) {
 	if s.ctx.Tailscale == nil {
 		writeJSON(w, http.StatusConflict, errBody("This dashboard does not manage Tailscale"))
@@ -68,6 +73,8 @@ func (s *Server) localTailscaleLogin(w http.ResponseWriter, r *http.Request) {
 	s.tailscaleChange(w, r, func() error { return s.ctx.Tailscale.Login(r.Context(), key) })
 }
 
+// localTailscaleAction connects, disconnects or logs out. Those last two are refused when the
+// browser reaches this machine over Tailscale: they would cut it off.
 func (s *Server) localTailscaleAction(w http.ResponseWriter, r *http.Request) {
 	action, ok := readTailscaleAction(w, r)
 	if !ok {

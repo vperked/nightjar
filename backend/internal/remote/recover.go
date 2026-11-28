@@ -11,15 +11,20 @@ import (
 	"nightjar/internal/discord"
 )
 
+// Recovery reports attempts to bring an offline agent back over SSH.
 type Recovery struct {
-	State    string   `json:"state"`
-	Detail   string   `json:"detail,omitempty"`
-	At       float64  `json:"at,omitempty"`
-	Attempts int      `json:"attempts"`
-	Next     float64  `json:"next,omitempty"`
-	Log      []string `json:"log,omitempty"`
+	// State is recovering, restarted, reinstalled, unreachable or failed.
+	State    string  `json:"state"`
+	Detail   string  `json:"detail,omitempty"`
+	At       float64 `json:"at,omitempty"`
+	Attempts int     `json:"attempts"`
+	// Next is when the next attempt is due, while the agent is still offline.
+	Next float64 `json:"next,omitempty"`
+	// Log holds the agent's last journal lines from the latest attempt.
+	Log []string `json:"log,omitempty"`
 }
 
+// recoverAfter is the backoff between attempts; the last entry repeats.
 var recoverAfter = []time.Duration{2 * time.Minute, 10 * time.Minute, 30 * time.Minute, time.Hour, 3 * time.Hour}
 
 func recoverWait(attempts int) time.Duration {
@@ -28,6 +33,8 @@ func recoverWait(attempts int) time.Duration {
 
 const recoverMark = "nightjar-recover: "
 
+// recoverScript inspects and restarts the agent service, reporting its findings on lines
+// prefixed with recoverMark and the journal tail on lines prefixed with "log: ".
 var recoverScript = `if ! command -v systemctl >/dev/null 2>&1; then echo "` + recoverMark + `no-systemd"; exit 0; fi
 if ! systemctl cat nightjar-agent.service >/dev/null 2>&1; then
   if [ -f /etc/nightjar-agent.env ]; then echo "` + recoverMark + `missing-unit"; else echo "` + recoverMark + `missing"; fi
@@ -42,6 +49,8 @@ echo "` + recoverMark + `now $(systemctl is-active nightjar-agent.service)"
 
 var recoverJournal = `(` + asRoot("journalctl -u nightjar-agent.service -n 8 --no-pager -o cat") + `) 2>/dev/null | sed 's/^/log: /'`
 
+// considerRecoverLocked starts a recovery attempt if one is due. Attempts alternate between
+// restarting and reinstalling the agent.
 func (m *Monitor) considerRecoverLocked(e *entry) {
 	h := e.host
 	if h.SSH == nil || h.isSSHOnly() || e.recovering || (m.opt.AutoRecover != nil && !m.opt.AutoRecover()) {
@@ -57,6 +66,7 @@ func (m *Monitor) considerRecoverLocked(e *entry) {
 	go m.recoverAgent(e, h, reinstall)
 }
 
+// recoverAgent runs one recovery attempt over SSH and records the outcome.
 func (m *Monitor) recoverAgent(e *entry, h Host, reinstall bool) {
 	ctx := context.Background()
 	r := Recovery{}
@@ -133,6 +143,8 @@ func (m *Monitor) recoverAgent(e *entry, h Host, reinstall bool) {
 
 func has(m map[string]string, k string) bool { _, ok := m[k]; return ok }
 
+// unreachable reports whether ssh failed to connect at all, meaning the server rather than
+// the agent is down.
 func unreachable(stderr string, err error) bool {
 	for _, s := range []string{"Connection timed out", "No route to host", "Connection refused", "Network is unreachable", "Could not resolve hostname", "Operation timed out", "Connection closed by"} {
 		if strings.Contains(stderr, s) {
@@ -150,6 +162,7 @@ func clipLine(s string) string {
 	return s
 }
 
+// backOnlineLocked resets recovery state and returns a note on how the agent came back.
 func (m *Monitor) backOnlineLocked(e *entry) string {
 	e.recoverNext = time.Time{}
 	if e.recovery.State == "" {
@@ -169,6 +182,7 @@ func (m *Monitor) backOnlineLocked(e *entry) string {
 	return how
 }
 
+// restartedLocked alerts once when an agent reports having restarted itself.
 func (m *Monitor) restartedLocked(e *entry, r *agent.Readings) {
 	if r.Restarted == nil || r.Restarted.At <= e.restartSeen {
 		return

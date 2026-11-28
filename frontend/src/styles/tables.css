@@ -1,5 +1,8 @@
+/* Tables */
+
 .table {
   width: 100%;
+  /* Separate (no gap) rather than collapsed borders, so a hovered row's band can drop its rules. */
   border-collapse: separate;
   border-spacing: 0;
   font-size: 13px;
@@ -42,6 +45,7 @@
     background 0.12s,
     border-color 0.12s;
 }
+/* A hovered row is one band with an ink mark at its left; the rules above and below step aside. */
 .table tbody tr.link:hover td {
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   border-bottom-color: transparent;
@@ -95,6 +99,7 @@
   .table .hide-sm {
     display: none;
   }
+  /* With the other columns hidden, the name takes all the room the figures leave. */
   .table .name-cell {
     width: 100%;
   }
@@ -102,6 +107,7 @@
     display: block;
     margin-top: 8px;
   }
+  /* A check's state beside its last checks, under the name. */
   .show-sm.svc-sm {
     display: flex;
     align-items: center;
@@ -123,6 +129,8 @@
   max-width: 160px;
 }
 
+/* Sortable header: a button with an arrow on the sorted column. Right-aligned columns keep the
+   arrow left of the text so figures stay aligned. */
 .table th .th-sort {
   all: unset;
   display: inline-flex;
@@ -141,6 +149,7 @@
 .table th .th-sort.on {
   color: var(--ink);
 }
+/* `all: unset` above outranks the page's :focus-visible ring, so it is restored here. */
 .table th .th-sort:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

@@ -90,6 +90,7 @@ func TestAnOldAgentIsSaidToBeTooOld(t *testing.T) {
 	ctx := context.Background()
 	s := agent.NewSampler("test")
 	s.Sample(ctx)
+	// An agent without firewall management gets readings only, and 404 for the rest.
 	readings := agent.Handler(s, token, nil, true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == agent.Path {
@@ -109,6 +110,8 @@ func TestAnOldAgentIsSaidToBeTooOld(t *testing.T) {
 	}
 }
 
+// An agent from before the whole firewall has rules but not the calls to edit, order or set the
+// default; Go's mux answers 405 where the path is there for another method.
 func TestAnAgentWithoutTheWholeFirewallIsSaidToBeTooOld(t *testing.T) {
 	ctx := context.Background()
 	s := agent.NewSampler("test")

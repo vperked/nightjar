@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# Builds bin/nightjar with the UI embedded. Requires Go 1.26+ and Node 20.19+.
 set -eu
 cd "$(dirname "$0")"
 

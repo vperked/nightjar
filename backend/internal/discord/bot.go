@@ -17,33 +17,45 @@ import (
 	"time"
 )
 
+// Alerts can carry buttons: check again, restart the service, run the repair, mute for an hour, or
+// keep a title the cleanup would remove. Discord sends each click, signed with the bot's public
+// key, to Nightjar's interactions endpoint, and only allowed Discord users may act.
+
+// Button is one action under an alert. Its ID says what to do ("again:plex", "mute:check:plex").
 type Button struct {
 	ID    string
 	Label string
-	Style int
+	Style int // 1 primary, 2 secondary, 4 danger
 }
 
 const apiBase = "https://discord.com/api/v10"
 
+// Bot posts to one channel and answers clicks. Its methods are safe for concurrent use.
 type Bot struct {
 	Token     string
 	Channel   string
 	PublicKey ed25519.PublicKey
-	Allowed   []string
+	Allowed   []string // Discord user ids that may click; empty lets no one
 	Origin    Origin
-	Buttons   func(subject string) []Button
-	Act       func(ctx context.Context, id, user string) (string, error)
-	API       string
+	// Buttons are the actions to offer under an alert about subject.
+	Buttons func(subject string) []Button
+	// Act runs a button's action for a Discord user and says how it went.
+	Act func(ctx context.Context, id, user string) (string, error)
+	// API is Discord's API root; tests replace it.
+	API string
 
 	http    *http.Client
 	breaker *CircuitBreaker
 	mu      sync.Mutex
 	lastErr string
-	seen    map[string]time.Time
+	// seen holds the interactions handled lately, by id, so a replayed request does nothing.
+	seen map[string]time.Time
 }
 
+// freshFor is how far a click's signed timestamp may be from now; anything older is a replay.
 const freshFor = 5 * time.Minute
 
+// replayed reports whether interaction id was already handled, and remembers it if not.
 func (b *Bot) replayed(id string, now time.Time) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -62,6 +74,7 @@ func (b *Bot) replayed(id string, now time.Time) bool {
 	return false
 }
 
+// NewBot checks the settings and makes a bot.
 func NewBot(token, channel, publicKey string, allowed []string, origin Origin) (*Bot, error) {
 	if token == "" || channel == "" {
 		return nil, errors.New("a Discord bot needs its token and the channel id to post in")
@@ -86,6 +99,7 @@ func (b *Bot) SendEmbed(title, description string, sev Severity, fields []Field,
 	return b.SendAbout("", title, description, sev, fields, footer)
 }
 
+// SendAbout posts an alert about subject, with its buttons when the bot can take clicks.
 func (b *Bot) SendAbout(subject, title, description string, sev Severity, fields []Field, footer string) bool {
 	msg := Message(title, description, sev, fields, footer, b.Origin, time.Now())
 	if len(b.PublicKey) > 0 && b.Buttons != nil && subject != "" {
@@ -139,6 +153,8 @@ func (b *Bot) call(ctx context.Context, method, path string, body any) error {
 	return nil
 }
 
+// Interactions is the endpoint Discord sends clicks to (the application's Interactions Endpoint
+// URL). It replies at once and reports the action's outcome to the clicker when done.
 func (b *Bot) Interactions(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 	sig, _ := hex.DecodeString(r.Header.Get("X-Signature-Ed25519"))
@@ -147,6 +163,7 @@ func (b *Bot) Interactions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return
 	}
+	// The signature covers the timestamp, so a replayed capture is refused.
 	now := time.Now()
 	if sec, err := strconv.ParseInt(stamp, 10, 64); err != nil || now.Sub(time.Unix(sec, 0)).Abs() > freshFor {
 		http.Error(w, "stale request", http.StatusUnauthorized)
@@ -178,10 +195,10 @@ func (b *Bot) Interactions(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(v)
 	}
 	switch in.Type {
-	case 1:
+	case 1: // Discord checking the endpoint
 		reply(map[string]int{"type": 1})
 		return
-	case 3:
+	case 3: // a button
 		if in.ID == "" || b.replayed(in.ID, now) {
 			reply(map[string]any{"type": 4, "data": map[string]any{"content": "That click was already handled.", "flags": 64}})
 			return
@@ -200,6 +217,8 @@ func (b *Bot) Interactions(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"type": 4, "data": map[string]any{"content": "You are not allowed to act on Nightjar's alerts. Its owner can add your Discord user id under Settings → Alert channels.", "flags": 64}})
 		return
 	}
+	// Restarts can outlast Discord's three-second deadline: reply "thinking", act, then edit the
+	// reply with the outcome. Only the clicker sees it.
 	reply(map[string]any{"type": 5, "data": map[string]any{"flags": 64}})
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)

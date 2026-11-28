@@ -13,17 +13,20 @@ import (
 	"strings"
 )
 
+// Counters are the kernel's running totals; the detector turns them into rates.
 type Counters struct {
-	SynCookies   uint64
-	ListenDrops  uint64
+	SynCookies   uint64 // SYNs answered with a cookie because the queue was full: a SYN flood's mark
+	ListenDrops  uint64 // connection attempts dropped at a full listen queue
 	UDPIn        uint64
-	UDPNoPorts   uint64
-	UDPRcvbufErr uint64
-	ICMPEchos    uint64
+	UDPNoPorts   uint64 // UDP packets to ports nothing listens on
+	UDPRcvbufErr uint64 // UDP packets dropped for want of buffer
+	ICMPEchos    uint64 // pings received
 	RxPackets    uint64
 	RxBytes      uint64
 }
 
+// ParseSNMP reads /proc/net/snmp or /proc/net/netstat, which pair a header line with a values line
+// per protocol, into one map ("Udp.InDatagrams" -> 167395433).
 func ParseSNMP(data []byte) map[string]uint64 {
 	out := map[string]uint64{}
 	lines := strings.Split(string(data), "\n")
@@ -43,6 +46,7 @@ func ParseSNMP(data []byte) map[string]uint64 {
 	return out
 }
 
+// ParseDev reads one interface's received packets and bytes from /proc/net/dev.
 func ParseDev(data []byte, iface string) (packets, bytes uint64, ok bool) {
 	for _, line := range strings.Split(string(data), "\n") {
 		name, rest, found := strings.Cut(line, ":")
@@ -76,25 +80,37 @@ func readCounters(iface string) Counters {
 	return c
 }
 
+// Table is who is connected now: half-open (SYN-RECV) and established TCP connections, by address.
 type Table struct {
 	SynRecv     int
 	Established int
 	BySource    map[string]*Peer
-	Web         int
-	listening   map[uint16]bool
+	// Web is the established connections to ports 80 and 443; many with few requests means a
+	// slow-request attack.
+	Web int
+	// listening are the local ports with a listening socket, to tell inbound connections from
+	// outbound.
+	listening map[uint16]bool
 }
 
+// Peer is one remote address's connections.
 type Peer struct {
 	Established int
 	SynRecv     int
-	Requests    int
-	SSH         bool
+	Requests    int  // web requests in the last interval, from nginx's log
+	SSH         bool // logged in over SSH
 }
 
+// maxSockets caps how many lines of the connection tables one sample reads; a flood can make them
+// enormous.
 const maxSockets = 200_000
 
+// ParseTCP adds /proc/net/tcp or tcp6 to t. Only connections from elsewhere to a port this machine
+// listens on count; its own outbound connections are not an attack. Half-open connections always
+// count.
 func ParseTCP(r io.Reader, t *Table) { parseTCP(r, t, nil) }
 
+// parseTCP is ParseTCP that also hands sshd each line, so one read of the table serves both.
 func parseTCP(r io.Reader, t *Table, sshd *sshdScan) {
 	if t.listening == nil {
 		t.listening = map[uint16]bool{}
@@ -102,6 +118,8 @@ func parseTCP(r io.Reader, t *Table, sshd *sshdScan) {
 	if t.BySource == nil {
 		t.BySource = map[string]*Peer{}
 	}
+	// Listening sockets come first in the table, but a connection to a port not yet known to be
+	// listening waits for the end.
 	type pending struct {
 		key  string
 		port uint16
@@ -111,6 +129,8 @@ func parseTCP(r io.Reader, t *Table, sshd *sshdScan) {
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	forSSHD := sshd != nil && sshd.holds()
 	var f []string
+	// Each reader stops at its own maxSockets: this one counts connections, sshd's counts every
+	// line.
 	n := 0
 	for line := 0; sc.Scan() && (n < maxSockets || forSSHD && line < maxSockets); line++ {
 		f = fields(sc.Text(), f)
@@ -122,11 +142,11 @@ func parseTCP(r io.Reader, t *Table, sshd *sshdScan) {
 		}
 		n++
 		state := f[3]
-		if state == "0A" {
+		if state == "0A" { // LISTEN
 			t.listening[localPort(f[1])] = true
 			continue
 		}
-		if state != "01" && state != "03" {
+		if state != "01" && state != "03" { // ESTABLISHED, SYN_RECV
 			continue
 		}
 		ip, ok := decodeHexAddr(f[2])
@@ -170,6 +190,7 @@ func (t *Table) established(key string, port uint16) {
 	}
 }
 
+// localPort is the port of a /proc/net/tcp local address ("0100007F:1F90" → 8080).
 func localPort(s string) uint16 {
 	_, h, ok := strings.Cut(s, ":")
 	if !ok {
@@ -182,6 +203,8 @@ func localPort(s string) uint16 {
 	return uint16(v)
 }
 
+// hexAddr decodes a /proc/net/tcp address ("0100007F:1F90"); the kernel writes it as 32-bit words
+// in host byte order.
 func hexAddr(s string) net.IP {
 	ip, ok := decodeHexAddr(s)
 	if !ok {
@@ -190,6 +213,7 @@ func hexAddr(s string) net.IP {
 	return ip.AsSlice()
 }
 
+// decodeHexAddr is hexAddr without allocating. An IPv4-mapped address comes back as IPv4.
 func decodeHexAddr(s string) (netip.Addr, bool) {
 	h, _, ok := strings.Cut(s, ":")
 	if !ok || (len(h) != 8 && len(h) != 32) {
@@ -225,6 +249,8 @@ func unhex(c byte) (byte, bool) {
 	return 0, false
 }
 
+// ParseUDPPorts reads the local ports of sockets that take packets from anyone; connected sockets
+// only hear from their peer.
 func ParseUDPPorts(r io.Reader, ports map[uint16]bool) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
@@ -239,6 +265,7 @@ func ParseUDPPorts(r io.Reader, ports map[uint16]bool) {
 	}
 }
 
+// openUDP are the local UDP ports with a socket open, smallest first.
 func openUDP(proc string) []uint16 {
 	ports := map[uint16]bool{}
 	for _, p := range []string{"/net/udp", "/net/udp6"} {
@@ -255,6 +282,7 @@ func openUDP(proc string) []uint16 {
 	return out
 }
 
+// tracking says whether the kernel tracks connections, and whether SYN cookies are off.
 func tracking(proc string) (conntrack, synCookiesOff bool) {
 	_, err := os.Stat(proc + "/sys/net/netfilter/nf_conntrack_count")
 	b, _ := os.ReadFile(proc + "/sys/net/ipv4/tcp_syncookies")
@@ -277,8 +305,11 @@ func readTable(proc string) Table {
 	return t
 }
 
+// resolvConfs lists the name-server files; the second holds systemd-resolved's upstream servers.
 var resolvConfs = []string{"/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"}
 
+// upstream returns the name servers and default gateways this machine relies on. Blocking one would
+// cut it off, and its address is easy to forge.
 func upstream(proc string) []string {
 	var out []string
 	for _, path := range resolvConfs {
@@ -297,6 +328,7 @@ func upstream(proc string) []string {
 	}
 	if b, err := os.ReadFile(proc + "/net/route"); err == nil {
 		for line := range strings.Lines(string(b)) {
+			// Iface Destination Gateway ..., in hex.
 			if f := strings.Fields(line); len(f) > 2 && f[1] == "00000000" && f[2] != "00000000" {
 				if ip := hexAddr(f[2] + ":0"); ip != nil {
 					out = append(out, ip.String())
@@ -306,6 +338,7 @@ func upstream(proc string) []string {
 	}
 	if b, err := os.ReadFile(proc + "/net/ipv6_route"); err == nil {
 		for line := range strings.Lines(string(b)) {
+			// Destination, prefix length, source, prefix length, next hop, ...
 			f := strings.Fields(line)
 			if len(f) < 5 || f[1] != "00" || strings.Trim(f[0], "0") != "" || strings.Trim(f[4], "0") == "" {
 				continue
@@ -319,29 +352,36 @@ func upstream(proc string) []string {
 	return slices.Compact(out)
 }
 
+// LogTail follows a log file from where it was last read; a rotated or truncated file starts again.
 type LogTail struct {
 	Path   string
 	offset int64
 	inode  uint64
 }
 
+// maxLogBytes is the most one sample reads of the web log; beyond it lines are counted, not parsed.
 const maxLogBytes = 8 << 20
 
+// WebStats is what the web requests in an interval asked for and got, to tell HTTP floods apart.
 type WebStats struct {
 	Requests  int
-	ByRequest map[string]int
-	Queries   map[string]int
+	ByRequest map[string]int // "GET /login"
+	Queries   map[string]int // distinct query strings seen, by path (counted up to a limit)
 	Statuses  map[int]int
-	Agents    map[string]int
+	Agents    map[string]int // user agents ("" for none)
 	queries   map[string]bool
 }
 
+// NewWebStats is an empty set.
 func NewWebStats() *WebStats {
 	return &WebStats{ByRequest: map[string]int{}, Queries: map[string]int{}, Statuses: map[int]int{}, Agents: map[string]int{}, queries: map[string]bool{}}
 }
 
+// maxQueries caps how many distinct query strings are remembered in one interval.
 const maxQueries = 20000
 
+// add takes in one nginx combined-format log line:
+// 1.2.3.4 - - [time] "GET /path?q HTTP/1.1" 200 123 "referer" "agent"
 func (w *WebStats) add(line []byte) {
 	w.Requests++
 	parts := bytes.Split(line, []byte(`"`))
@@ -360,6 +400,7 @@ func (w *WebStats) add(line []byte) {
 			w.Queries[path]++
 		}
 	} else {
+		// A request that never finished arriving ("-" or nothing); nginx logs it with 400 or 408.
 		w.ByRequest["- -"]++
 	}
 	if st := strings.Fields(string(parts[2])); len(st) > 0 {
@@ -379,6 +420,8 @@ func (w *WebStats) add(line []byte) {
 	}
 }
 
+// Requests counts the web requests logged since the last call, by source address, and adds them to
+// web when it is not nil. The first call only finds the end of the log.
 func (l *LogTail) Requests(bySource map[string]*Peer, web *WebStats) (int, bool) {
 	f, err := os.Open(l.Path)
 	if err != nil {
@@ -404,13 +447,14 @@ func (l *LogTail) Requests(bySource map[string]*Peer, web *WebStats) (int, bool)
 	buf := make([]byte, min(size, maxLogBytes))
 	n, _ := f.ReadAt(buf, l.offset)
 	buf = buf[:n]
+	// Only whole lines; the rest waits for the next read.
 	if i := bytes.LastIndexByte(buf, '\n'); i >= 0 {
 		buf = buf[:i+1]
 	} else {
 		return 0, true
 	}
 	count := 0
-	mine := map[string]int{}
+	mine := map[string]int{} // this log's requests, by address
 	for _, line := range bytes.Split(bytes.TrimSuffix(buf, []byte("\n")), []byte("\n")) {
 		count++
 		addr, _, _ := bytes.Cut(line, []byte(" "))
@@ -424,6 +468,8 @@ func (l *LogTail) Requests(bySource map[string]*Peer, web *WebStats) (int, bool)
 	l.offset += int64(len(buf))
 	scale := 1.0
 	if size > maxLogBytes {
+		// Over the read limit: the rest is assumed to look like what was read, so the total and
+		// each address are scaled to keep their shares.
 		scale = float64(size) / float64(len(buf))
 		count = int(float64(count) * scale)
 		l.offset = st.Size()

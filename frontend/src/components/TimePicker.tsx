@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react';
 import { browserZone, useServerZone, zoneOf } from '../api/ConfigContext';
 
+// TimePicker is the dashboard's time field: a button and a panel of hour and minute columns. The
+// value is "HH:MM" on a 24-hour clock; the display follows the browser's language.
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 function parse(value: string): [number, number] {
@@ -74,6 +77,7 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
   const show = () => {
     const rect = button.current?.getBoundingClientRect();
     setAbove(!!rect && window.innerHeight - rect.bottom < 300 && rect.top > window.innerHeight - rect.bottom);
+    // Align to the field's right edge when the panel would run off screen.
     setRight(!!rect && rect.left + 220 > window.innerWidth - 8);
     setOpen(true);
   };
@@ -81,6 +85,8 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
     setOpen(false);
     button.current?.focus();
   };
+  // Arrow keys on the closed field step 15 minutes, wrapping at midnight; Escape closes from the
+  // field.
   const onKey = (e: KeyboardEvent) => {
     if (open && e.key === 'Escape') {
       e.preventDefault();
@@ -96,6 +102,7 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
   };
   const onPanelKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      // Closes the panel only, not a form it sits in.
       e.preventDefault();
       e.stopPropagation();
       close();
@@ -107,6 +114,8 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
   const hours = hour12 ? Array.from({ length: 12 }, (_, i) => ({ value: i === 0 ? 12 : i, text: String(i === 0 ? 12 : i) })) : Array.from({ length: 24 }, (_, i) => ({ value: i, text: pad(i) }));
   const pm = h >= 12;
 
+  // Close when focus moves elsewhere. A blur with nowhere to go (a click on a button Safari doesn't
+  // focus) is left to the mousedown handler above.
   const onBlur = (e: FocusEvent) => {
     if (open && e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) setOpen(false);
   };
@@ -167,6 +176,8 @@ export function TimePicker({ value, onChange, label, disabled }: { value: string
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+// inYourTime converts a server-clock from–to range to the browser's time, shifted by shift minutes,
+// adding the days when it crosses midnight: "Sat, Sun 22:00–23:00".
 export function inYourTime(from: string, to: string, shift: number, days?: number[]): string {
   const [fh, fm] = parse(from);
   const start = fh * 60 + fm + shift;
@@ -182,6 +193,9 @@ export function inYourTime(from: string, to: string, shift: number, days?: numbe
   return `${moved.map((d) => DAY_NAMES[d]).join(', ')} ${span}`;
 }
 
+// ServerTime labels server-clock times (weekly maintenance, quiet hours) and shows the browser-time
+// equivalent where it differs. tz is another machine's zone, such as an agent server's update
+// window.
 export function ServerTime({ from, to, days, tz }: { from?: string; to?: string; days?: number[]; tz?: { name: string; offset: number } }) {
   const own = useServerZone();
   const zone = tz ? zoneOf(tz) : own;

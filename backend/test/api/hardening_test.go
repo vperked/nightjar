@@ -19,6 +19,7 @@ import (
 	"nightjar/internal/storage"
 )
 
+// signedIn is a server with the admin account made, and a session cookie for it.
 func signedIn(t *testing.T) (*api.Server, *http.Cookie) {
 	t.Helper()
 	db := storage.Open(filepath.Join(t.TempDir(), "h.db"))
@@ -53,14 +54,18 @@ func serve(s *api.Server, method, path, body, remote string, headers map[string]
 	return rec
 }
 
+// Behind a proxy on this machine, a client cannot slip the sign-in limit by making up the header its
+// proxy does not set, whichever of X-Real-IP and X-Forwarded-For that is.
 func TestThrottleCannotBeDodgedWithMadeUpProxyHeaders(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		headers func(i int) map[string]string
 	}{
+		// nginx as the docs set it up: X-Real-IP is the proxy's, X-Forwarded-For the client's own.
 		{"nginx with X-Real-IP", func(i int) map[string]string {
 			return map[string]string{"X-Real-IP": "203.0.113.7", "X-Forwarded-For": fmt.Sprintf("10.9.%d.%d", i/250, i%250)}
 		}},
+		// Caddy, cloudflared or nginx with $proxy_add_x_forwarded_for: the last hop is the proxy's.
 		{"proxy with X-Forwarded-For", func(i int) map[string]string {
 			return map[string]string{"X-Real-IP": fmt.Sprintf("10.9.%d.%d", i/250, i%250), "X-Forwarded-For": fmt.Sprintf("10.8.0.%d, 203.0.113.7", i%250)}
 		}},
@@ -82,15 +87,19 @@ func TestThrottleCannotBeDodgedWithMadeUpProxyHeaders(t *testing.T) {
 	}
 }
 
+// proxyEvidence is how many requests through the proxy the dashboard waits for before it believes
+// which header the proxy leaves out.
 const proxyEvidence = 16
 
+// Once the proxy's own requests show which header it leaves out, a client that fills that header with
+// the owner's address counts its failures only against itself: the owner still signs in.
 func TestMadeUpProxyHeaderCannotLockOutSomeoneElse(t *testing.T) {
 	const owner, attacker = "198.51.100.4", "203.0.113.66"
 	for _, tc := range []struct {
 		name  string
-		plain map[string]string
-		bad   map[string]string
-		good  map[string]string
+		plain map[string]string // what the proxy sends for a browser that adds nothing
+		bad   map[string]string // the attacker's guesses, with the other header made up
+		good  map[string]string // the owner signing in
 	}{
 		{"nginx with X-Real-IP",
 			map[string]string{"X-Real-IP": owner},
@@ -123,6 +132,8 @@ func TestMadeUpProxyHeaderCannotLockOutSomeoneElse(t *testing.T) {
 	}
 }
 
+// What the proxy was seen to leave out survives a restart, so a made-up header cannot lock the owner
+// out in the time before the proxy's next plain request.
 func TestLearnedProxyHeadersOutliveARestart(t *testing.T) {
 	const owner, attacker = "198.51.100.4", "203.0.113.66"
 	db := storage.Open(filepath.Join(t.TempDir(), "p.db"))
@@ -146,7 +157,7 @@ func TestLearnedProxyHeadersOutliveARestart(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	s := start()
+	s := start() // restarted: no plain request through the proxy yet
 	bad := map[string]string{"X-Real-IP": attacker, "X-Forwarded-For": owner}
 	for range 10 {
 		serve(s, "POST", "/api/auth/login", `{"username":"jay","password":"a wrong guess"}`, "127.0.0.1:5000", bad, nil)
@@ -156,6 +167,7 @@ func TestLearnedProxyHeadersOutliveARestart(t *testing.T) {
 	}
 }
 
+// Sign-ins sent all at once cannot all pass the limit before the first failure is counted.
 func TestConcurrentSignInsAreCountedBeforeTheyAreChecked(t *testing.T) {
 	s, _ := signedIn(t)
 	var mu sync.Mutex
@@ -175,12 +187,15 @@ func TestConcurrentSignInsAreCountedBeforeTheyAreChecked(t *testing.T) {
 	}
 }
 
+// Others sharing the admin's address cannot lock the admin out of a dashboard already open, and the
+// public endpoints count wrong tokens like the rest.
 func TestSessionsOutliveTheirAddressBeingLockedOut(t *testing.T) {
 	s, cookie := signedIn(t)
 	const ip = "198.51.100.20:1234"
 	for range 10 {
 		serve(s, "GET", "/api/config", "", ip, map[string]string{"Authorization": "Bearer a-guess"}, nil)
 	}
+	// The token is right, but the client guessing from here is locked out: config does not confirm it.
 	rec := serve(s, "GET", "/api/config", "", ip, map[string]string{"Authorization": "Bearer script-token-script-token"}, nil)
 	var cfg map[string]any
 	json.Unmarshal(rec.Body.Bytes(), &cfg)
@@ -195,6 +210,7 @@ func TestSessionsOutliveTheirAddressBeingLockedOut(t *testing.T) {
 	}
 }
 
+// Changing or deleting a check named like a try is still a change.
 func TestActivityKeepsChecksNamedLikeTries(t *testing.T) {
 	m := newManaged(t)
 	for _, name := range []string{"test", "try"} {
@@ -222,6 +238,7 @@ func TestActivityKeepsChecksNamedLikeTries(t *testing.T) {
 	}
 }
 
+// A design within every per-field limit saves, though it is larger than most changes may be.
 func TestLargeStatusPageDesignSaves(t *testing.T) {
 	m := newManaged(t)
 	design, _ := json.Marshal(map[string]any{
@@ -239,6 +256,8 @@ func TestLargeStatusPageDesignSaves(t *testing.T) {
 	}
 }
 
+// Behind a proxy that sends its own Host, the page's origin is the one the proxy says it was asked
+// for; anyone else's origin is still refused.
 func TestOriginCheckBehindAProxy(t *testing.T) {
 	m := newManaged(t)
 	put := func(remote string, headers map[string]string) *httptest.ResponseRecorder {
@@ -259,9 +278,11 @@ func TestOriginCheckBehindAProxy(t *testing.T) {
 	if rec := put("127.0.0.1:40000", map[string]string{"Origin": "https://evil.example", "X-Forwarded-Host": "monitor.example.com"}); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "proxy") {
 		t.Fatalf("another site: %d %s", rec.Code, rec.Body)
 	}
+	// Only a proxy on this machine is believed.
 	if rec := put("203.0.113.5:40000", map[string]string{"Origin": "https://monitor.example.com", "X-Forwarded-Host": "monitor.example.com"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("a forwarded host from elsewhere: %d", rec.Code)
 	}
+	// A plain proxy_pass passes on neither; the browser still says the page is the dashboard's own.
 	if rec := put("127.0.0.1:40000", map[string]string{"Origin": "https://monitor.example.com", "Sec-Fetch-Site": "same-origin"}); rec.Code == http.StatusForbidden {
 		t.Fatalf("a same-origin page behind a plain proxy was refused: %s", rec.Body)
 	}
@@ -270,6 +291,7 @@ func TestOriginCheckBehindAProxy(t *testing.T) {
 	}
 }
 
+// The dashboard's stats leave the scanner's cached processes, which alerts read, as they were.
 func TestStatsLeaveTheProcessCacheAlone(t *testing.T) {
 	s, ctx := newServer(t, "", false)
 	if rec, _ := get(t, s, "/api/stats", nil); rec.Code != http.StatusOK {
@@ -284,15 +306,18 @@ func TestStatsLeaveTheProcessCacheAlone(t *testing.T) {
 	}
 }
 
+// One spoofed request from this machine cannot teach the dashboard to trust a header the real proxy
+// passes on untouched, before or after the proxy's own traffic has shown its habits.
 func TestOneLocalRequestCannotTeachTheProxysHabits(t *testing.T) {
 	const owner, attacker = "198.51.100.4", "203.0.113.66"
+	// The real proxy sets X-Forwarded-For and passes X-Real-IP on as the client sent it.
 	plain := map[string]string{"X-Forwarded-For": owner}
 	poison := map[string]string{"X-Real-IP": "127.0.0.9"}
 	bad := map[string]string{"X-Real-IP": owner, "X-Forwarded-For": owner + ", " + attacker}
 	for _, tc := range []struct {
 		name   string
-		before int
-		after  int
+		before int // the proxy's requests before the poisoned one
+		after  int // and after it
 	}{
 		{"poisoned first", 0, proxyEvidence},
 		{"poisoned once the proxy is known", proxyEvidence, 1},

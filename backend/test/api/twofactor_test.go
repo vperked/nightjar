@@ -57,6 +57,7 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 		t.Fatal("a wrong code turned it on")
 	}
 	now := time.Now().Unix()
+	// A session alone cannot tie the account to an authenticator: it takes the password.
 	if code, _ := call("POST", "/api/auth/2fa/enable", `{"code":"`+accounts.TOTP(secret, now)+`"}`); code != http.StatusBadRequest || acc.TwoFactor() {
 		t.Fatal("it was turned on without the password")
 	}
@@ -64,6 +65,7 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 	if code != http.StatusOK || len(en["recovery"].([]any)) != 10 {
 		t.Fatalf("enable: %d %v", code, en)
 	}
+	// Nor can it swap the authenticator for another while it is on.
 	if code, _ := call("POST", "/api/auth/2fa/begin", `{}`); code != http.StatusBadRequest {
 		t.Fatalf("a new authenticator while one is on: %d", code)
 	}
@@ -74,6 +76,7 @@ func TestTwoFactorActivityAndBackup(t *testing.T) {
 	if code != http.StatusUnauthorized || body["need_code"] != true || cookie != nil {
 		t.Fatalf("password alone: %d %v", code, body)
 	}
+	// The code used to turn it on cannot be used again.
 	if code, _ := call("POST", "/api/auth/login", `{"username":"jay","password":"correct horse battery","code":"`+accounts.TOTP(secret, now)+`"}`); code != http.StatusUnauthorized {
 		t.Fatalf("a replayed code: %d", code)
 	}

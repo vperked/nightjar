@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 
+/**
+ * useNow is the current time in seconds, refreshed every intervalMs. A hidden tab skips ticks and
+ * catches up when shown.
+ */
 export function useNow(intervalMs = 1000): number {
   const [now, setNow] = useState(() => Date.now() / 1000);
   useEffect(() => {

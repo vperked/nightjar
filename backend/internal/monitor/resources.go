@@ -18,12 +18,16 @@ const (
 	maxProcessesDisplay  = 5
 )
 
+// collector fills a Snapshot each cycle.
 type collector struct {
 	handler
-	lastStatus   time.Time
+	lastStatus time.Time // when the readings were last logged at info
+	// partitioning is set while a partition read runs. A read stuck on a dead mount outlives its
+	// timeout, so no other starts until it returns.
 	partitioning atomic.Bool
 }
 
+// statusEvery is how often readings are logged at info; every cycle logs them at debug.
 const statusEvery = 15 * time.Minute
 
 func (c *collector) collectCore(s *Snapshot) {
@@ -76,6 +80,7 @@ func (c *collector) collectPeripherals(s *Snapshot) {
 	if ctx.Sensors.Available() {
 		s.CPUTemp = ctx.Sensors.CPUTemperature()
 	}
+	// The loop is the meter's only reader, so each rate covers one cycle; one read serves both.
 	if io, err := collect.NetworkIO(); err == nil {
 		s.NetworkIO = &io
 		if bw, ok := ctx.Bandwidth.Add(io); ok {
@@ -93,6 +98,7 @@ func (c *collector) collectPeripherals(s *Snapshot) {
 	ctx.Heartbeat()
 }
 
+// logStatus logs the cycle's readings: at debug every cycle, at info every statusEvery.
 func (c *collector) logStatus(s *Snapshot) {
 	attrs := []any{"cpu", pct(s.CPUPercent), "memory", pct(s.Memory.Percent)}
 	for _, p := range s.Partitions {
@@ -176,6 +182,7 @@ type temperatureAlert struct {
 	disk, net counterRate
 }
 
+// counterRate turns two cumulative counters into per-second rates.
 type counterRate struct {
 	a, b     uint64
 	at       float64
@@ -312,9 +319,13 @@ func (h freezeCheck) check(s *Snapshot) {
 type mediaCheck struct {
 	handler
 	counter int
-	sizing  atomic.Bool
+	// sizing is set while the directory is being sized; a stalled network share can outlive the
+	// timeout, so no other sizing starts until it returns.
+	sizing atomic.Bool
 }
 
+// mediaSize is the media directory's size; partial when the walk ran out of time, so it is a
+// lower bound.
 type mediaSize struct {
 	size           int64
 	found, partial bool
@@ -331,6 +342,7 @@ func (h *mediaCheck) check(s *Snapshot) {
 		h.log.Warn("Still sizing " + cfg.MediaDirectory + " from an earlier check; is the mount responding?")
 		return
 	}
+	// Stat and size off the loop: either can hang on a stalled share.
 	m := withTimeout(h.ctx, 90*time.Second, mediaSize{}, "sizing "+cfg.MediaDirectory, func() mediaSize {
 		defer h.sizing.Store(false)
 		if _, err := os.Stat(cfg.MediaDirectory); err != nil {
@@ -349,6 +361,7 @@ func (h *mediaCheck) check(s *Snapshot) {
 	if size < cfg.MediaDirectoryThresholdBytes {
 		return
 	}
+	// Checked every MediaCheckInterval cycles, so the episode must outlast that.
 	every := float64(cfg.MediaCheckInterval) * cfg.CheckInterval
 	h.raiseAlertEvery("media", s.Now, every, fmt.Sprintf("Directory %s: %s (threshold: %s)", cfg.MediaDirectory, format.Bytes(float64(size)), format.Bytes(float64(cfg.MediaDirectoryThresholdBytes))),
 		h.ctx.DiskWebhook, func() bool {

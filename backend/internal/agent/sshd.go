@@ -1,5 +1,8 @@
 package agent
 
+// SSH login management: each account's authorised keys and whether sshd still accepts passwords
+// (see package sshd). Requires the token; changes only over HTTPS.
+
 import (
 	"encoding/json"
 	"io"
@@ -9,6 +12,7 @@ import (
 	"nightjar/internal/sshd"
 )
 
+// SSHDPath is where the dashboard manages SSH logins.
 const SSHDPath = "/v1/sshd"
 
 func sshdRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) bool, secure bool) {
@@ -22,6 +26,7 @@ func sshdRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) b
 		case s.sshd == nil:
 			http.Error(w, "this agent does not manage SSH logins", http.StatusNotFound)
 		default:
+			// sshd's config check and reload can outlast the server's write timeout.
 			http.NewResponseController(w).SetWriteDeadline(time.Now().Add(firewallWait))
 			return true
 		}
@@ -32,6 +37,7 @@ func sshdRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) b
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(s.sshd.State(r.Context()))
 	}
+	// change answers with the logins after a change, or why it was rejected.
 	change := func(w http.ResponseWriter, r *http.Request, err error) {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
@@ -87,4 +93,5 @@ func sshdRoutes(mux *http.ServeMux, s *Sampler, authorized func(*http.Request) b
 	})
 }
 
+// UseSSHD gives a sampler SSH logins to manage, as Serve does; for tests.
 func (s *Sampler) UseSSHD(m *sshd.Manager) { s.sshd = m }

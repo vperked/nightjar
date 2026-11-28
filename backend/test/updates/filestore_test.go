@@ -11,6 +11,8 @@ import (
 	"nightjar/internal/updates"
 )
 
+// The agent keeps its targets in a file: it holds what the manager stores, across restarts, readable
+// by root alone, and is only ever replaced whole.
 func TestTheFileStoreKeepsTargetsLikeTheDatabase(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "updates.json")
@@ -86,6 +88,7 @@ func TestTheFileStoreKeepsSettingsAndSurvivesABadFile(t *testing.T) {
 		t.Fatalf("a failed write: %v %v", err, broken.UpdateTargets())
 	}
 
+	// A file that cannot be read is moved aside, and the store starts empty rather than not at all.
 	os.WriteFile(path, []byte("{not json"), 0o600)
 	fresh, err := updates.OpenFileStore(path)
 	if err == nil || !strings.Contains(err.Error(), ".bad") || len(fresh.UpdateTargets()) != 0 {
@@ -99,6 +102,7 @@ func TestTheFileStoreKeepsSettingsAndSurvivesABadFile(t *testing.T) {
 	}
 }
 
+// An agent's window is set to the minute.
 func TestMinuteWindows(t *testing.T) {
 	at := func(h, m int) time.Time { return time.Date(2026, 3, 10, h, m, 0, 0, time.Local) }
 	w := updates.MinuteWindow(4*60+30, 6*60)

@@ -1,3 +1,5 @@
+// Package units watches systemd services: it notices services that fail or keep restarting and
+// recover, and lets the dashboard read their logs and restart them.
 package units
 
 import (
@@ -16,23 +18,28 @@ import (
 	"nightjar/internal/diagnose"
 )
 
+// Unit is one systemd service as the dashboard shows it.
 type Unit struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	Active      string            `json:"active"`
-	Sub         string            `json:"sub"`
-	Enabled     string            `json:"enabled,omitempty"`
-	Result      string            `json:"result,omitempty"`
-	ExitStatus  int               `json:"exit_status,omitempty"`
-	Restarts    int               `json:"restarts"`
-	Since       float64           `json:"since,omitempty"`
-	Flapping    int               `json:"flapping,omitempty"`
-	Ignored     bool              `json:"ignored,omitempty"`
-	Cause       *diagnose.Finding `json:"cause,omitempty"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	Active      string  `json:"active"` // active, failed, activating, deactivating, inactive
+	Sub         string  `json:"sub"`    // running, exited, auto-restart, dead…
+	Enabled     string  `json:"enabled,omitempty"`
+	Result      string  `json:"result,omitempty"` // why it last stopped: success, exit-code, signal, core-dump…
+	ExitStatus  int     `json:"exit_status,omitempty"`
+	Restarts    int     `json:"restarts"`
+	Since       float64 `json:"since,omitempty"` // when it entered its current state
+	// Flapping is the restarts in the last ten minutes, once that reaches the alert level.
+	Flapping int  `json:"flapping,omitempty"`
+	Ignored  bool `json:"ignored,omitempty"`
+	// Cause is the likely reason it failed, read from its journal when it did.
+	Cause *diagnose.Finding `json:"cause,omitempty"`
 }
 
+// Failed reports whether the service is down after failing (or stuck restarting).
 func (u Unit) Failed() bool { return u.Active == "failed" || u.Sub == "auto-restart" }
 
+// EventKind is what changed about a service.
 type EventKind int
 
 const (
@@ -41,13 +48,15 @@ const (
 	EventFlapping
 )
 
+// Event is a change worth an alert.
 type Event struct {
 	Kind     EventKind
 	Unit     Unit
-	Downtime time.Duration
-	Restarts int
+	Downtime time.Duration // for EventRecovered
+	Restarts int           // for EventFlapping: restarts within the window
 }
 
+// Runner runs systemctl and journalctl; tests replace it.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
 func execRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -56,17 +65,22 @@ func execRunner(ctx context.Context, name string, args ...string) ([]byte, error
 
 const flapWindow = 10 * time.Minute
 
+// Monitor polls systemd and tracks enough to tell new failures, recoveries and restart loops apart.
 type Monitor struct {
-	Run              Runner
+	Run Runner
+	// AnnounceExisting reports services already failed at the first poll; a monitor restarting
+	// itself to apply settings leaves it off.
 	AnnounceExisting bool
 
-	mu        sync.Mutex
-	units     map[string]Unit
-	failedAt  map[string]time.Time
-	restarts  map[string][]restartObs
-	flapped   map[string]bool
-	causes    map[string]diagnose.Finding
-	polled    bool
+	mu       sync.Mutex
+	units    map[string]Unit
+	failedAt map[string]time.Time
+	restarts map[string][]restartObs
+	flapped  map[string]bool
+	causes   map[string]diagnose.Finding
+	polled   bool
+	// reads counts Refresh calls; refreshed is the count at a service's last one. A poll that began
+	// earlier has an older reading and leaves the service alone.
 	reads     uint64
 	refreshed map[string]uint64
 }
@@ -80,8 +94,12 @@ func New() *Monitor {
 	return &Monitor{Run: execRunner, units: map[string]Unit{}, failedAt: map[string]time.Time{}, restarts: map[string][]restartObs{}, flapped: map[string]bool{}, causes: map[string]diagnose.Finding{}, refreshed: map[string]uint64{}}
 }
 
+// properties read for every service that is not idle.
 var properties = "Id,Description,ActiveState,SubState,UnitFileState,Result,ExecMainStatus,NRestarts,StateChangeTimestampMonotonic,Transient"
 
+// Poll reads every loaded service and returns what changed since the last poll. ignore holds unit
+// names or shell patterns (apt-*) never to alert on; flapAt is the restarts within ten minutes that
+// count as a loop. The first poll only learns the current state unless AnnounceExisting is set.
 func (m *Monitor) Poll(ctx context.Context, now time.Time, ignore []string, flapAt int) ([]Event, error) {
 	m.mu.Lock()
 	started := m.reads
@@ -99,6 +117,7 @@ func (m *Monitor) Poll(ctx context.Context, now time.Time, ignore []string, flap
 	for _, u := range units {
 		u.Ignored = ignored(u.Name, ignore)
 		seen[u.Name] = true
+		// The dashboard restarted it during this poll; what it kept is newer.
 		if m.refreshed[u.Name] > started {
 			continue
 		}
@@ -110,6 +129,8 @@ func (m *Monitor) Poll(ctx context.Context, now time.Time, ignore []string, flap
 	return events, nil
 }
 
+// read lists every loaded service, with details for those that are not idle. Transient units
+// (systemd-run) are one-off commands, not services, and are left out.
 func (m *Monitor) read(ctx context.Context, now time.Time) ([]Unit, error) {
 	listed, err := m.Run(ctx, "systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--output=json")
 	if err != nil {
@@ -143,6 +164,7 @@ func (m *Monitor) read(ctx context.Context, now time.Time) ([]Unit, error) {
 		}
 		u, ok := details[r.Unit]
 		if !ok {
+			// Idle: keep what an earlier poll learned about it.
 			prev := m.units[r.Unit]
 			u = Unit{Name: r.Unit, Active: r.Active, Sub: "dead", Description: prev.Description, Enabled: prev.Enabled}
 		}
@@ -153,6 +175,8 @@ func (m *Monitor) read(ctx context.Context, now time.Time) ([]Unit, error) {
 	return units, nil
 }
 
+// flapping notes the unit's restart count and reports a loop once it restarts flapAt times within
+// the window, then not again until it settles.
 func (m *Monitor) flapping(u *Unit, now time.Time, flapAt int) []Event {
 	obs := append(m.restarts[u.Name], restartObs{now, u.Restarts})
 	for len(obs) > 1 && now.Sub(obs[0].at) > flapWindow {
@@ -175,6 +199,7 @@ func (m *Monitor) flapping(u *Unit, now time.Time, flapAt int) []Event {
 	return []Event{{Kind: EventFlapping, Unit: *u, Restarts: n}}
 }
 
+// transition reports a service that just failed or just came back.
 func (m *Monitor) transition(u Unit, now time.Time, first bool) []Event {
 	prev, known := m.units[u.Name]
 	switch {
@@ -194,6 +219,7 @@ func (m *Monitor) transition(u Unit, now time.Time, first bool) []Event {
 	return nil
 }
 
+// forgetGone drops services that no longer exist.
 func (m *Monitor) forgetGone(seen map[string]bool) {
 	for name := range m.units {
 		if !seen[name] {
@@ -206,6 +232,7 @@ func (m *Monitor) forgetGone(seen map[string]bool) {
 	}
 }
 
+// parseShow reads `systemctl show` output: one block of key=value lines per unit.
 func parseShow(out []byte, now time.Time) map[string]Unit {
 	units := map[string]Unit{}
 	uptime := monotonicNow()
@@ -225,6 +252,7 @@ func parseShow(out []byte, now time.Time) map[string]Unit {
 		}
 		u.ExitStatus, _ = strconv.Atoi(kv["ExecMainStatus"])
 		u.Restarts, _ = strconv.Atoi(kv["NRestarts"])
+		// Monotonic microseconds since boot avoid parsing systemd's localized timestamps.
 		if us, err := strconv.ParseInt(kv["StateChangeTimestampMonotonic"], 10, 64); err == nil && us > 0 && uptime > 0 {
 			u.Since = float64(now.Unix()) - (uptime - float64(us)/1e6)
 		}
@@ -244,12 +272,14 @@ func ignored(name string, patterns []string) bool {
 	return false
 }
 
+// SetCause records why a service failed, so the dashboard can say so until it runs again.
 func (m *Monitor) SetCause(name string, f diagnose.Finding) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.causes[name] = f
 }
 
+// withCause adds the recorded cause to a service that is still down or restarting.
 func (m *Monitor) withCause(u Unit) Unit {
 	if f, ok := m.causes[u.Name]; ok && (u.Failed() || u.Flapping > 0) {
 		u.Cause = &f
@@ -257,11 +287,14 @@ func (m *Monitor) withCause(u Unit) Unit {
 	return u
 }
 
+// Diagnose reads a known service's journal and says what most likely went wrong.
 func (m *Monitor) Diagnose(name string, lines []string) []diagnose.Finding {
 	u, _ := m.Get(name)
 	return diagnose.Lines(lines, diagnose.Context{Result: u.Result, ExitStatus: u.ExitStatus})
 }
 
+// Units lists the services worth showing: failed or restarting ones first, then running ones,
+// then the rest of the enabled ones, each by name.
 func (m *Monitor) Units() []Unit {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -292,6 +325,7 @@ func (m *Monitor) Units() []Unit {
 	return out
 }
 
+// Get returns one known service.
 func (m *Monitor) Get(name string) (Unit, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -299,8 +333,10 @@ func (m *Monitor) Get(name string) (Unit, bool) {
 	return m.withCause(u), ok
 }
 
+// ErrUnknown means the unit is not a service the monitor has seen; only those can be managed.
 var ErrUnknown = errors.New("no such service")
 
+// Logs returns the service's last lines from the journal, oldest first.
 func (m *Monitor) Logs(ctx context.Context, name string, lines int) ([]string, error) {
 	if _, ok := m.Get(name); !ok {
 		return nil, ErrUnknown
@@ -316,6 +352,7 @@ func (m *Monitor) Logs(ctx context.Context, name string, lines int) ([]string, e
 	return strings.Split(text, "\n"), nil
 }
 
+// Control starts, stops or restarts a known service and waits for systemd to finish the job.
 func (m *Monitor) Control(ctx context.Context, action, name string) error {
 	if !slices.Contains([]string{"start", "stop", "restart"}, action) {
 		return fmt.Errorf("unknown action %q", action)
@@ -334,6 +371,8 @@ func (m *Monitor) Control(ctx context.Context, action, name string) error {
 	return nil
 }
 
+// Refresh re-reads one service after the dashboard changed it, without raising events. A later
+// failure is still announced.
 func (m *Monitor) Refresh(ctx context.Context, name string) (Unit, error) {
 	if _, ok := m.Get(name); !ok {
 		return Unit{}, ErrUnknown

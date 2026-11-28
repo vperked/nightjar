@@ -22,6 +22,7 @@ import (
 	"nightjar/internal/storage"
 )
 
+// TestLoopToAPI runs real monitoring cycles against local services and reads the results back through the API.
 func TestLoopToAPI(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }))
 	defer upstream.Close()

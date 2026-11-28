@@ -5,6 +5,7 @@ import { formatAgo, formatRate } from '../format';
 import { Section } from './ui';
 import { Pager, usePaged } from './Pager';
 
+// Methods shown for agent views, which omit the list, and before the first answer.
 const ATTACK_METHODS: AttackMethod[] = [
   {
     id: 'syn_flood',
@@ -23,16 +24,19 @@ const methodOf = (id: string, methods: AttackMethod[]) => methods.find((m) => m.
 
 const big = (v: number) => (v > 0 && v < 1 ? 'under 1' : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}k` : `${Math.round(v)}`);
 
+// strength formats a finding in its method's unit, e.g. "9.0k per second".
 function strength(f: AttackFinding, methods = ATTACK_METHODS): string {
   const m = methodOf(f.method, methods);
   return f.method === 'volumetric' ? `${Math.round(f.value * 100)}% ${m.unit}` : `${big(f.value)} ${m.unit}`;
 }
 
+// describe names an attack from its kinds when known, else its methods.
 function describe(a: Attack, methods = ATTACK_METHODS): string {
   const names = a.kinds?.length ? a.kinds.map((k) => k.name) : a.methods.map((f) => methodOf(f.method, methods).name);
   return names.length <= 1 ? (names[0] ?? 'an attack') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
+// lasted formats a duration; whole seconds first so a remainder never reads "2m 60s".
 const lasted = (a: Attack, now: number) => {
   const s = Math.floor(Math.max(0, (a.end || now) - a.start));
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
@@ -60,6 +64,7 @@ function Sources({ sources, blocked }: { sources: AttackSource[]; blocked: Set<s
   );
 }
 
+// counts summarises what one address is doing, e.g. "720 half-open · 3 connections".
 const counts = (s: AttackSource) =>
   [
     s.syn_recv && `${s.syn_recv.toLocaleString()} half-open`,
@@ -69,11 +74,14 @@ const counts = (s: AttackSource) =>
     .filter(Boolean)
     .join(' · ') || '—';
 
+// left formats the time a block has remaining, e.g. "12m more".
 const left = (until: number, now: number) => {
   const m = Math.max(1, Math.ceil((until - now) / 60));
   return m >= 60 ? `${Math.round(m / 60)}h more` : `${m}m more`;
 };
 
+// Defense shows the firewall's attack measures and blocked addresses. Without onToggle and
+// onUnblock it is read-only.
 function Defense({
   d,
   attacking,
@@ -98,6 +106,7 @@ function Defense({
       setBusy('');
     }
   };
+  // Disabling mid-attack lifts blocks immediately, so confirm first.
   const [asking, setAsking] = useState(false);
   const risky = d.on && (attacking || d.active);
   const flip = () => act('toggle', () => onToggle!(!d.on)).finally(() => setAsking(false));
@@ -182,6 +191,7 @@ function Defense({
   );
 }
 
+// AttackWatch shows DoS attack status, methods, strength, likely causes and history.
 export function AttackWatch({
   view,
   now,

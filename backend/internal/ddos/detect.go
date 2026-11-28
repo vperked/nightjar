@@ -1,3 +1,6 @@
+// Package ddos detects denial-of-service attacks from kernel counters and names the method: SYN,
+// UDP or ping flood, connection or web-request flood, or a saturated link. A method counts as an
+// attack when it is far above the learned baseline and above a fixed floor.
 package ddos
 
 import (
@@ -5,6 +8,7 @@ import (
 	"slices"
 )
 
+// Methods, as an attack's report names them.
 const (
 	SYNFlood        = "syn_flood"
 	UDPFlood        = "udp_flood"
@@ -14,13 +18,16 @@ const (
 	Volumetric      = "volumetric"
 )
 
+// Method describes one way of attacking, and how this detector sees it.
 type Method struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// How explains what the attacker does and what it costs.
 	How  string `json:"how"`
 	Unit string `json:"unit"`
 }
 
+// Methods lists every method in the order a report shows them.
 var Methods = []Method{
 	{SYNFlood, "SYN flood", "Opens TCP connections and never finishes them, to fill the queue of connections waiting to be accepted so real visitors are turned away.", "per second"},
 	{UDPFlood, "UDP flood", "Sprays UDP packets, often at ports nothing listens on, to use up bandwidth and the CPU spent answering them.", "packets/s"},
@@ -30,65 +37,79 @@ var Methods = []Method{
 	{Volumetric, "Volumetric", "Sends more traffic than the line can carry, so everything on it slows or stops.", "of the link"},
 }
 
+// Sample is one reading: rates over the interval since the last, and who is connected now.
 type Sample struct {
-	At           float64
-	SynCookies   float64
+	At           float64 // unix seconds
+	SynCookies   float64 // per second
 	ListenDrops  float64
-	SynRecv      int
+	SynRecv      int // half-open connections now
 	UDPIn        float64
 	UDPNoPorts   float64
 	ICMPEchos    float64
 	Established  int
-	Requests     float64
+	Requests     float64 // web requests per second
 	RxPackets    float64
 	RxBits       float64
-	LinkBits     float64
+	LinkBits     float64 // the interface's speed, 0 when unknown
 	TopSources   []Source
-	MaxPerSource int
+	MaxPerSource int // the most connections one address holds
 }
 
+// Source is one address taking part, with what it is doing.
 type Source struct {
 	Address     string `json:"address"`
 	Established int    `json:"established"`
 	SynRecv     int    `json:"syn_recv"`
 	Requests    int    `json:"requests"`
-	Network     string `json:"network,omitempty"`
-	SSH         bool   `json:"ssh,omitempty"`
+	// Network names a proxy in front of this server (Cloudflare); blocking it would block all its
+	// visitors.
+	Network string `json:"network,omitempty"`
+	// SSH is an address logged in over SSH, never limited or blocked.
+	SSH bool `json:"ssh,omitempty"`
 }
 
 func (s Source) weight() int { return s.Established + s.SynRecv + s.Requests }
 
+// Finding is one method seen in a sample: how strong it is, against what counts as an attack.
 type Finding struct {
 	Method    string  `json:"method"`
 	Value     float64 `json:"value"`
 	Threshold float64 `json:"threshold"`
 	Normal    float64 `json:"normal"`
-	Expected  string  `json:"expected,omitempty"`
+	// Expected is what running on the machine explains the finding ("apt-get is installing"); such
+	// findings are shown but not counted as attacks.
+	Expected string `json:"expected,omitempty"`
 }
 
+// Attacking says whether any finding is an attack rather than something expected.
 func Attacking(fs []Finding) bool {
 	return slices.ContainsFunc(fs, func(f Finding) bool { return f.Expected == "" })
 }
 
+// floors are the minimum a method must reach to count, whatever the baseline.
 var floors = map[string]float64{
-	SYNFlood:        100,
+	SYNFlood:        100, // SYN cookies a second, or 512 half-open connections
 	UDPFlood:        20000,
 	ICMPFlood:       1000,
-	ConnectionFlood: 3000,
+	ConnectionFlood: 3000, // or 300 from one address
 	HTTPFlood:       300,
-	Volumetric:      0.9,
+	Volumetric:      0.9, // of the link
 }
 
+// times is how far above normal a method must be.
 const times = 10
 
+// learnAfter is how many samples a baseline needs before multiples of it mean anything; until then
+// only the floors apply.
 const learnAfter = 12
 
+// Baselines are what is normal on this machine, learned from calm samples.
 type Baselines struct {
 	n                                      int
 	syn, udp, icmp, estab, requests, rxPkt float64
 }
 
-const alpha = 0.02
+const alpha = 0.02 // each calm sample's weight: normal follows a change over a few minutes
 
 func ewma(old, v float64, n int) float64 {
 	if n == 0 {
@@ -107,6 +128,7 @@ func (b *Baselines) learn(s Sample) {
 	b.n++
 }
 
+// threshold is what a value must reach: the floor, or ten times normal once normal is known.
 func (b *Baselines) threshold(method string, normal float64) float64 {
 	t := floors[method]
 	if b.n >= learnAfter {
@@ -115,6 +137,7 @@ func (b *Baselines) threshold(method string, normal float64) float64 {
 	return t
 }
 
+// Detect says which methods a sample shows, marking those that what is running explains.
 func (b *Baselines) Detect(s Sample, busy Busy) []Finding {
 	out := b.detect(s)
 	for i, f := range out {
@@ -124,6 +147,7 @@ func (b *Baselines) Detect(s Sample, busy Busy) []Finding {
 		case f.Method == Volumetric && busy.Torrents != "":
 			out[i].Expected = busy.Torrents + " is transferring"
 		case f.Method == UDPFlood && busy.Torrents != "" && s.UDPNoPorts < 5000:
+			// Torrent traffic reaches the client's own port; a flood mostly hits closed ones.
 			out[i].Expected = busy.Torrents + " is transferring (uTP is UDP)"
 		}
 	}
@@ -139,6 +163,7 @@ func (b *Baselines) detect(s Sample) []Finding {
 	}
 	syn := s.SynCookies + s.ListenDrops
 	if s.SynRecv >= 512 && syn < floors[SYNFlood] {
+		// Half-open connections piling up while cookies are off or the queue is large.
 		out = append(out, Finding{Method: SYNFlood, Value: float64(s.SynRecv), Threshold: 512})
 	} else {
 		add(SYNFlood, syn, b.syn)

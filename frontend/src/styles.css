@@ -1,3 +1,5 @@
+/* Dashboard styles, one file per area. Import order is the cascade: tokens and base, frame, pages,
+   motion. */
 @import './styles/base.css';
 @import './styles/frame.css';
 @import './styles/cards.css';

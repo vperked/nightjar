@@ -17,6 +17,7 @@ type memStore map[string]string
 func (m memStore) Meta(k string) string      { return m[k] }
 func (m memStore) SetMeta(k, v string) error { m[k] = v; return nil }
 
+// plugin writes a plugin's folder: its plugin.json and a shell program.
 func plugin(t *testing.T, root, id, manifest, script string) string {
 	t.Helper()
 	dir := filepath.Join(root, id)
@@ -239,6 +240,7 @@ func TestNotify(t *testing.T) {
 	}
 }
 
+// The examples Nightjar ships load and run as they are.
 func TestExamples(t *testing.T) {
 	m := plugins.New("../../../examples/plugins", nil)
 	if err := m.Scan(); err != nil {

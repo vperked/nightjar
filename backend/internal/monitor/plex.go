@@ -13,9 +13,10 @@ import (
 	"nightjar/internal/storage"
 )
 
+// plexWatcher polls Plex on its own interval and alerts on outages, transcode load and streams.
 type plexWatcher struct {
 	handler
-	shelved float64
+	shelved float64 // when the libraries were last counted for the stats
 }
 
 func (h *plexWatcher) check(s *Snapshot) {
@@ -34,6 +35,8 @@ func (h *plexWatcher) check(s *Snapshot) {
 			}, "plex_down", true)
 		case plex.EventUp:
 			h.log.Info(fmt.Sprintf("[RECOVERED] Plex reachable again after %s", format.Duration(e.Downtime)))
+			// EventDown comes once per outage; left in cooldown it would be dropped and the user's
+			// last word would be "back up".
 			h.ctx.Gates.Clear("plex:down")
 			if hook != nil {
 				hook.SendEmbed("Plex is back up", "Plex Media Server answers again.", discord.OK, []discord.Field{
@@ -56,6 +59,7 @@ func (h *plexWatcher) check(s *Snapshot) {
 			}
 		}
 	}
+	// Library sizes for "added this week", and old plays dropped, hourly.
 	if s.Now-h.shelved >= 3600 && len(m.Libraries()) > 0 {
 		h.shelved = s.Now
 		plexstats.RecordLibraries(h.ctx.Store, m.Libraries(), time.Unix(int64(s.Now), 0))
@@ -79,6 +83,8 @@ func (h *plexWatcher) check(s *Snapshot) {
 	}
 }
 
+// plexFailures alerts on failures in Plex's own log and crash reports: unreachable files, crashes
+// and damaged databases. Each kind has its own cooldown.
 func (h *plexWatcher) plexFailures(s *Snapshot, f plex.Failures) {
 	if f.Empty() {
 		return

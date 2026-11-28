@@ -1,3 +1,5 @@
+/* The admin account: create it, sign in, change the password. */
+
 .auth {
   display: grid;
   place-items: start center;
@@ -124,6 +126,8 @@
   gap: 12px;
 }
 
+/* Night sky behind the card in the dark theme: twinkling stars and an occasional falling one. The
+   light theme keeps a clear sky. */
 .auth {
   position: relative;
   isolation: isolate;
@@ -171,6 +175,7 @@
   animation-delay: 6.5s;
   animation-duration: 13s;
 }
+/* The sky is still most of each cycle; the streak takes the first few percent. */
 @keyframes meteor {
   0% {
     opacity: 0;
@@ -188,6 +193,7 @@
     transform: translate(260px, 116px) rotate(24deg);
   }
 }
+/* The padlock's shackle lifts a touch while you fill the card in, as if about to open. */
 .auth-mark path {
   transition: transform 0.35s var(--ease-out);
 }
@@ -205,6 +211,7 @@
   }
 }
 
+/* Viewers: read-only accounts the admin manages under Settings. */
 .viewer-list {
   list-style: none;
   margin: 0 0 16px;

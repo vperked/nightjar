@@ -13,7 +13,10 @@ import { NetworkTabs, Section, Seg } from '../components/ui';
 import { formatBytes, formatRate } from '../format';
 import { usePoll } from '../hooks/usePoll';
 
-const KEEP = 300;
+// The Network page is a live per-interface meter in the spirit of nload, with link utilisation and
+// the programs and remote hosts behind the traffic.
+
+const KEEP = 300; // five minutes at one sample a second
 type Range = 'live' | '30m';
 
 const mbit = (bps: number) => {
@@ -21,10 +24,16 @@ const mbit = (bps: number) => {
   return v >= 100 ? `${Math.round(v)} Mbit/s` : v >= 10 ? `${v.toFixed(1)} Mbit/s` : `${v.toFixed(2)} Mbit/s`;
 };
 
+// failuresBeforeAlert is how many polls in a row must fail before the page says so; a single lost
+// poll is a blip and the last reading stays on screen.
 const failuresBeforeAlert = 3;
 
+// HISTORY_EVERY is how often the half-hour view is refetched. The monitor sends it only to a poll
+// without `since`.
 const HISTORY_EVERY = 15_000;
 
+// useNetwork polls once a second for newer samples, and every HISTORY_EVERY for everything.
+// failures counts consecutive failed polls.
 function useNetwork() {
   const samples = useRef<Record<string, NetSample[]>>({});
   const history = useRef<Sample[]>([]);
@@ -47,6 +56,7 @@ function useNetwork() {
     if (since === undefined) historyAt.current = Date.now();
     if (r.history) history.current = r.history;
     if (r.network) {
+      // An older monitor sent null for an empty list.
       const merged: Record<string, NetSample[]> = {};
       for (const [name, fresh] of Object.entries(r.network.samples ?? {})) {
         const have = samples.current[name] ?? [];
@@ -100,6 +110,8 @@ function Direction({ label, color, rate, avg, peak, total, speed }: { label: str
   );
 }
 
+// fill is a bar's fill at a percent: the whole bar slid left, so the browser moves it without
+// reflowing the page on every change.
 const fill = (percent: number, color: string) => ({ transform: `translateX(${Math.min(100, percent) - 100}%)`, background: color });
 
 function Bar({ value, max, color }: { value: number; max: number; color: string }) {
@@ -110,6 +122,7 @@ function Bar({ value, max, color }: { value: number; max: number; color: string 
   );
 }
 
+// InterfaceCard is one interface at a glance: state, live rates with a sparkline, and totals.
 function InterfaceCard({ i, samples, current, onPick }: { i: NetInterface; samples: NetSample[]; current: boolean; onPick: () => void }) {
   const series = useMemo(
     () => [
@@ -152,16 +165,21 @@ function InterfaceCard({ i, samples, current, onPick }: { i: NetInterface; sampl
   );
 }
 
+// ifaceRank orders the cards: real links, then virtual, loopback, and down last.
 function ifaceRank(i: NetInterface): number {
   if (!i.up) return 3;
   if (i.name === 'lo') return 2;
   return i.virtual ? 1 : 0;
 }
 
+// HOLD is how long the program and host lists keep their order and keep a row that went quiet;
+// the monitor re-sorts every second, which would shuffle rows under the reader.
 const HOLD = 10_000;
 
 type Rate = { rx_bps: number; tx_bps: number; connections: number };
 
+// useSteady keeps rows moving data (at least 1 B/s), or else the five with most connections. Rows
+// keep their places for HOLD, then the list is re-sorted busiest first.
 function useSteady<T extends Rate>(rows: T[], key: (r: T) => string): { shown: T[]; idle: number } {
   const memo = useRef({ order: [] as string[], at: 0, seen: new Map<string, number>() });
   return useMemo(() => {
@@ -173,7 +191,7 @@ function useSteady<T extends Rate>(rows: T[], key: (r: T) => string): { shown: T
     if (!live.length) live = [...rows].sort((a, b) => b.connections - a.connections).slice(0, 5);
     const byKey = new Map(live.map((r) => [key(r), r]));
     if (now - m.at > HOLD) {
-      m.order = live.map(key);
+      m.order = live.map(key); // the monitor's order: busiest first
       m.at = now;
     } else {
       m.order = [...m.order.filter((k) => byKey.has(k)), ...live.map(key).filter((k) => !m.order.includes(k))];
@@ -188,10 +206,12 @@ const hostKey = (h: { peer: string; process?: string }) => `${h.peer} ${h.proces
 
 function Body({ net, history }: { net: NetworkView; history: Sample[] }) {
   const [picked, setPicked] = useState<string>();
+  // The attack watch leads the page during an attack; when calm it sits at the foot.
   const attacks = useLocalAttacks();
   const cards = useMemo(() => [...net.interfaces].sort((a, b) => ifaceRank(a) - ifaceRank(b)), [net.interfaces]);
   const [range, setRange] = useState<Range>('live');
   const iface: NetInterface | undefined = net.interfaces.find((i) => i.name === picked) ?? net.interfaces[0];
+  // Down virtual interfaces stay out of the menu unless one is being watched.
   const choices = net.interfaces.filter((i) => !i.virtual || i.up || i === iface);
   const samples = iface ? (net.samples[iface.name] ?? []) : [];
   const series = useMemo(() => {
@@ -203,9 +223,11 @@ function Body({ net, history }: { net: NetworkView; history: Sample[] }) {
   }, [samples, history, range]);
   const maxProc = Math.max(1, ...net.processes.map((p) => Math.max(p.rx_bps, p.tx_bps)));
   const maxHost = Math.max(1, ...net.hosts.map((h) => Math.max(h.rx_bps, h.tx_bps)));
+  // Rows moving data are shown, held in place a while; idle ones fold into a count.
   const procs = useSteady(net.processes, procKey);
   const hosts = useSteady(net.hosts, hostKey);
 
+  // The meter has just woken and not read the interfaces yet: a moment, not "none".
   if (!iface) return Date.now() / 1000 - net.since < 10 ? <Skeleton kind="dashboard" /> : <p className="note">No network interfaces found.</p>;
   return (
     <>
@@ -364,6 +386,7 @@ function Body({ net, history }: { net: NetworkView; history: Sample[] }) {
   );
 }
 
+// useLocalAttacks polls for attacks on this machine every 5 seconds and reports whether one is on.
 function useLocalAttacks(): { node: ReactNode; attacking: boolean } {
   const { data, refresh } = usePoll(api.attacks, 5000);
   const now = useNow(5000);

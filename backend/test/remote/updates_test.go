@@ -19,6 +19,8 @@ import (
 	"nightjar/internal/updates"
 )
 
+// aptMachine is a pretend server with one Debian package at 1.0 and a newer one to install; with
+// fail set, installing fails.
 type aptMachine struct {
 	mu                   sync.Mutex
 	installed, candidate string
@@ -57,6 +59,7 @@ func (a *aptMachine) run(_ context.Context, c updates.Command) (updates.Output, 
 	return updates.Output{Code: 127, Stderr: "unexpected command: " + line}, nil
 }
 
+// updatesAgent is a real agent with updates, on a pretend machine.
 func updatesAgent(t *testing.T) (*httptest.Server, *agent.Updates, *aptMachine) {
 	t.Helper()
 	machine := &aptMachine{installed: "1.0", candidate: "2.0"}
@@ -87,6 +90,7 @@ func settled(t *testing.T, u *agent.Updates, cond func(updates.Status) bool) {
 	t.Fatalf("never settled: %+v", st)
 }
 
+// aboutAlerts records alerts with the subject they are about, which is what a server's mute holds.
 type aboutAlerts struct {
 	alerts
 	mu       sync.Mutex
@@ -195,6 +199,7 @@ func TestAnAgentsUpdatesAreManagedThroughItAndAnnouncedOnce(t *testing.T) {
 	}
 }
 
+// Updates waiting are announced only when both this dashboard and the server say so; runs always are.
 func TestWaitingUpdatesFollowBothNotifySettings(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -226,6 +231,7 @@ func TestWaitingUpdatesFollowBothNotifySettings(t *testing.T) {
 	}
 }
 
+// An agent from before updates answers 404: the dashboard says to update it.
 func TestAnAgentTooOldForUpdatesSaysToUpdateIt(t *testing.T) {
 	ctx := context.Background()
 	s := agent.NewSampler("test")
@@ -254,6 +260,7 @@ func TestAnAgentTooOldForUpdatesSaysToUpdateIt(t *testing.T) {
 	}
 }
 
+// An agent busy updating its server turns its own update down; it is offered again in minutes.
 func TestABusyAgentIsOfferedItsBuildAgainSoon(t *testing.T) {
 	var mu sync.Mutex
 	posts := 0
@@ -307,6 +314,8 @@ func TestABusyAgentIsOfferedItsBuildAgainSoon(t *testing.T) {
 	t.Fatalf("offered %d times", posts)
 }
 
+// The dashboard waits for an agent's detection as long as the agent lets it take: with less, a
+// slow one reads as an agent that does not answer while it goes on.
 func TestTheDashboardWaitsAsLongAsDetectionMayTake(t *testing.T) {
 	if remote.DetectWait <= agent.DetectWait {
 		t.Fatalf("the dashboard waits %s for a detection the agent allows %s", remote.DetectWait, agent.DetectWait)

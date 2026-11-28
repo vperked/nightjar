@@ -17,6 +17,7 @@ const KIND_HELP: Record<UpdateKind, string> = {
 
 const NEW: UpdateSpec = { id: '', name: '', kind: 'release', auto: false, paused: false };
 
+// The fields an update target sends back; status-only fields stay out of saves.
 const SPEC_KEYS: (keyof UpdateSpec)[] = [
   'id',
   'name',
@@ -55,6 +56,9 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
+// UpdateForm adds an update target, or edits `initial`, saving it with save (to whichever machine
+// the page shows). Commands and paths are read-only without a dashboard access token, as they run
+// as root.
 export function UpdateForm({
   initial,
   apiKeySet,
@@ -75,6 +79,8 @@ export function UpdateForm({
   const [saving, setSaving] = useState(false);
   const notify = useToast();
   const set = <K extends keyof UpdateSpec>(key: K, value: UpdateSpec[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  // A locked field is one the server lets change only with an access token: commands and paths, and
+  // what decides what runs as root (release source, restarted service, app address).
   const locked = !commandsEditable;
   const lockedTitle = locked ? 'Set WEB_AUTH_TOKEN to edit this here' : undefined;
   const text = (key: keyof UpdateSpec, label: string, placeholder = '', command = false, guarded = command) => (

@@ -9,6 +9,8 @@ import (
 	"nightjar/internal/logx"
 )
 
+// logs serves the monitor's own recent log for the dashboard's viewer: ?after=<seq> follows it,
+// ?level=warn, ?component= and ?q= filter it.
 func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	after, _ := strconv.ParseUint(q.Get("after"), 10, 64)
@@ -26,9 +28,11 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// findingCache keeps the log's findings until its warnings change: the viewer polls while it
+// follows the log, and diagnosing a few thousand warnings can take a quarter of a second.
 type findingCache struct {
 	mu          sync.Mutex
-	first, last uint64
+	first, last uint64 // the sequence numbers of the warnings diagnosed, oldest and newest
 	out         []diagnose.Finding
 }
 
@@ -46,6 +50,7 @@ func (c *findingCache) get(recent *logx.Recent) []diagnose.Finding {
 	return c.out
 }
 
+// diagnoseEntries diagnoses the warnings and errors among everything the log keeps, filters aside.
 func diagnoseEntries(entries []logx.Entry) []diagnose.Finding {
 	lines := make([]string, 0, len(entries))
 	for _, e := range entries {

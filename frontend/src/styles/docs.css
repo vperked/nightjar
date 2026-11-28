@@ -1,3 +1,5 @@
+/* Docs: guide sidebar, reading column, outline. Code is dark in both themes. */
+
 .docs {
   display: grid;
   grid-template-columns: 236px minmax(0, 720px) 196px;
@@ -18,6 +20,8 @@
   overflow-y: auto;
   scrollbar-width: thin;
 }
+
+/* Search */
 
 .docs-search {
   position: relative;
@@ -71,6 +75,8 @@
   width: 19px;
   height: 19px;
 }
+
+/* Sidebar and outline */
 
 .docs-menu-toggle {
   display: none;
@@ -177,6 +183,8 @@
   font-weight: 540;
 }
 
+/* Page */
+
 .docs-main {
   min-width: 0;
   padding-bottom: 56px;
@@ -276,6 +284,7 @@
   text-decoration: none;
 }
 
+/* Lists: accent dots; numbered steps get circles. */
 .doc-body ul {
   margin: 0 0 20px;
   padding: 0;
@@ -326,6 +335,7 @@
   font-weight: 650;
   line-height: 1;
 }
+/* Thread joining the steps. */
 .doc-steps > li:not(:last-child)::after {
   content: '';
   position: absolute;
@@ -342,6 +352,7 @@
   margin: 10px 0 4px;
 }
 
+/* Inline code and keys */
 .doc-body code {
   padding: 0.12em 0.42em;
   border: 1px solid var(--card-rule);
@@ -366,6 +377,8 @@
   line-height: 1.6;
   text-align: center;
 }
+
+/* Code blocks: dark in both themes */
 
 .doc-code {
   --code-bg: #0a0a0a;
@@ -445,6 +458,7 @@
   overflow-wrap: normal;
   white-space: pre;
 }
+/* Shades, not colours: commands bright and bold, flags and comments quieter. */
 .tok-cmd {
   color: #ffffff;
   font-weight: 650;
@@ -466,6 +480,8 @@
   color: #8f8f8f;
   font-style: italic;
 }
+
+/* Tables */
 
 .doc-table {
   margin: 6px 0 26px;
@@ -496,10 +512,12 @@
   vertical-align: top;
   border-top: 1px solid var(--rule);
 }
+/* Code in a table stays whole; a narrow screen scrolls the table inside its panel. */
 .doc-table code {
   white-space: nowrap;
   overflow-wrap: normal;
 }
+/* The shared table trims its last row and outer edges; inside a panel they keep their padding. */
 .doc-table tr:last-child td {
   padding-bottom: 12px;
 }
@@ -511,11 +529,14 @@
   color: var(--ink);
   font-weight: 560;
 }
+/* Phone: the last column keeps room to read and the table scrolls. */
 @media (max-width: 640px) {
   .doc-table td:last-child {
     min-width: 24ch;
   }
 }
+
+/* Notes */
 
 .doc-note {
   --tone: var(--accent);
@@ -557,6 +578,8 @@
   margin-bottom: 0;
 }
 
+/* Previous and next */
+
 .docs-pager {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -592,6 +615,8 @@
   grid-column: 2;
   text-align: right;
 }
+
+/* Home */
 
 .docs-hero {
   padding: 18px 0 8px;
@@ -687,6 +712,8 @@
   gap: 12px;
 }
 
+/* Search results */
+
 .docs-results h1 {
   margin: 2px 0 4px;
   font-size: 32px;
@@ -736,6 +763,7 @@
   color: var(--ink-3);
   font-size: 12.5px;
 }
+/* First-time visitor's pointer to the docs, set off under a rule. */
 .auth-note {
   margin: 6px 0 0;
   padding-top: 14px;
@@ -755,6 +783,8 @@
 .auth-note a:hover {
   text-decoration-color: currentColor;
 }
+
+/* Narrow screens */
 
 @media (max-width: 1240px) {
   .docs {
@@ -836,6 +866,9 @@
   }
 }
 
+/* Reading progress */
+
+/* Hairline at the top of the window fills as the page is read (useReadingProgress). */
 .docs-progress {
   position: fixed;
   top: 0;
@@ -850,6 +883,9 @@
   pointer-events: none;
 }
 
+/* On this page, as a menu */
+
+/* Where the outline column does not fit, it becomes a menu in the page meta line. */
 .docs-toc {
   position: relative;
   display: none;

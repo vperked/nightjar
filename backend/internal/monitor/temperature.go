@@ -15,6 +15,7 @@ var downloadKeywords = []string{
 	"download", "torrent",
 }
 
+// TemperatureInputs is what AnalyzeTemperatureReason looks at. I/O figures are bytes per second.
 type TemperatureInputs struct {
 	CPUPercent   float64
 	Freq         collect.CPUFreq
@@ -29,6 +30,7 @@ type TemperatureInputs struct {
 	GPUTemp      float64
 }
 
+// AnalyzeTemperatureReason guesses why the CPU is hot; up to four reasons joined by " | ".
 func AnalyzeTemperatureReason(in TemperatureInputs) string {
 	reasons := cpuReasons(in)
 	downloads, procReasons := processReasons(in.Top)
@@ -86,6 +88,7 @@ func cpuReasons(in TemperatureInputs) []string {
 	return out
 }
 
+// processReasons names download, media and other busy processes among the top CPU users.
 func processReasons(top []collect.Process) (downloads int, out []string) {
 	var media, busy []string
 	for i, p := range top {
@@ -123,6 +126,7 @@ func loadReasons(in TemperatureInputs) []string {
 	return nil
 }
 
+// fanReasons flags missing or slow fans. A nil slice means fans were not read at all.
 func fanReasons(fans []collect.Fan) []string {
 	if fans == nil {
 		return nil

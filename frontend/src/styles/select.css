@@ -1,3 +1,5 @@
+/* Select */
+
 .select {
   position: relative;
   display: inline-block;
@@ -30,6 +32,7 @@
 .select-trigger:hover {
   border-color: var(--ink-3);
 }
+/* Its own soft ring in place of the page's outline. */
 .select-trigger:focus-visible {
   outline: 0;
   border-color: var(--ink-3);
@@ -66,6 +69,7 @@
   z-index: 40;
   top: calc(100% + 6px);
   left: 0;
+  /* As wide as its longest option, never narrower than the button. */
   width: max-content;
   min-width: 100%;
   max-width: min(360px, calc(100vw - 32px));
@@ -84,6 +88,7 @@
   transform-origin: top left;
   animation: select-open 0.12s ease-out;
 }
+/* Here too, not only in forms.css: that file comes first, so this menu's animation would win. */
 @media (prefers-reduced-motion: reduce) {
   .select-menu {
     animation: none;

@@ -9,6 +9,8 @@ import (
 	"nightjar/internal/cleanup"
 )
 
+// At DISK_CLEANUP_THRESHOLD only rotated archives go: the live logs, kern.log among them, stay
+// whole. Emptying them is for DISK_AGGRESSIVE_CLEANUP_THRESHOLD.
 func TestRoutineLogCleanupRemovesOnlyRotatedLogs(t *testing.T) {
 	m, dir := newMonitor(t, 1<<20)
 	m.SystemLogs = nil
@@ -24,7 +26,7 @@ func TestRoutineLogCleanupRemovesOnlyRotatedLogs(t *testing.T) {
 	syslog := write("syslog", live)
 	rotated := write("kern.log.1", live)
 	archive := write("syslog.2.gz", []byte("old"))
-	auth := write("auth.log.1", live)
+	auth := write("auth.log.1", live) // a security archive is never removed
 	c := &cleanup.Cleaner{Logs: m}
 
 	st := c.CleanLogs(false)

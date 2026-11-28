@@ -56,7 +56,7 @@ func TestCounts(t *testing.T) {
 	s.Record("svc", slot+1, true, nil, "")
 	s.Record("svc", slot+2, false, nil, "boom")
 	s.Record("svc", slot-300, true, &lat, "")
-	s.Record("svc", now-86400*40, true, nil, "")
+	s.Record("svc", now-86400*40, true, nil, "") // outside the window
 	got := map[float64]storage.Count{}
 	for _, c := range s.Counts("svc", 300, 8640) {
 		got[c.TS] = c

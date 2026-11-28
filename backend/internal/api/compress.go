@@ -10,6 +10,8 @@ import (
 
 var gzipPool = sync.Pool{New: func() any { w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression); return w }}
 
+// compressible is what gzip helps: JSON polls and the text assets. Fonts and images are already
+// compressed.
 func compressible(contentType string) bool {
 	for _, prefix := range []string{"application/json", "text/", "application/javascript", "image/svg+xml"} {
 		if strings.HasPrefix(contentType, prefix) {
@@ -19,6 +21,7 @@ func compressible(contentType string) bool {
 	return false
 }
 
+// gzipWriter decides at WriteHeader time whether to compress, from the handler's Content-Type.
 type gzipWriter struct {
 	http.ResponseWriter
 	gz          *gzip.Writer
@@ -54,6 +57,8 @@ func (w *gzipWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+// Unwrap lets http.ResponseController reach the connection, to extend a slow handler's write
+// deadline.
 func (w *gzipWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *gzipWriter) close() {
@@ -63,6 +68,8 @@ func (w *gzipWriter) close() {
 	}
 }
 
+// compress gzips responses for clients that accept it. Range requests pass through untouched,
+// since byte ranges refer to the uncompressed file.
 func compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") || r.Header.Get("Range") != "" {

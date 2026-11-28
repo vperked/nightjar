@@ -11,6 +11,9 @@ import { formatAgo, formatBytes, formatDuration, plural } from '../format';
 import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 
+// The media cleanup: what nobody has watched since Plex added it, when it leaves, and what was
+// removed. Marking something Keep spares it for good.
+
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const BY: Record<CleanupItem['manager'], string> = { radarr: 'Radarr', sonarr: 'Sonarr', plex: 'Plex' };
 
@@ -40,6 +43,8 @@ export function CleanupPage() {
   const notify = useToast();
   const now = useNow(30000);
   const canEdit = useCanEdit();
+  // view is the reply to Check now or Keep, shown until the next poll lands. Each change refreshes
+  // too, and usePoll drops an in-flight poll whose older list could bring back an item just kept.
   useEffect(() => setView(undefined), [data]);
   const v = view ?? data;
   const scan = async () => {

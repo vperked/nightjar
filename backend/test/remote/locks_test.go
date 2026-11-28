@@ -18,6 +18,8 @@ import (
 	"nightjar/internal/remote"
 )
 
+// fakeListener makes a fake /proc where one process (pid, exe, unit) listens on tcp port with the
+// socket inode given, and nothing else does.
 func fakeListener(t *testing.T, dir string, port, inode, pid int, exe, unit string) {
 	t.Helper()
 	os.MkdirAll(filepath.Join(dir, "net"), 0o755)
@@ -103,6 +105,8 @@ func TestAPortIsLockedThroughTheAgentAndATakenOneAnnounced(t *testing.T) {
 	}
 }
 
+// lockAlerts are the alerts about locked ports, leaving out what the machine running the test says of
+// itself (its drives).
 func lockAlerts(got []string) []string {
 	return slices.DeleteFunc(got, func(a string) bool { return !strings.Contains(a, "Locked port") })
 }

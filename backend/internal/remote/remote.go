@@ -1,3 +1,7 @@
+// Package remote watches other servers through the agent on each, polling its readings and keeping
+// an hour of history for the dashboard. It alerts when a server goes offline, runs hot, fills a
+// disk or has a failing drive. Whether a router page, port or ping answers is an uptime check's job
+// (package services).
 package remote
 
 import (
@@ -30,31 +34,46 @@ var log = logx.Component("Servers")
 
 const hostsKey = "remote.hosts"
 
+// Host kinds. KindCheck is how a server with no agent was saved before those became uptime checks;
+// kept so it can be moved (see MoveLegacyChecks).
 const (
 	KindAgent = "agent"
 	KindCheck = "check"
 )
 
+// Host is one watched server as saved. Token is never sent to the browser.
 type Host struct {
-	ID       string                `json:"id"`
-	Name     string                `json:"name"`
-	Kind     string                `json:"kind,omitempty"`
-	Address  string                `json:"address"`
-	Token    string                `json:"token,omitempty"`
-	Check    *Check                `json:"check,omitempty"`
-	SSH      *SSH                  `json:"ssh,omitempty"`
-	SSHCheck *SSHCheck             `json:"ssh_check,omitempty"`
-	Added    float64               `json:"added"`
-	Alerts   []string              `json:"alerts,omitempty"`
-	Updates  map[string]UpdateMark `json:"updates,omitzero"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind is KindAgent (also when empty, for older saves) or KindCheck for a legacy server without
+	// an agent.
+	Kind string `json:"kind,omitempty"`
+	// Address is the agent's base URL, e.g. https://192.168.0.20:9101.
+	Address string `json:"address"`
+	Token   string `json:"token,omitempty"`
+	Check   *Check `json:"check,omitempty"`
+	// SSH is the login to it, when set up.
+	SSH *SSH `json:"ssh,omitempty"`
+	// SSHCheck is how the last login went.
+	SSHCheck *SSHCheck `json:"ssh_check,omitempty"`
+	Added    float64   `json:"added"`
+	// Alerts are the problems already announced, so a restart doesn't repeat them.
+	Alerts []string `json:"alerts,omitempty"`
+	// Updates is what was announced about each update target, by target; nil until first polled.
+	Updates map[string]UpdateMark `json:"updates,omitzero"`
 }
 
+// Check is how a server without an agent was watched, before uptime checks.
 type Check struct {
-	Type       string `json:"type"`
-	Target     string `json:"target"`
-	SelfSigned bool   `json:"self_signed,omitempty"`
+	// Type is "http" (any answer under 500 counts), "tcp" (the port accepts a connection) or
+	// "ping".
+	Type   string `json:"type"`
+	Target string `json:"target"` // e.g. https://nas.local, nas.local:22
+	// SelfSigned accepts a certificate no authority signed; otherwise certificates are verified.
+	SelfSigned bool `json:"self_signed,omitempty"`
 }
 
+// Point is one poll's headline numbers for the history charts; nil while offline, leaving a gap.
 type Point struct {
 	T    float64  `json:"t"`
 	CPU  *float64 `json:"cpu"`
@@ -64,73 +83,101 @@ type Point struct {
 
 func (h Host) isCheck() bool { return h.Kind == KindCheck && h.Check != nil }
 
+// State is a host as the dashboard shows it.
 type State struct {
-	ID         string          `json:"id"`
-	Name       string          `json:"name"`
-	Address    string          `json:"address"`
-	Added      float64         `json:"added"`
-	Kind       string          `json:"kind"`
-	SSH        *SSH            `json:"ssh,omitempty"`
-	SSHCommand string          `json:"ssh_command,omitempty"`
-	SSHCheck   *SSHCheck       `json:"ssh_check,omitempty"`
-	Update     *AgentUpdate    `json:"update,omitempty"`
-	Status     string          `json:"status"`
-	LastSeen   float64         `json:"last_seen,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	Readings   *agent.Readings `json:"readings"`
-	History    []Point         `json:"history"`
-	Problems   []string        `json:"problems"`
-	Recovery   *Recovery       `json:"recovery,omitempty"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Address string  `json:"address"`
+	Added   float64 `json:"added"`
+	Kind    string  `json:"kind"`
+	// SSH is the saved login; SSHCommand logs in the same way by hand.
+	SSH        *SSH      `json:"ssh,omitempty"`
+	SSHCommand string    `json:"ssh_command,omitempty"`
+	SSHCheck   *SSHCheck `json:"ssh_check,omitempty"`
+	// Update is how keeping its agent on this dashboard's build is going.
+	Update *AgentUpdate `json:"update,omitempty"`
+	// Status is "waiting" before the first answer, then "online" or "offline".
+	Status   string          `json:"status"`
+	LastSeen float64         `json:"last_seen,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	Readings *agent.Readings `json:"readings"`
+	History  []Point         `json:"history"`
+	// Problems are the alerts in force, in words.
+	Problems []string  `json:"problems"`
+	Recovery *Recovery `json:"recovery,omitempty"`
 }
 
+// Limits are the thresholds alerts use: CPU temperature, memory and disk.
 type Limits struct{ Temp, Memory, Disk float64 }
 
+// Options configure a Monitor; zero values suit a real machine.
 type Options struct {
-	Store         *storage.Store
-	Alerts        discord.Sender
-	Limits        func() Limits
-	Interval      time.Duration
-	HTTP          *http.Client
-	Now           func() time.Time
-	Analytics     *analytics.Recorder
-	SSHDir        string
-	AutoUpdate    func() bool
-	AutoRecover   func() bool
-	AgentBuild    func(arch string) ([]byte, string, error)
-	Exec          func(ctx context.Context, stdin []byte, env []string, name string, args ...string) (stdout, stderr string, err error)
-	AskPass       string
+	Store  *storage.Store
+	Alerts discord.Sender // nil sends none
+	Limits func() Limits
+	// Interval is how often each host is polled.
+	Interval time.Duration
+	HTTP     *http.Client
+	Now      func() time.Time
+	// Analytics records each poll; nil records nothing.
+	Analytics *analytics.Recorder
+	// SSHDir holds Nightjar's SSH keys and seen host keys; empty uses only the monitor user's
+	// ~/.ssh and makes no keys.
+	SSHDir string
+	// AutoUpdate says whether agents are kept on the dashboard's build; nil means always.
+	AutoUpdate  func() bool
+	AutoRecover func() bool
+	// AgentBuild returns the agent build for an architecture with its SHA-256; nil uses the
+	// embedded builds.
+	AgentBuild func(arch string) ([]byte, string, error)
+	// Exec runs ssh and ssh-keygen, with stdin and env when not nil; nil runs the real ones.
+	Exec func(ctx context.Context, stdin []byte, env []string, name string, args ...string) (stdout, stderr string, err error)
+	// AskPass is the program ssh asks for a password; the nightjar program by default.
+	AskPass string
+	// UpdatesNotify says whether waiting updates are announced (UPDATES_NOTIFY); nil means yes.
 	UpdatesNotify func() bool
 }
 
+// Monitor polls every host. Its methods are safe for concurrent use.
 type Monitor struct {
 	opt Options
 
-	mu     sync.Mutex
-	hosts  []*entry
+	mu    sync.Mutex
+	hosts []*entry
+	// legacy are servers saved as watched with no agent, waiting to become uptime checks.
 	legacy []Host
+	// outbox delivers alerts in order, off the polls' lock.
 	outbox chan func()
 
+	// clients are HTTPS clients pinned to each token's key, kept for their connections.
 	clientsMu sync.Mutex
 	clients   map[string]*http.Client
 
 	started time.Time
 
+	// unsaved is set when an alert changed during a poll; the poll saves once at its end.
 	unsaved bool
 }
 
 type entry struct {
-	host           Host
-	status         string
-	fails          int
-	lastSeen       time.Time
-	err            string
-	readings       *agent.Readings
-	update         AgentUpdate
-	updateTried    time.Time
-	updating       bool
-	history        []Point
-	over           map[string]int
-	problems       map[string]string
+	host     Host
+	status   string
+	fails    int
+	lastSeen time.Time
+	err      string
+	readings *agent.Readings
+	// update is how keeping the agent on the dashboard's build is going; updateTried is when it was
+	// last sent one, and updating whether it is being sent one now.
+	update      AgentUpdate
+	updateTried time.Time
+	updating    bool
+	history     []Point
+	// over counts consecutive polls past a limit, by alert key, so one spike doesn't alert.
+	over map[string]int
+	// problems are the alerts in force: key → words.
+	problems map[string]string
+	// updates is the agent's updates as last polled, updatesErr why the last poll failed, updatesAt
+	// when, and updatesPolling whether one is in flight.
 	updates        *agent.UpdatesView
 	updatesErr     string
 	updatesAt      time.Time
@@ -142,8 +189,10 @@ type entry struct {
 	restartSeen    float64
 }
 
+// History is how many points each host keeps: an hour at the default interval.
 const History = 360
 
+// offlineAfter is how many failed polls in a row make a host offline.
 const offlineAfter = 3
 
 func New(opt Options) *Monitor {
@@ -151,6 +200,7 @@ func New(opt Options) *Monitor {
 	if opt.HTTP == nil {
 		opt.HTTP = &http.Client{Timeout: 5 * time.Second}
 	}
+	// Copy so the caller's client is unchanged.
 	plain := *opt.HTTP
 	plain.CheckRedirect = noRedirects
 	opt.HTTP = &plain
@@ -183,6 +233,8 @@ func New(opt Options) *Monitor {
 	return m
 }
 
+// MoveLegacyChecks turns servers saved as watched with no agent into uptime checks with the same
+// name, target and answer, copying their stored minutes. Each is moved once, then forgotten here.
 func (m *Monitor) MoveLegacyChecks(checks *services.Monitor) {
 	m.mu.Lock()
 	legacy := slices.Clone(m.legacy)
@@ -194,6 +246,7 @@ func (m *Monitor) MoveLegacyChecks(checks *services.Monitor) {
 		}
 		raw := map[string]any{"name": name, "type": h.Check.Type, "target": h.Check.Target, "verify_tls": !h.Check.SelfSigned}
 		if h.Check.Type == "http" {
+			// The old check counted any answer under 500 as up.
 			raw["expected_status"] = []int{200, 401, 403, 404}
 		}
 		data, _ := json.Marshal(raw)
@@ -202,6 +255,7 @@ func (m *Monitor) MoveLegacyChecks(checks *services.Monitor) {
 			log.Warn("Could not move a server watched with no agent", "name", h.Name, "err", err)
 			continue
 		}
+		// History first, so the check starts with it.
 		if err := m.opt.Store.RecordSamples(spec.Name, m.opt.Store.SampleBuckets(h.ID, 0, 60)); err != nil {
 			log.Warn("Could not copy a server's history to its check", "name", h.Name, "err", err)
 		}
@@ -230,6 +284,7 @@ func newEntry(h Host) *entry {
 	return e
 }
 
+// List reports every host with its latest readings and the last `points` of history.
 func (m *Monitor) List(points int) []State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -240,6 +295,7 @@ func (m *Monitor) List(points int) []State {
 	return out
 }
 
+// Get reports one host with its whole history.
 func (m *Monitor) Get(id string) (State, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -297,11 +353,15 @@ func (m *Monitor) find(id string) *entry {
 }
 
 var (
-	ErrNotFound   = errors.New("no such server")
-	ErrExists     = errors.New("that server is already added")
+	ErrNotFound = errors.New("no such server")
+	ErrExists   = errors.New("that server is already added")
+	// ErrPlainToken rejects a move from plain HTTP to HTTPS that keeps the old token. That token
+	// crossed the network in the clear, and over HTTPS it is also the agent's key, so a captured
+	// one could impersonate the agent.
 	ErrPlainToken = errors.New("this agent's token has crossed the network unencrypted, and over HTTPS the token is also its key: reinstall the agent with a new token and give that token here")
 )
 
+// Add checks that the agent answers with token, then saves the host and returns it.
 func (m *Monitor) Add(ctx context.Context, name, address, token string) (State, error) {
 	address, err := NormalizeAddress(address)
 	if err != nil {
@@ -344,6 +404,8 @@ func (m *Monitor) Add(ctx context.Context, name, address, token string) (State, 
 	return st, nil
 }
 
+// Update renames a host or points it elsewhere; an empty token keeps the saved one. A new address
+// or token is checked against the agent first.
 func (m *Monitor) Update(ctx context.Context, id, name, address, token string) (State, error) {
 	address, err := NormalizeAddress(address)
 	if err != nil {
@@ -393,6 +455,7 @@ func (m *Monitor) Update(ctx context.Context, id, name, address, token string) (
 		m.forgetClient(e.host.Token)
 	}
 	if e.host.SSH != nil && e.host.SSH.Host == "" && address != e.host.Address {
+		// Its SSH login follows the address, to a server not yet tried.
 		e.host.SSHCheck = nil
 	}
 	e.host.Name, e.host.Address, e.host.Token = name, address, token
@@ -405,6 +468,7 @@ func (m *Monitor) Update(ctx context.Context, id, name, address, token string) (
 	return e.state(History), nil
 }
 
+// Remove stops watching a host.
 func (m *Monitor) Remove(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -449,12 +513,15 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// NewToken makes a token for a new agent.
 func NewToken() string {
 	b := make([]byte, 24)
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
+// NormalizeAddress turns what someone typed ("192.168.0.20", "nas:9101", "http://nas:9101/") into
+// the agent's base URL, adding the default port and, without a scheme, HTTPS.
 func NormalizeAddress(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -476,6 +543,7 @@ func NormalizeAddress(s string) (string, error) {
 	return u.Scheme + "://" + net.JoinHostPort(u.Hostname(), port), nil
 }
 
+// Run polls every host each interval, and updates every few minutes, until ctx ends.
 func (m *Monitor) Run(ctx context.Context) {
 	updatesDone := make(chan struct{})
 	go func() {
@@ -496,6 +564,7 @@ func (m *Monitor) Run(ctx context.Context) {
 	}
 }
 
+// PollAll asks every host for its readings at once and waits for them.
 func (m *Monitor) PollAll(ctx context.Context) {
 	m.mu.Lock()
 	hosts := slices.Clone(m.hosts)
@@ -512,7 +581,7 @@ func (m *Monitor) PollAll(ctx context.Context) {
 			}
 			r, err := m.fetch(ctx, h.Address, h.Token)
 			if ctx.Err() != nil {
-				return
+				return // shutting down is not the host's fault
 			}
 			m.record(e, r, err)
 		})
@@ -520,6 +589,7 @@ func (m *Monitor) PollAll(ctx context.Context) {
 	wg.Wait()
 }
 
+// fetch asks an agent for its readings.
 func (m *Monitor) fetch(ctx context.Context, address, token string) (*agent.Readings, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+agent.Path, nil)
 	if err != nil {
@@ -539,6 +609,8 @@ func (m *Monitor) fetch(ctx context.Context, address, token string) (*agent.Read
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusBadRequest && strings.HasPrefix(address, "http://"):
+		// Go's HTTPS server answers a plain request with 400 "Client sent an HTTP request to an
+		// HTTPS server".
 		return nil, fmt.Errorf("the agent at %s serves HTTPS: use https:// in its address", strings.TrimPrefix(address, "http://"))
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, errors.New("the agent turned the token down; it must match the one it was installed with")
@@ -558,10 +630,15 @@ func (m *Monitor) fetch(ctx context.Context, address, token string) (*agent.Read
 	return &r, nil
 }
 
+// maxListed caps the disks, drives and port locks taken from one agent's readings. A compromised
+// agent could otherwise report thousands, each an alert to keep and save while every other poll
+// waits on the lock.
 const maxListed = 256
 
 func firstFew[T any](l []T) []T { return l[:min(len(l), maxListed)] }
 
+// client returns the HTTP client for an agent: plain as configured, or HTTPS accepting only the key
+// the token yields.
 func (m *Monitor) client(address, token string) *http.Client {
 	if !strings.HasPrefix(address, "https://") {
 		return m.opt.HTTP
@@ -576,6 +653,9 @@ func (m *Monitor) client(address, token string) *http.Client {
 	return c
 }
 
+// noRedirects keeps requests at the agent. A compromised agent could otherwise redirect polls and
+// changes, token included, to a local service or a cloud metadata address. The redirect comes back
+// as the answer, which reads as a wrong answer.
 func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func (m *Monitor) forgetClient(token string) {
@@ -587,6 +667,8 @@ func (m *Monitor) forgetClient(token string) {
 	}
 }
 
+// forgetUnusedClient drops the client made for a token no saved host has, as after a failed Add or
+// Update.
 func (m *Monitor) forgetUnusedClient(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -599,6 +681,7 @@ func (m *Monitor) forgetUnusedClientLocked(token string) {
 	}
 }
 
+// plainError drops Go's request framing ("Get \"http://…\": ") from a network error.
 func plainError(err error) string {
 	var ue *url.Error
 	if errors.As(err, &ue) {
@@ -622,9 +705,10 @@ func (m *Monitor) record(e *entry, r *agent.Readings, err error) {
 	m.recordLocked(e, r, err)
 }
 
+// recordLocked records one poll's outcome and raises or clears alerts, saving once at the end.
 func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 	if !slices.Contains(m.hosts, e) {
-		return
+		return // removed while its poll was out
 	}
 	defer func() {
 		if m.unsaved {
@@ -632,12 +716,13 @@ func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 		}
 	}()
 	now := m.opt.Now()
+	// An agent that answers with an unchanged reading is running but stuck sampling.
 	if err == nil && e.readings != nil && r.Time <= e.readings.Time && r.Started == e.readings.Started {
 		e.stale++
 		if e.stale >= offlineAfter {
 			err = fmt.Errorf("the agent answers, but its readings have not changed for %s: its sampling is stuck", (time.Duration(e.stale) * m.opt.Interval).Round(time.Second))
 			r = nil
-			e.fails = max(e.fails, offlineAfter-1)
+			e.fails = max(e.fails, offlineAfter-1) // polls it went stale over already count
 		}
 	} else if err == nil {
 		e.stale = 0
@@ -648,7 +733,7 @@ func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 		e.err = err.Error()
 		if e.fails >= offlineAfter {
 			if e.status == "online" {
-				e.addPoint(Point{T: float64(now.UnixMilli()) / 1000})
+				e.addPoint(Point{T: float64(now.UnixMilli()) / 1000}) // the gap starts here
 			}
 			e.status = "offline"
 			m.raise(e, "offline", discord.Critical, "Server offline: "+e.host.Name,
@@ -667,6 +752,7 @@ func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 	e.addPoint(Point{T: r.Time, CPU: &r.CPU.Percent, Mem: &r.Memory.Percent, Temp: r.Temperature})
 
 	lim := m.opt.Limits()
+	// CPU temperature: two polls in a row over; clears 5° under.
 	if t := r.Temperature; t != nil && lim.Temp > 0 {
 		m.threshold(e, "temp", *t, lim.Temp, 5, 2, discord.Warning,
 			fmt.Sprintf("%s: CPU at %.0f°C", e.host.Name, *t), fmt.Sprintf("The CPU is at %.0f°C, over the %.0f°C limit.", *t, lim.Temp),
@@ -698,6 +784,8 @@ func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 		name := cmp.Or(d.Model, d.Device)
 		gone := "drive-gone:" + d.Device
 		if d.Missing != 0 {
+			// The scan no longer finds it; a failing disk often drops off the bus. Its health alert
+			// stays as it was.
 			seen[gone] = true
 			sev, also := discord.Warning, ""
 			switch d.Health {
@@ -729,6 +817,9 @@ func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 			m.clear(e, key, fmt.Sprintf("%s: drive %s is healthy again", e.host.Name, d.Device), name+" passes its checks again.")
 		}
 	}
+	// Drop alerts for disks that disappeared and drives the agent stopped listing (it lists a
+	// missing drive for a week). Before the agent's first drive read, drives are unknown, so their
+	// alerts stay.
 	for k := range e.problems {
 		drive := strings.HasPrefix(k, "drive:") || strings.HasPrefix(k, "drive-gone:")
 		if (strings.HasPrefix(k, "disk:") || (drive && !r.DrivesPending)) && !seen[k] {
@@ -736,6 +827,7 @@ func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 			m.unsaved = true
 		}
 	}
+	// Likewise the over-limit count of a vanished disk.
 	for k := range e.over {
 		if strings.HasPrefix(k, "disk:") && !seen[k] {
 			delete(e.over, k)
@@ -743,6 +835,7 @@ func (m *Monitor) recordLocked(e *entry, r *agent.Readings, err error) {
 	}
 }
 
+// agentReading is one agent poll in analytics' terms; Disk is the fullest partition.
 func agentReading(r *agent.Readings, err error) analytics.Reading {
 	if err != nil || r == nil {
 		return analytics.Reading{}
@@ -757,6 +850,8 @@ func agentReading(r *agent.Readings, err error) analytics.Reading {
 	return x
 }
 
+// threshold raises key after polls readings in a row at or over limit, and clears it once the value
+// falls margin under.
 func (m *Monitor) threshold(e *entry, key string, v, limit, margin float64, polls int, sev discord.Severity, title, desc, words, recovered string) {
 	_, active := e.problems[key]
 	switch {
@@ -773,11 +868,12 @@ func (m *Monitor) threshold(e *entry, key string, v, limit, margin float64, poll
 	default:
 		e.over[key] = 0
 		if active {
-			e.problems[key] = words
+			e.problems[key] = words // still over the clearing line: keep it, with fresh numbers
 		}
 	}
 }
 
+// raise announces a problem once; while it lasts only its words are refreshed.
 func (m *Monitor) raise(e *entry, key string, sev discord.Severity, title, desc, words string) {
 	_, known := e.problems[key]
 	e.problems[key] = words
@@ -800,14 +896,18 @@ func (m *Monitor) clear(e *entry, key, title, desc string) {
 	m.send(e, title, cmp.Or(desc, title+"."), discord.OK)
 }
 
+// send queues an alert so a slow channel can't hold up the polls, which hold the lock.
 func (m *Monitor) send(e *entry, title, desc string, sev discord.Severity) {
 	m.sendAs(e, title, desc, sev, "Servers")
 }
 
+// sendAs is send with the alert's category, which picks its area in the notification rules.
 func (m *Monitor) sendAs(e *entry, title, desc string, sev discord.Severity, category string) {
 	m.sendFields(e, title, desc, sev, category, nil)
 }
 
+// sendFields is sendAs with more fields after the server's own. Alerts about the server, so its
+// mute and maintenance hold them.
 func (m *Monitor) sendFields(e *entry, title, desc string, sev discord.Severity, category string, more []discord.Field) {
 	if m.opt.Alerts == nil {
 		return

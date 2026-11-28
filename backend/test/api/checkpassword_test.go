@@ -14,6 +14,8 @@ import (
 	"nightjar/internal/storage"
 )
 
+// A redis check's password is kept, but never sent back: not in the list, not after a save, not in a
+// backup without secrets. Saving without retyping it keeps it; clear_password removes it.
 func TestCheckPasswordNeverLeavesTheServer(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "p.db"))
 	t.Cleanup(db.Close)

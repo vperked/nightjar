@@ -16,6 +16,9 @@ import (
 	"strings"
 )
 
+// Two-factor sign-in asks for a code from an authenticator app (TOTP, RFC 6238: six digits, a new
+// one every 30 seconds) after the password. Ten one-time recovery codes stand in for a lost phone.
+
 var (
 	ErrCode        = errors.New("that code is not right; use the current one from your authenticator app")
 	ErrNoPending   = errors.New("start setting up two-factor sign-in first")
@@ -29,6 +32,7 @@ const (
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
 
+// totp is the code for a time step.
 func totp(secret []byte, step int64) string {
 	var msg [8]byte
 	binary.BigEndian.PutUint64(msg[:], uint64(step))
@@ -40,11 +44,13 @@ func totp(secret []byte, step int64) string {
 	return fmt.Sprintf("%06d", n%1_000_000)
 }
 
+// TOTP is the code an authenticator shows for secret at unix time t; tests use it.
 func TOTP(secret string, t int64) string {
 	key, _ := b32.DecodeString(strings.ToUpper(secret))
 	return totp(key, t/totpStep)
 }
 
+// matchStep is the time step (now, or one either side for a slow clock) a code is for, or -1.
 func matchStep(secret, code string, now int64) int64 {
 	key, err := b32.DecodeString(secret)
 	if err != nil || len(code) != 6 {
@@ -64,12 +70,14 @@ func codeHash(code string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// TwoFactor reports whether sign-in asks for a code.
 func (a *Accounts) TwoFactor() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.admin != nil && a.admin.TOTP != ""
 }
 
+// RecoveryLeft is how many recovery codes are unused.
 func (a *Accounts) RecoveryLeft() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -79,6 +87,9 @@ func (a *Accounts) RecoveryLeft() int {
 	return len(a.admin.Recovery)
 }
 
+// BeginTwoFactor makes a new secret to add to an authenticator, as text and as the otpauth:// link
+// apps open or read from a QR code. While two-factor is on, the authenticator can only be replaced
+// by turning it off first, which takes the password and a code.
 func (a *Accounts) BeginTwoFactor() (secret, link string, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -96,6 +107,10 @@ func (a *Accounts) BeginTwoFactor() (secret, link string, err error) {
 	return a.pending, link, nil
 }
 
+// EnableTwoFactor turns two-factor on, with the password, once a code from the new secret proves
+// the authenticator has it; a session left open can't tie the account to someone else's
+// authenticator. It returns the recovery codes, shown only once. Like a password change, it signs
+// out the admin's other browsers (keeping the one with keepToken): they signed in without a code.
 func (a *Accounts) EnableTwoFactor(password, code, keepToken string) ([]string, error) {
 	a.mu.Lock()
 	ad := a.admin
@@ -111,7 +126,7 @@ func (a *Accounts) EnableTwoFactor(password, code, keepToken string) ([]string, 
 	switch {
 	case a.admin == nil:
 		return nil, ErrNoAdmin
-	case a.admin.Hash != ad.Hash:
+	case a.admin.Hash != ad.Hash: // changed while it was checked
 		return nil, ErrWrongCurrent
 	case a.admin.TOTP != "":
 		return nil, ErrTwoFactorOn
@@ -143,6 +158,7 @@ func (a *Accounts) EnableTwoFactor(password, code, keepToken string) ([]string, 
 	return codes, nil
 }
 
+// CheckCode accepts the current authenticator code (once) or an unused recovery code (used up).
 func (a *Accounts) CheckCode(code string) error {
 	code = strings.TrimSpace(code)
 	a.mu.Lock()
@@ -169,6 +185,8 @@ func (a *Accounts) CheckCode(code string) error {
 	return nil
 }
 
+// DisableTwoFactor turns it off, with the password and a current code, and signs out the admin's
+// other browsers (keeping the one with keepToken), as a password change does.
 func (a *Accounts) DisableTwoFactor(password, code, keepToken string) error {
 	a.mu.Lock()
 	ad := a.admin

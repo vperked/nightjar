@@ -9,12 +9,15 @@ import (
 	"nightjar/internal/updates"
 )
 
+// aptHost answers like a Debian machine with nginx 1.0 installed and 1.1 on offer. The first
+// `apt-get update` finds the lock held (unless lockOut is empty); the holder lets go after polls looks
+// (never when 0), and failWith is what every later apt-get update runs.
 type aptHost struct {
 	mu       sync.Mutex
 	lockOut  string
 	failWith string
-	alive    bool
-	polls    int
+	alive    bool // the lock holder is still running
+	polls    int  // looks at the holder before it finishes on its own; 0 is never
 	ran      []string
 }
 
@@ -63,6 +66,7 @@ func (h *aptHost) ranLine(prefix string) bool {
 	return false
 }
 
+// signalled says whether anything was sent a signal that could stop it (kill -0 only asks).
 func (h *aptHost) signalled() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -90,6 +94,8 @@ func checkNginx(t *testing.T, h *aptHost) updates.Status {
 	return settle(t, m, "nginx", func(s updates.Status) bool { return s.Checked > 0 })
 }
 
+// Whatever holds apt's lock is waited for, never stopped: unattended-upgrades in the middle of a
+// kernel, or an admin at apt's prompt, stopped leaves dpkg half-done with the lock still held.
 func TestAptLockHolderIsWaitedForAndTheCheckRetried(t *testing.T) {
 	for name, out := range map[string]string{"package lists": listsLocked, "dpkg": dpkgLocked} {
 		h := &aptHost{lockOut: out, alive: true, polls: 20}
@@ -139,6 +145,8 @@ func TestUnknownFailuresKeepTheirOutput(t *testing.T) {
 	}
 }
 
+// A target's own command that fails is shown as it failed: a curl that got a 404 did not find a
+// package source gone, and a git remote that would not resolve is not the package servers.
 func TestCustomCommandsKeepTheirOwnErrors(t *testing.T) {
 	run := func(_ context.Context, c updates.Command) (updates.Output, error) {
 		return updates.Output{Code: 22, Stderr: "curl: (22) The requested URL returned error: 404 Not Found"}, nil

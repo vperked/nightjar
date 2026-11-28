@@ -156,7 +156,7 @@ describe('the VNC viewer', () => {
     sock.server(ascii('RFB 003.003\n'));
     expect(new TextDecoder().decode(sock.sent[0])).toBe('RFB 003.003\n');
     sock.server(u32(1));
-    expect(Array.from(sock.sent[1])).toEqual([1]);
+    expect(Array.from(sock.sent[1])).toEqual([1]); // RFB 3.3 has no SecurityResult for None
     sock.server([...u16(4), ...u16(4), ...new Array(16).fill(0), ...u32(0)]);
     expect(states.at(-1)).toBe('connected');
   });

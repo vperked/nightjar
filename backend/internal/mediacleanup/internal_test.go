@@ -17,6 +17,8 @@ import (
 	"nightjar/internal/storage"
 )
 
+// Torrents match by name only when it has the title as whole words and, for a movie, the year.
+// Near misses must not match, as this decides which torrents go with an item.
 func TestSameTitleDecisions(t *testing.T) {
 	cases := []struct {
 		name, title string
@@ -25,13 +27,15 @@ func TestSameTitleDecisions(t *testing.T) {
 	}{
 		{"Alien.1979.1080p.BluRay.x264-AMIABLE", "Alien", 1979, true},
 		{"Alien (1979) Director's Cut [1080p]", "Alien", 1979, true},
+		// A collection with the title and year matches by name; holdsOnly keeps its files
+		// (TestHoldsOnlyDecisions).
 		{"Alien Quadrilogy 1979-1997 1080p", "Alien", 1979, true},
-		{"Aliens.1986.Special.Edition.1080p", "Alien", 1979, false},
-		{"Alien.Romulus.2024.2160p", "Alien", 1979, false},
-		{"Alien.1979.1080p", "Alien", 0, true},
+		{"Aliens.1986.Special.Edition.1080p", "Alien", 1979, false}, // another word
+		{"Alien.Romulus.2024.2160p", "Alien", 1979, false},          // another year
+		{"Alien.1979.1080p", "Alien", 0, true},                      // a show: no year to check
 		{"Heat.1995.1080p", "Heat", 1995, true},
-		{"Heatwave.2022.1080p", "Heat", 2022, false},
-		{"Up.2009.1080p", "Up", 2009, false},
+		{"Heatwave.2022.1080p", "Heat", 2022, false}, // not the whole word
+		{"Up.2009.1080p", "Up", 2009, false},         // too short to trust
 		{"Her.2013.1080p", "Her", 2013, false},
 		{"Blade.Runner.2049.2017.2160p", "Blade Runner", 1982, false},
 		{"Blade.Runner.2049.2017.2160p", "Blade Runner 2049", 2017, true},
@@ -49,6 +53,8 @@ func TestSameTitleDecisions(t *testing.T) {
 	}
 }
 
+// holdsOnly decides whether a torrent found by name is removed with its files: only when its
+// content is the item's file or a folder holding all of it, and not much bigger.
 func TestHoldsOnlyDecisions(t *testing.T) {
 	const gb = int64(1_000_000_000)
 	movie := &Item{Size: 10 * gb, files: []string{"/media/movies/Alien (1979)/Alien.mkv"}}
@@ -66,7 +72,7 @@ func TestHoldsOnlyDecisions(t *testing.T) {
 		{"10% bigger (extras)", movie, "/media/movies/Alien (1979)", 11 * gb, true},
 		{"much bigger: a pack", movie, "/media/movies/Alien (1979)", 40 * gb, false},
 		{"a sibling folder sharing a prefix", movie, "/media/movies/Alien", 10 * gb, false},
-		{"the whole library folder", movie, "/media/movies", 10 * gb, true},
+		{"the whole library folder", movie, "/media/movies", 10 * gb, true}, // size is the guard here
 		{"somewhere else (the download dir)", movie, "/downloads/Alien.1979.1080p", 10 * gb, false},
 		{"no content path (qBittorrent < 4.3.2)", movie, "", 10 * gb, false},
 		{"content path of only a slash", movie, "/", 10 * gb, false},
@@ -83,6 +89,8 @@ func TestHoldsOnlyDecisions(t *testing.T) {
 	}
 }
 
+// sortedDue returns only Leaving, Waiting and Failed items whose time has come, soonest first;
+// biggest first when a full disk is hurrying them.
 func TestSortedDue(t *testing.T) {
 	const now = 1_000_000.0
 	items := map[string]*Item{
@@ -114,14 +122,15 @@ func TestSortedDue(t *testing.T) {
 	}
 }
 
+// fakes is a Plex, qBittorrent and Radarr that log what is asked of them.
 type fakes struct {
 	mu          sync.Mutex
 	calls       []string
 	now         time.Time
-	torrents    string
-	qbFail      string
-	history     string
-	radarrMovie string
+	torrents    string // qBittorrent's torrent list, JSON
+	qbFail      string // a hash prefix qBittorrent refuses to delete
+	history     string // Radarr's download history, JSON; "fail" for an error
+	radarrMovie string // Radarr's movie list, JSON
 }
 
 func (f *fakes) log(s string) {
@@ -130,6 +139,7 @@ func (f *fakes) log(s string) {
 	f.mu.Unlock()
 }
 
+// set changes the fakes under their lock, as their servers read them from other goroutines.
 func (f *fakes) set(change func(f *fakes)) {
 	f.mu.Lock()
 	change(f)
@@ -220,6 +230,7 @@ const alienTorrents = `[
  {"hash":"cccc000000000000000000000000000000000000","name":"Aliens.1986.Special.Edition.1080p","ratio":2,"size":9000000000,"content_path":"/downloads/Aliens.1986"},
  {"hash":"dddd000000000000000000000000000000000000","name":"Alien.Romulus.2024.2160p","ratio":2,"size":20000000000,"content_path":"/downloads/Alien.Romulus.2024"}]`
 
+// runScans lists the item on one pass and, eight days later, removes what is due on another.
 func runScans(t *testing.T, f *fakes, withRadarr bool) *Manager {
 	t.Helper()
 	px, qs, rs := f.servers(t)
@@ -251,6 +262,8 @@ func runScans(t *testing.T, f *fakes, withRadarr bool) *Manager {
 	return m
 }
 
+// With Radarr's history naming the torrent, only that one goes (with its files); a collection
+// matching by name is untouched.
 func TestExactMatchLeavesNameMatchesAlone(t *testing.T) {
 	f := &fakes{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC), torrents: alienTorrents,
 		radarrMovie: `[{"id":7,"title":"Alien","tmdbId":348,"path":"/media/movies/Alien (1979)","sizeOnDisk":10000000000}]`,
@@ -262,6 +275,8 @@ func TestExactMatchLeavesNameMatchesAlone(t *testing.T) {
 	}
 }
 
+// Without Radarr, torrents match by name: the movie's own and the collection go, both with files
+// kept since neither is plainly the item alone; other films' torrents stay.
 func TestNameMatchKeepsFilesOfPacksAndOthers(t *testing.T) {
 	f := &fakes{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC), torrents: alienTorrents}
 	runScans(t, f, false)
@@ -276,6 +291,8 @@ func TestNameMatchKeepsFilesOfPacksAndOthers(t *testing.T) {
 	}
 }
 
+// If the *arr download history can't be read, the item is "unsure": nothing is removed, not even
+// by a name guess.
 func TestUnsureWhenHistoryFails(t *testing.T) {
 	f := &fakes{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC), torrents: alienTorrents, history: "fail",
 		radarrMovie: `[{"id":7,"title":"Alien","tmdbId":348,"path":"/media/movies/Alien (1979)","sizeOnDisk":10000000000}]`}
@@ -290,6 +307,8 @@ func TestUnsureWhenHistoryFails(t *testing.T) {
 	}
 }
 
+// remove deletes every torrent before the media, with or without files as decided, and stops
+// (leaving the media) when a torrent can't be removed or qBittorrent is missing.
 func TestRemoveOrderAndStops(t *testing.T) {
 	f := &fakes{}
 	px, qs, _ := f.servers(t)
@@ -317,6 +336,7 @@ func TestRemoveOrderAndStops(t *testing.T) {
 		t.Fatalf("calls = %s", got)
 	}
 
+	// Managed by Radarr, but Radarr no longer has it: an error, and Plex is not asked instead.
 	f.set(func(f *fakes) { f.calls = nil })
 	gone := &Item{Key: "21", Title: "Gone", Manager: "radarr", guids: []string{"tmdb://1"}, Torrents: []Torrent{}}
 	err := m.remove(ctx, Sources{Plex: p, QB: q, Radarr: arr.New("radarr", "http://127.0.0.1:1", "key")}, gone, map[string][]arr.Entry{"radarr": {{ID: 9, TMDB: 2}}})
@@ -325,6 +345,8 @@ func TestRemoveOrderAndStops(t *testing.T) {
 	}
 }
 
+// The media's manager must still have the item before any torrent goes: a movie Radarr no longer
+// has, or whose Radarr isn't connected, keeps its torrents and files.
 func TestNothingGoesWhenTheMediaCannotBeRemoved(t *testing.T) {
 	f := &fakes{}
 	px, qs, _ := f.servers(t)
@@ -349,6 +371,7 @@ func TestNothingGoesWhenTheMediaCannotBeRemoved(t *testing.T) {
 	}
 }
 
+// manyMovies is a Plex with n never-watched movies whose deletion fails, and a count of the tries.
 func manyMovies(t *testing.T, n int, now time.Time) (*httptest.Server, *int) {
 	var mu sync.Mutex
 	deletes := 0
@@ -389,6 +412,7 @@ func cleanupManager(t *testing.T, px *httptest.Server, now *time.Time) (*Manager
 	return m, store
 }
 
+// A pass tries at most maxRemovals removals, failed ones included.
 func TestFailedRemovalsCountTowardsThePassLimit(t *testing.T) {
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	px, deletes := manyMovies(t, maxRemovals+5, now)
@@ -405,6 +429,8 @@ func TestFailedRemovalsCountTowardsThePassLimit(t *testing.T) {
 	}
 }
 
+// A list that cannot be read stops the pass: nothing is removed, and nothing is saved over it, so
+// what the owner kept stays kept.
 func TestAnUnreadableListIsNeverSavedOver(t *testing.T) {
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	px, deletes := manyMovies(t, 3, now)
@@ -431,6 +457,7 @@ func TestAnUnreadableListIsNeverSavedOver(t *testing.T) {
 	}
 }
 
+// A pass told to stop removes nothing more, but saves what it listed.
 func TestAStoppedPassRemovesNothingAndSaves(t *testing.T) {
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	px, deletes := manyMovies(t, 3, now)

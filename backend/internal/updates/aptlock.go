@@ -9,18 +9,25 @@ import (
 	"time"
 )
 
+// apt refuses to run while another apt or dpkg holds its lock, in one of these ways:
+//
+//	E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1041484 (apt-get)
+//	E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?
 var (
 	aptLockPathRE   = regexp.MustCompile(`(?:Could not get lock|Unable to acquire the dpkg frontend lock) \(?(/[^\s(),]+)`)
 	aptLockHolderRE = regexp.MustCompile(`held by process (\d+)(?: \(([^)]*)\))?`)
 	dpkgInterrupted = regexp.MustCompile(`dpkg was interrupted, you must manually run`)
 )
 
+// How many polls Nightjar waits for another program to release apt's lock: 10 minutes at the
+// usual 2s. The holder is never stopped: it may be unattended-upgrades mid-kernel or an admin
+// at a prompt, and stopping any of them leaves dpkg half-done with the lock held.
 const aptWaitPolls = 300
 
 type aptLock struct {
 	path   string
 	pid    int
-	holder string
+	holder string // the holder's program name, when apt says
 }
 
 func findAptLock(out Output) (aptLock, bool) {
@@ -51,6 +58,8 @@ func isAptCommand(argv []string) bool {
 	return len(argv) > 0 && (argv[0] == "apt-get" || argv[0] == "apt")
 }
 
+// recoverApt waits out or clears what stopped an apt command (another program holding apt's
+// lock, or an interrupted install). ok reports whether running it again is worthwhile.
 func (m *Manager) recoverApt(ctx context.Context, out Output) (ok bool, err error) {
 	if l, found := findAptLock(out); found {
 		return true, m.waitAptLock(ctx, l)
@@ -62,6 +71,9 @@ func (m *Manager) recoverApt(ctx context.Context, out Output) (ok bool, err erro
 	return false, nil
 }
 
+// waitAptLock waits for the program holding apt's lock to finish. It is never signalled: the
+// holder is another program's, or Nightjar's own left running by a restart, and is better
+// finished than cut off.
 func (m *Manager) waitAptLock(ctx context.Context, l aptLock) error {
 	if l.pid == 0 {
 		l.pid = m.lockHolder(ctx, l.path)
@@ -81,6 +93,7 @@ func (m *Manager) dpkgConfigure(ctx context.Context) error {
 	return err
 }
 
+// lockHolder asks fuser which process has path open; 0 when it cannot tell.
 func (m *Manager) lockHolder(ctx context.Context, path string) int {
 	out, err := m.run(ctx, Command{Argv: []string{"fuser", path}, Root: true}, 1)
 	if err != nil {
@@ -94,6 +107,7 @@ func (m *Manager) lockHolder(ctx context.Context, path string) int {
 	return 0
 }
 
+// waitExit reports whether pid is gone within the given number of polls.
 func (m *Manager) waitExit(ctx context.Context, pid, polls int) bool {
 	for i := 0; ; i++ {
 		out, err := m.opt.Run(ctx, Command{Argv: []string{"kill", "-0", strconv.Itoa(pid)}, Root: true, Timeout: 10 * time.Second})

@@ -8,6 +8,8 @@ import (
 	"nightjar/internal/storage"
 )
 
+// A check failing while Nightjar's machine boots or shuts down is not held against it: no
+// downtime, no alert, and it is looked at again soon. Once the machine has settled it counts.
 func TestFailuresWhileSettlingAreNotCounted(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()
@@ -47,6 +49,8 @@ func TestFailuresWhileSettlingAreNotCounted(t *testing.T) {
 	}
 }
 
+// A heartbeat ping sent while Nightjar was off was lost, and a job on its machine could not run:
+// the run due then is not held against the job, but the next one is judged as usual.
 func TestHeartbeatRunDueWhileNightjarWasOffline(t *testing.T) {
 	store := storage.Open(":memory:")
 	defer store.Close()

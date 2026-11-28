@@ -5,11 +5,14 @@ import { useConfig } from '../api/ConfigContext';
 import { reducedMotion } from '../motion';
 import { useCopy } from '../clipboard';
 
+// Sign-in and first-run account creation screens.
+
 export const MIN_PASSWORD = 10;
 
 export function Password({ label, value, onChange, autoComplete, autoFocus }: { label: string; value: string; onChange: (v: string) => void; autoComplete: string; autoFocus?: boolean }) {
   const [shown, setShown] = useState(false);
   const id = useId();
+  // The show button sits outside the label so the field's accessible name stays the label.
   return (
     <div className="auth-field">
       <label htmlFor={id}>{label}</label>
@@ -23,6 +26,7 @@ export function Password({ label, value, onChange, autoComplete, autoFocus }: { 
   );
 }
 
+// Star field for the sign-in card; seeded so it looks the same on every visit.
 const STARS = (() => {
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -41,6 +45,9 @@ function NightSky() {
   );
 }
 
+/**
+ * Auth card shell. `shake` re-triggers the shake animation when it changes to a new truthy value.
+ */
 function AuthCard({
   title,
   intro,
@@ -90,8 +97,10 @@ function AuthCard({
   );
 }
 
+// sentence turns a server message into a displayable sentence.
 export const sentence = (msg: string) => msg.charAt(0).toUpperCase() + msg.slice(1).replace(/\.?$/, '.');
 
+// problemsWith describes what is wrong with a new password, client-side.
 export function problemsWith(password: string, confirm: string, username = ''): string {
   if (password.length > 0 && password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
   if (username && password.toLowerCase() === username.toLowerCase()) return 'The password cannot be the username.';
@@ -99,6 +108,7 @@ export function problemsWith(password: string, confirm: string, username = ''): 
   return '';
 }
 
+// CreateAdmin is the first-run screen that creates the admin account.
 export function CreateAdmin({ onDone }: { onDone: () => void }) {
   const config = useConfig();
   const [username, setUsername] = useState('admin');
@@ -107,6 +117,7 @@ export function CreateAdmin({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // On plain http the command is selected and the button asks for Ctrl+C.
   const commandRef = useRef<HTMLElement>(null);
   const command = `journalctl -u ${config?.account?.service || 'nightjar'} | grep setup_code | tail -1`;
   const copy = useCopy(command, commandRef);
@@ -174,6 +185,7 @@ export function SignIn({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [forgot, setForgot] = useState(false);
+  // With two-factor on, the password is followed by an authenticator code.
   const [askCode, setAskCode] = useState(false);
   const [code, setCode] = useState('');
   const [fails, setFails] = useState(0);

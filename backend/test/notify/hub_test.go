@@ -13,6 +13,7 @@ import (
 	"nightjar/internal/storage"
 )
 
+// fake is a channel that records what it is sent.
 type fake struct {
 	name  string
 	fail  bool
@@ -128,7 +129,7 @@ func TestDiscordUsesEachAreasWebhook(t *testing.T) {
 	main, disk := &fake{name: "Discord"}, &fake{name: "Discord"}
 	hub, _ := newHub(t, notify.Destination{Channel: main, ByArea: map[string]notify.Channel{"storage": disk}})
 	hub.Route("storage").SendEmbed("Disk Usage Alert", "", discord.Warning, nil, "")
-	hub.Route("resources").SendEmbed("Drive failing", "", discord.Critical, nil, "Disk")
+	hub.Route("resources").SendEmbed("Drive failing", "", discord.Critical, nil, "Disk") // a drive alert is storage too
 	hub.Route("resources").SendEmbed("CPU Usage Alert", "", discord.Warning, nil, "")
 	if len(disk.sent()) != 2 || len(main.sent()) != 1 {
 		t.Fatalf("storage alerts go to the disk webhook: disk %v, main %v", disk.sent(), main.sent())
@@ -155,6 +156,8 @@ func TestFailedDeliveryIsRetriedInPlace(t *testing.T) {
 	}
 }
 
+// Only the same alert sent again soon after is a retry: one about something else, or the same
+// title long after, is an alert of its own and keeps its own record.
 func TestALaterAlertWithTheSameTitleIsNotARetry(t *testing.T) {
 	c := &fake{name: "Discord", fail: true}
 	hub, db := newHub(t, notify.Destination{Channel: c})
@@ -175,6 +178,8 @@ func TestALaterAlertWithTheSameTitleIsNotARetry(t *testing.T) {
 	}
 }
 
+// A recovery in between makes the next identical alert a new outage, not a retry of the first
+// one's failed delivery: otherwise the second outage would only update the first's record.
 func TestASecondOutageAfterARecoveryIsItsOwnRecord(t *testing.T) {
 	c := &fake{name: "Discord", fail: true}
 	hub, db := newHub(t, notify.Destination{Channel: c})
@@ -196,6 +201,8 @@ func TestASecondOutageAfterARecoveryIsItsOwnRecord(t *testing.T) {
 	}
 }
 
+// The monitoring loop sends alerts itself; while one waits on a slow channel the hub says so, so the
+// loop's watchdog does not take a slow plugin or webhook for a hung monitor.
 func TestTheHubSaysItIsWaitingOnASlowChannel(t *testing.T) {
 	notify.WaitBeat = 20 * time.Millisecond
 	t.Cleanup(func() { notify.WaitBeat = 5 * time.Second })
@@ -376,6 +383,8 @@ func TestAQuietHoursSummaryThatFailsIsRetried(t *testing.T) {
 	}
 }
 
+// With Critical set, a critical alert's recovery goes out during quiet hours like the alert did,
+// while other recoveries are still held.
 func TestQuietHoursLetARecoveryFollowItsCriticalAlert(t *testing.T) {
 	c := &fake{name: "Discord"}
 	hub, db := newHub(t, notify.Destination{Channel: c})
@@ -404,6 +413,8 @@ func TestQuietHoursLetARecoveryFollowItsCriticalAlert(t *testing.T) {
 	}
 }
 
+// A summary to slow channels is sent to them all at once while telling the watchdog the loop is
+// busy, not stuck.
 func TestASlowSummaryKeepsTheWatchdogFed(t *testing.T) {
 	old := notify.WaitBeat
 	notify.WaitBeat = 10 * time.Millisecond

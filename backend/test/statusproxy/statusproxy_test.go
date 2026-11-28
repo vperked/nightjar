@@ -13,7 +13,7 @@ import (
 
 type fake struct {
 	calls  []string
-	refuse string
+	refuse string // a command line that fails, such as "nginx -t"
 }
 
 func (f *fake) run(_ context.Context, name string, args ...string) (string, error) {
@@ -55,6 +55,7 @@ func TestInstallWritesChecksReloadsAndGetsACertificate(t *testing.T) {
 	}
 }
 
+// A site nginx will not take is taken out again, so nginx is never left unable to start.
 func TestASiteNginxRefusesIsTakenOutAgain(t *testing.T) {
 	f := &fake{refuse: "nginx -t"}
 	o, dir := options(t, f)
@@ -70,6 +71,7 @@ func TestASiteNginxRefusesIsTakenOutAgain(t *testing.T) {
 	}
 }
 
+// A domain another site already serves, and a file Nightjar did not write, are left alone.
 func TestSomeoneElsesSiteIsLeftAlone(t *testing.T) {
 	f := &fake{}
 	o, dir := options(t, f)
@@ -92,6 +94,7 @@ func TestSomeoneElsesSiteIsLeftAlone(t *testing.T) {
 	}
 }
 
+// Without certbot, or when it cannot get a certificate, the page still works over HTTP.
 func TestNoCertificateStillLeavesHTTP(t *testing.T) {
 	f := &fake{refuse: "certbot"}
 	o, _ := options(t, f)

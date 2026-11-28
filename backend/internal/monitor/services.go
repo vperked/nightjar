@@ -16,12 +16,16 @@ import (
 	"nightjar/internal/storage"
 )
 
+// serviceChecks runs due checks in the background, so a slow target never holds up the loop,
+// and alerts on down and recovery.
 type serviceChecks struct {
 	handler
 	lastPrune float64
 	running   sync.WaitGroup
-	slots     chan struct{}
-	stop      context.Context
+	slots     chan struct{} // at most maxParallelChecks run at once
+	// stop ends with the loop and cuts short a service or container restart in progress; nil until
+	// the loop runs.
+	stop context.Context
 }
 
 const (
@@ -47,6 +51,9 @@ func (h *serviceChecks) check(s *Snapshot) {
 				r = services.Run(run.Spec)
 			}
 			<-h.slots
+			// The result goes to the check it was claimed from, under its current name. A dropped
+			// result (check paused, deleted or changed mid-run) neither alerts nor repairs, as the
+			// repair may restart a service the owner has taken over.
 			spec, change, recorded := m.Report(run, r, now)
 			if !recorded {
 				return
@@ -56,6 +63,7 @@ func (h *serviceChecks) check(s *Snapshot) {
 	}
 	if s.Now-h.lastPrune >= pruneInterval {
 		h.lastPrune = s.Now
+		// The activity log is kept a year.
 		h.ctx.Store.PruneActivity(s.Now - 365*86400)
 		if n := m.Prune(s.Now - float64(h.ctx.Cfg.HistoryRetentionDays)*86400); n > 0 {
 			h.log.Info(fmt.Sprintf("Pruned %d service check(s) older than %d days", n, h.ctx.Cfg.HistoryRetentionDays))
@@ -63,6 +71,7 @@ func (h *serviceChecks) check(s *Snapshot) {
 	}
 }
 
+// wait blocks until every running check has reported.
 func (h *serviceChecks) wait() { h.running.Wait() }
 
 func (h *serviceChecks) report(spec services.Spec, r services.Result, change string, now float64) {
@@ -71,6 +80,7 @@ func (h *serviceChecks) report(spec services.Spec, r services.Result, change str
 		h.log.Debug(fmt.Sprintf("%s: up (%s)", spec.Name, r.Detail))
 		if change == services.StatusUp {
 			h.log.Info(fmt.Sprintf("[RECOVERED] Service up: %s (%s)", spec.Name, r.Detail))
+			// The next outage alerts at once, whatever the cooldown had reached.
 			h.ctx.Gates.Clear("service:" + spec.Name)
 			var extra []discord.Field
 			if fix := h.ctx.Repairs.Recovered(spec.Name); fix != nil {
@@ -86,6 +96,7 @@ func (h *serviceChecks) report(spec services.Spec, r services.Result, change str
 	if st.Status != services.StatusDown {
 		return
 	}
+	// A down check is looked at every Interval, which may be longer than a cycle.
 	h.raiseAlertEvery("service:"+spec.Name, now, spec.Interval, fmt.Sprintf("Service down: %s (%s)", spec.Name, r.Detail), h.ctx.Webhook,
 		func() bool { return h.send(spec, "is down", r, discord.Critical, now) }, "service_down", true)
 	if h.ctx.Repairs.Due(spec, now) {
@@ -97,15 +108,19 @@ func (h *serviceChecks) report(spec services.Spec, r services.Result, change str
 	}
 }
 
+// repair runs a down check's repair, reports it, and rechecks at once.
 func (h *serviceChecks) repair(spec services.Spec, r services.Result, now float64) {
 	attempt := h.ctx.Repairs.Attempts(spec.Name)
 	h.log.Info(fmt.Sprintf("%s: down, repairing (attempt %d of %d)", spec.Name, attempt, spec.Repair.Max))
+	// Systemd and Docker restarts carry on without us when cut short. A script runs in its own
+	// scope so what it starts outlives Nightjar; stopping only stops waiting for it.
 	stop := h.stop
 	if stop == nil || spec.Repair == nil || spec.Repair.Action == "script" {
 		stop = context.Background()
 	}
 	rec := h.ctx.Repairs.Run(stop, spec, r.Detail, now, true)
 	if stop.Err() != nil {
+		// Cut short by shutdown: the attempt is kept and the next outage's restart tries again.
 		h.log.Info(fmt.Sprintf("%s: repair stopped as Nightjar stops (%s)", spec.Name, rec.Detail))
 		return
 	}
@@ -127,6 +142,7 @@ func (h *serviceChecks) repair(spec services.Spec, r services.Result, now float6
 	h.ctx.Services.RunSoon(spec.Name)
 }
 
+// why is the likely cause of a check going down, from recent alerts and readings.
 func (h *serviceChecks) why(spec services.Spec, r services.Result, now float64) *incidents.Cause {
 	if !h.ctx.Store.Available() {
 		return nil
@@ -139,6 +155,7 @@ func (h *serviceChecks) why(spec services.Spec, r services.Result, now float64) 
 func (h *serviceChecks) send(spec services.Spec, title string, r services.Result, sev discord.Severity, now float64, extra ...discord.Field) bool {
 	desc := r.Detail
 	if first, size := utf8.DecodeRuneInString(desc); size > 0 && first != utf8.RuneError {
+		// Cut on a rune boundary, not a byte.
 		desc = string(unicode.ToUpper(first)) + desc[size:]
 	}
 	var fields []discord.Field
@@ -163,4 +180,6 @@ func (h *serviceChecks) send(spec services.Spec, title string, r services.Result
 	return discord.About(h.ctx.Webhook, "check:"+spec.Name).SendEmbed(spec.Name+" "+title, desc, sev, fields, "Uptime")
 }
 
+// alertTarget is what an alert may show of a check's target. Alerts reach people who are not
+// dashboard admins, so it never carries a secret (see services.ShownTarget).
 func alertTarget(spec services.Spec) string { return services.ShownTarget(spec) }

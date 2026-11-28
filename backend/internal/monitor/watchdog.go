@@ -19,12 +19,15 @@ import (
 	"nightjar/internal/discord"
 )
 
+// FreezeMonitor flags a frozen host: a stale heartbeat, stalled metrics or slow system calls.
 type FreezeMonitor struct {
 	mu               sync.Mutex
 	Threshold        float64
 	HeartbeatTimeout float64
 	lastHeartbeat    time.Time
 	lastMetricUpdate time.Time
+	// lastMetricCall is the latest reading, changed or not; stalls are measured up to it so a slow
+	// cycle is not mistaken for stopped readings.
 	lastMetricCall   time.Time
 	lastCPU, lastMem float64
 	haveMetrics      bool
@@ -42,6 +45,7 @@ func (f *FreezeMonitor) Heartbeat() {
 	f.mu.Unlock()
 }
 
+// UpdateMetrics records this cycle's readings; any change, or an idle CPU, counts as progress.
 func (f *FreezeMonitor) UpdateMetrics(cpuPct, memPct float64, diskIO, netIO *collect.IO) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -63,6 +67,7 @@ func (f *FreezeMonitor) UpdateMetrics(cpuPct, memPct float64, diskIO, netIO *col
 	}
 }
 
+// FreezeStatus is one freeze check.
 type FreezeStatus struct {
 	Frozen         bool
 	Reasons        []string
@@ -81,6 +86,7 @@ func (f *FreezeMonitor) Check() FreezeStatus {
 		s.Reasons = append(s.Reasons, fmt.Sprintf("Heartbeat timeout (%.1fs > %.1fs)", sinceHeartbeat, f.HeartbeatTimeout))
 	}
 	if !lastUpdate.IsZero() {
+		// A loop that stops collecting is the heartbeat's to catch.
 		if stalled := lastCall.Sub(lastUpdate).Seconds(); stalled > f.Threshold {
 			s.Reasons = append(s.Reasons, fmt.Sprintf("Metrics stalled (%.1fs > %.1fs)", stalled, f.Threshold))
 		}
@@ -113,6 +119,7 @@ func firstErr(errs ...error) error {
 	return nil
 }
 
+// Watchdog alerts, and optionally restarts the systemd service, when the loop stops beating.
 type Watchdog struct {
 	Timeout         time.Duration
 	AutoRestart     bool
@@ -137,6 +144,7 @@ func (w *Watchdog) Heartbeat() {
 	w.mu.Unlock()
 }
 
+// ResetAlertState re-arms the alert once the loop is beating again.
 func (w *Watchdog) ResetAlertState() {
 	w.mu.Lock()
 	w.alertSent = false
@@ -172,6 +180,7 @@ func runningUnderSystemd() bool {
 	return false
 }
 
+// canRestart says whether systemd can restart this service.
 func canRestart() bool {
 	if _, err := exec.LookPath("systemctl"); err != nil || !runningUnderSystemd() {
 		log.Warn("[WATCHDOG] Cannot restart: not running as a systemd service")
@@ -180,6 +189,8 @@ func canRestart() bool {
 	return true
 }
 
+// restart asks systemd to restart the service and returns at once. --no-block is needed because
+// Nightjar runs in that service and a blocking restart would kill it first.
 func (w *Watchdog) restart() {
 	log.Info("[WATCHDOG] Restarting service: " + w.ServiceName)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -207,6 +218,7 @@ func (w *Watchdog) loop() {
 		}
 		log.Error(fmt.Sprintf("[WATCHDOG] CRITICAL: Monitoring loop appears to have stopped! No heartbeat for %.1fs (timeout: %.1fs)", since.Seconds(), w.Timeout.Seconds()))
 
+		// The alert goes first: the restart ends this process.
 		attempted, restarting := false, false
 		if w.AutoRestart {
 			if time.Since(w.lastRestart) >= w.RestartCooldown {

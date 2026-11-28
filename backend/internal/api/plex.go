@@ -13,11 +13,14 @@ import (
 	"nightjar/internal/plex"
 )
 
+// Plex: stopping a stream from the dashboard.
+
 const (
 	defaultStopMessage = "The server owner stopped this stream."
 	maxStopMessage     = 200
 )
 
+// plexStop ends one playback session. The message is what the player shows whoever was watching.
 func (s *Server) plexStop(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Plex == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errBody("Plex monitoring is off"))
@@ -51,6 +54,7 @@ func (s *Server) plexStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "plex": s.ctx.Plex.Snapshot(false)})
 }
 
+// plexStats sums up the last days on Plex (7 unless ?days= says otherwise, up to 90).
 func (s *Server) plexStats(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Plex == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"enabled": false})

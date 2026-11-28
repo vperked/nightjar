@@ -5,6 +5,8 @@ import (
 	"regexp"
 )
 
+// explanations map failing command output to a readable sentence; the first match wins, so specific
+// patterns come first. Entries marked pkg apply only to package managers.
 var explanations = []struct {
 	re  *regexp.Regexp
 	why string
@@ -21,12 +23,14 @@ var explanations = []struct {
 	{regexp.MustCompile(`Unmet dependencies|held broken packages|unmet dependencies`), "some packages need versions of others that apt cannot install on its own", true},
 }
 
+// packageManagerNames are the programs whose failures the pkg explanations are about.
 var packageManagerNames = map[string]bool{"apt-get": true, "apt": true, "apt-cache": true, "dpkg": true, "dnf": true, "yum": true, "pacman": true, "snap": true}
 
 func isPackageCommand(argv []string) bool {
 	return len(argv) > 0 && packageManagerNames[filepath.Base(argv[0])]
 }
 
+// explain says in words why the command argv failed; empty when the output is not recognised.
 func explain(argv []string, out Output) string {
 	text := out.Stderr + "\n" + out.Stdout
 	pkg := isPackageCommand(argv)

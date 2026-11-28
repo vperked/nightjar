@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+// Detect finds what this machine has to keep updated: OS packages, snaps, the monitor's own
+// checkout and well-known self-hosted apps. Nothing auto-updates until configured.
 func Detect(run Runner) []Spec {
 	d := detector{run: run}
 	var out []Spec
@@ -37,6 +39,8 @@ func Detect(run Runner) []Spec {
 	add(d.release("bazarr", "Bazarr", "morpheus65535/bazarr", "/opt/bazarr/VERSION", "cat /opt/bazarr/VERSION", "bazarr"))
 	add(d.seerr())
 	if qb := d.firstUnit("qbittorrent@*", "qbittorrent", "qbittorrent-nox"); qb != "" && d.dpkgHas("qbittorrent-nox") {
+		// swizzin builds qBittorrent from source and only up to 5.1; the official static build
+		// replaces the program instead: one file, any version, in seconds.
 		add(QBittorrentStatic(qb, runtime.GOARCH), true)
 	}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -66,6 +70,7 @@ func (d detector) out(argv ...string) string {
 }
 
 func (d detector) snapsInstalled() bool {
+	// Base snaps (core, snapd) alone are not worth a row.
 	for i, line := range strings.Split(d.out("snap", "list"), "\n") {
 		if f := strings.Fields(line); i > 0 && len(f) > 0 && !strings.HasPrefix(f[0], "core") && f[0] != "snapd" && f[0] != "bare" {
 			return true
@@ -74,10 +79,12 @@ func (d detector) snapsInstalled() bool {
 	return false
 }
 
+// dpkgHas reports whether a package is installed, held or not.
 func (d detector) dpkgHas(pkg string) bool {
 	return strings.HasSuffix(d.out("dpkg-query", "-W", "-f=${Status}", pkg), "ok installed")
 }
 
+// firstUnit returns the first systemd unit (or instance, for a pattern) that is installed.
 func (d detector) firstUnit(names ...string) string {
 	for _, n := range names {
 		if strings.Contains(n, "*") {
@@ -100,6 +107,7 @@ var (
 	plainWordRE = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
 )
 
+// execArgs is a unit's ExecStart command line.
 func (d detector) execArgs(unit string) []string {
 	m := argvRE.FindStringSubmatch(d.out("systemctl", "show", "-p", "ExecStart", "--value", unit))
 	if m == nil {
@@ -115,6 +123,7 @@ func (d detector) apt(id, name, pkg, unit string) (Spec, bool) {
 	return Spec{ID: id, Name: name, Kind: KindApt, Package: pkg, Unit: d.firstUnit(unit)}, true
 }
 
+// arr finds a Sonarr-style app by its service; its URL and API key come from config.xml on check.
 func (d detector) arr(app string) (Spec, bool) {
 	lower := strings.ToLower(app)
 	unit := d.firstUnit(lower, lower+"@*")
@@ -150,6 +159,7 @@ func (d detector) adguard() (Spec, bool) {
 		return Spec{}, false
 	}
 	bin := shellQuote(args[0])
+	// --update replaces the binary and restarts the service itself.
 	return Spec{ID: "adguard-home", Name: "AdGuard Home", Kind: KindRelease, Repo: "AdguardTeam/AdGuardHome",
 		VersionCommand: bin + " --version", UpdateCommand: bin + " --update", Unit: unit}, true
 }
@@ -162,6 +172,7 @@ func (d detector) autobrr() (Spec, bool) {
 	}
 	s := Spec{ID: "autobrr", Name: "autobrr", Kind: KindRelease, Repo: "autobrr/autobrr", VersionCommand: shellQuote(ctl) + " version", Unit: unit}
 	if box := swizzinBox(); box != "" {
+		// swizzin's upgrade downloads the latest release and restarts every autobrr instance.
 		s.UpdateCommand = "PATH=" + filepath.Dir(box) + ":$PATH " + shellQuote(box) + " upgrade autobrr"
 	}
 	return s, true
@@ -178,15 +189,19 @@ func (d detector) release(id, name, repo, marker, versionCommand, unit string) (
 	return s, true
 }
 
+// qbVersion asks the program itself, which is right whichever build is installed.
 const qbVersion = "/usr/bin/qbittorrent-nox --version"
 
+// QBittorrentStatic is qBittorrent run by unit, updated to the official static build for goarch.
 func QBittorrentStatic(unit, goarch string) Spec {
 	return Spec{ID: "qbittorrent", Name: "qBittorrent", Kind: KindRelease, Repo: "qbittorrent/qBittorrent", TagPrefix: "release-",
 		VersionCommand: qbVersion, UpdateCommand: qbStaticUpdate, Asset: qbStaticAsset(goarch), AssetRepo: qbStaticRepo, Unit: unit, Restart: true}
 }
 
+// qbStaticRepo publishes the official static builds of qBittorrent.
 const qbStaticRepo = "userdocs/qbittorrent-nox-static"
 
+// qbStaticAsset is the static build for this machine's architecture, or "" when there is none.
 func qbStaticAsset(goarch string) string {
 	switch goarch {
 	case "amd64":
@@ -197,6 +212,10 @@ func qbStaticAsset(goarch string) string {
 	return ""
 }
 
+// qbStaticUpdate replaces /usr/bin/qbittorrent-nox with the newest official static build. It
+// downloads the build Nightjar found, verifies the SHA-256 GitHub lists for it, checks it runs
+// (as nobody, since it is not yet trusted) and swaps it in with a rename, which works while the
+// old one runs.
 const qbStaticUpdate = `set -e
 [ -n "$ASSET_URL" ] && [ -n "$ASSET_SHA256" ] || { echo "no checked static qBittorrent build for $(uname -m)"; exit 1; }
 tmp=$(mktemp /usr/bin/.qbittorrent-nox.XXXXXX); trap 'rm -f "$tmp"' EXIT
@@ -207,6 +226,7 @@ setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/nonexistent "$tmp" 
 mv -f "$tmp" /usr/bin/qbittorrent-nox
 trap - EXIT`
 
+// qbStaticUpdateV1 is the earlier qbStaticUpdate recipe, before it verified the download.
 const qbStaticUpdateV1 = `set -e
 case "$(uname -m)" in x86_64) arch=x86_64 ;; aarch64) arch=aarch64 ;; *) echo "no static qBittorrent build for $(uname -m)"; exit 1 ;; esac
 tmp=$(mktemp /usr/bin/.qbittorrent-nox.XXXXXX); trap 'rm -f "$tmp"' EXIT
@@ -216,13 +236,19 @@ chmod 755 "$tmp"
 mv -f "$tmp" /usr/bin/qbittorrent-nox
 trap - EXIT`
 
+// seerrFetch fetches only the release tag it installs. Fetching every tag fails once upstream
+// moves one (Seerr moves its preview tags), and git reports that only without --quiet.
 const seerrFetch = `git fetch --force origin "+refs/tags/$TAG:refs/tags/$TAG"`
 
+// superseded lists recipe lines replaced by better ones; an untouched saved command made from
+// an older recipe gets the new line.
 var superseded = [][2]string{
 	{"git fetch --tags --quiet origin", seerrFetch},
 	{qbStaticUpdateV1, qbStaticUpdate},
 }
 
+// seerr is Seerr in a git checkout: an update checks out the new tag and rebuilds it with the
+// Node its service runs; the restart puts the new build live.
 func (d detector) seerr() (Spec, bool) {
 	s, ok := d.release("seerr", "Seerr", "seerr-team/seerr", "/opt/seerr/package.json", `grep -m1 '"version"' /opt/seerr/package.json`, "seerr")
 	if !ok || !isDir("/opt/seerr/.git") || !isFile("/opt/seerr/pnpm-lock.yaml") || s.Unit == "" {
@@ -232,6 +258,7 @@ func (d detector) seerr() (Spec, bool) {
 	if args := d.execArgs(s.Unit); len(args) > 0 && filepath.Base(args[0]) == "node" {
 		path = "export PATH=" + shellQuote(filepath.Dir(args[0])) + ":$PATH\n"
 	}
+	// Runs as the checkout's owner: pnpm runs the project's own install scripts.
 	s.Dir = "/opt/seerr"
 	s.UpdateCommand = "set -e\n" + path + `cd /opt/seerr
 ` + seerrFetch + `
@@ -242,6 +269,7 @@ pnpm build`
 	return s, ok
 }
 
+// self is the monitor's own checkout, rebuilt with make after pulling.
 func (d detector) self() (Spec, bool) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -259,6 +287,8 @@ func (d detector) self() (Spec, bool) {
 	return Spec{}, false
 }
 
+// buildCommand runs make with Go and npm on the PATH wherever they were installed: services
+// start with a bare PATH that rarely includes ~/sdk or ~/.nvm.
 func buildCommand() string {
 	var dirs []string
 	home, _ := os.UserHomeDir()
@@ -308,6 +338,7 @@ func homeOf(username string) string {
 func isFile(p string) bool { st, err := os.Stat(p); return err == nil && st.Mode().IsRegular() }
 func isDir(p string) bool  { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
+// shellQuote quotes a path for sh when it needs it.
 func shellQuote(s string) string {
 	if plainWordRE.MatchString(s) {
 		return s

@@ -17,6 +17,7 @@ import (
 	"nightjar/internal/storage"
 )
 
+// cookieNamed is the cookie of that name a response set, or nil.
 func cookieNamed(rec *httptest.ResponseRecorder, name string) *http.Cookie {
 	for _, c := range rec.Result().Cookies() {
 		if c.Name == name {
@@ -26,6 +27,8 @@ func cookieNamed(rec *httptest.ResponseRecorder, name string) *http.Cookie {
 	return nil
 }
 
+// A local client names its own address, so it can use a new one per guess. Wrong passwords also count
+// against the account: past the free tries its sign-ins are held back, except for a known browser.
 func TestAccountIsHeldBackWhateverTheAddress(t *testing.T) {
 	s, _ := signedIn(t)
 	right := `{"username":"jay","password":"correct horse battery"}`
@@ -73,6 +76,7 @@ func TestAccountIsHeldBackWhateverTheAddress(t *testing.T) {
 	}
 }
 
+// Guessing the setup code is held back the same way.
 func TestSetupCodeIsHeldBackWhateverTheAddress(t *testing.T) {
 	db := storage.Open(filepath.Join(t.TempDir(), "s.db"))
 	t.Cleanup(db.Close)
@@ -101,6 +105,7 @@ func TestSetupCodeIsHeldBackWhateverTheAddress(t *testing.T) {
 	}
 }
 
+// One IPv6 machine has a whole /64 to send from: its failures count against the /64.
 func TestFailuresCountPerIPv6Network(t *testing.T) {
 	s, _ := newServer(t, "secret", false)
 	try := func(remote, token string) int {
@@ -124,6 +129,8 @@ func TestFailuresCountPerIPv6Network(t *testing.T) {
 	}
 }
 
+// A dashboard bound to localhost refuses a Host naming another site with its port (DNS rebinding).
+// Addresses, localhost, configured names and proxied hosts still work.
 func TestUnknownHostIsRefusedOnALoopbackDashboard(t *testing.T) {
 	newHosted := func(listen string) *api.Server {
 		ctx := &monitor.Context{Cfg: config.Settings{DashboardURL: "https://Monitor.Example.com:8080/", StatusPageDomain: "status.example.com"},
@@ -142,21 +149,23 @@ func TestUnknownHostIsRefusedOnALoopbackDashboard(t *testing.T) {
 	for _, host := range []string{
 		"evil.example:8080", "EVIL.example.:8080",
 		"127.0.0.1:8080", "[::1]:8080", "192.168.1.20:8080", "localhost:8080", "nightjar.localhost:8080",
-		"monitor.example.com:8080",
-		"status.example.com:8080",
-		"monitor.home.arpa",
-		"monitor.home.arpa:8443",
+		"monitor.example.com:8080", // DASHBOARD_URL's
+		"status.example.com:8080",  // STATUS_PAGE_DOMAIN's
+		"monitor.home.arpa",        // through nginx's proxy_set_header Host $host
+		"monitor.home.arpa:8443",   // through a proxy on another port
 		"",
 	} {
 		if got := ask(s, host); (got == http.StatusForbidden) != refused[host] {
 			t.Errorf("Host %q: %d, refused should be %v", host, got, refused[host])
 		}
 	}
+	// Listening on the network, it is reached by name anyway.
 	if got := ask(newHosted("0.0.0.0"), "evil.example:8080"); got != http.StatusOK {
 		t.Errorf("a dashboard listening on every address refused a host name: %d", got)
 	}
 }
 
+// hours=NaN or Inf parse as numbers, but cannot be written back as JSON.
 func TestServiceHistoryRefusesNonFiniteHours(t *testing.T) {
 	s, ctx := newServer(t, "", false)
 	ctx.Services = services.NewMonitor([]services.Spec{{Name: "api", Type: "tcp", Target: "h:1", Interval: 60}}, nil)

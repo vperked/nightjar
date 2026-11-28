@@ -1,3 +1,5 @@
+/* Finder */
+
 kbd {
   display: inline-block;
   min-width: 18px;
@@ -41,6 +43,7 @@ kbd + kbd {
     padding: 0 9px;
   }
 }
+/* Above the sheets (70), which Ctrl+K can be pressed over. */
 .finder-backdrop {
   position: fixed;
   inset: 0;

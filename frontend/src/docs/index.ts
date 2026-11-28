@@ -1,8 +1,13 @@
+// The docs in reading order. Titles live here (each page's first heading must match) so the finder
+// can list them without loading every page.
+
 export interface DocEntry {
   slug: string;
   title: string;
   group: string;
+  /** One line, for the docs home. */
   summary: string;
+  /** Extra search words for the finder. */
   words: string;
 }
 

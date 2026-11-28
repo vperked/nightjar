@@ -1,3 +1,4 @@
+// Package qbittorrent talks to the qBittorrent Web API (v2) and holds the torrent cleanup policy.
 package qbittorrent
 
 import (
@@ -49,6 +50,7 @@ func union(a, b map[string]bool) map[string]bool {
 	return m
 }
 
+// Torrent is one torrent from /api/v2/torrents/info. State is lower-cased.
 type Torrent struct {
 	Hash         string  `json:"hash"`
 	Name         string  `json:"name"`
@@ -67,15 +69,19 @@ type Torrent struct {
 	SavePath     string  `json:"save_path"`
 	Downloaded   int64   `json:"downloaded"`
 	Uploaded     int64   `json:"uploaded"`
-	ContentPath  string  `json:"content_path"`
+	// ContentPath is the torrent's file, or the folder holding its files (qBittorrent 4.3.2 on).
+	ContentPath string `json:"content_path"`
 }
 
 func (t Torrent) ProgressPercent() float64 { return t.Progress * 100 }
 
+// IsDownloadStalled is a stalled download with no speed that has not finished.
 func IsDownloadStalled(t Torrent) bool {
 	return t.State == "stalleddl" && t.DLSpeed == 0 && t.Progress < 1
 }
 
+// RemoveReason returns "inactive", "ratio" or "" for the cleanup policy. Only a finished torrent is
+// inactive: removing a stopped download would lose its progress and leave partial files behind.
 func RemoveReason(t Torrent, minRatio float64) string {
 	if InactiveStates[t.State] && t.Progress >= 1 {
 		return "inactive"
@@ -86,6 +92,7 @@ func RemoveReason(t Torrent, minRatio float64) string {
 	return ""
 }
 
+// Client is a logged-in Web API session behind a circuit breaker.
 type Client struct {
 	base               string
 	username, password string
@@ -153,6 +160,7 @@ func (c *Client) login() error {
 	if err != nil {
 		return err
 	}
+	// qBittorrent answers 200 "Ok." up to 5.1 and 204 with no body from 5.2; a refusal is "Fails.".
 	if status < 200 || status > 299 || strings.TrimSpace(string(data)) == "Fails." {
 		return fmt.Errorf("login failed (HTTP %d)", status)
 	}
@@ -202,14 +210,18 @@ func (c *Client) ensureConnected() bool {
 	return true
 }
 
+// URL is the Web UI address.
 func (c *Client) URL() string { return c.base }
 
+// Version is qBittorrent's version, once connected.
 func (c *Client) Version() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.version
 }
 
+// Transfer is qBittorrent's global transfer state (/api/v2/transfer/info): speeds in bytes per
+// second, session data in bytes, limits (0 means none).
 type Transfer struct {
 	DLSpeed    int64  `json:"dl_info_speed"`
 	UPSpeed    int64  `json:"up_info_speed"`
@@ -221,6 +233,7 @@ type Transfer struct {
 	DHTNodes   int    `json:"dht_nodes"`
 }
 
+// Transfer reads the global speeds and session totals.
 func (c *Client) Transfer() (Transfer, error) {
 	var t Transfer
 	if !c.ensureConnected() {
@@ -239,8 +252,10 @@ func (c *Client) Transfer() (Transfer, error) {
 	return t, err
 }
 
+// Available logs in if needed and reports whether the API answers.
 func (c *Client) Available() bool { return c.ensureConnected() }
 
+// LastError is why the most recent connection or request failed.
 func (c *Client) LastError() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -256,6 +271,7 @@ func (c *Client) fail(err error) error {
 	return err
 }
 
+// List returns every torrent; an error tells a failed fetch apart from an empty list.
 func (c *Client) List() ([]Torrent, error) {
 	if !c.ensureConnected() {
 		return nil, errors.New(cmp.Or(c.LastError(), "not connected"))
@@ -283,11 +299,13 @@ func (c *Client) List() ([]Torrent, error) {
 	return torrents, nil
 }
 
+// Torrents is List without the error, for callers that only want what is there.
 func (c *Client) Torrents() []Torrent {
 	t, _ := c.List()
 	return t
 }
 
+// post sends a form to the first of paths the server knows (qBittorrent 5 renamed some endpoints).
 func (c *Client) post(paths []string, form url.Values) error {
 	if !c.ensureConnected() {
 		return errors.New(cmp.Or(c.LastError(), "not connected"))
@@ -323,17 +341,20 @@ func (c *Client) action(hash string, paths []string, form url.Values) bool {
 	return c.post(paths, form) == nil
 }
 
+// Recover reannounces and resumes a stalled torrent, returning the actions that succeeded.
 func (c *Client) Recover(hash string) []string {
 	var actions []string
 	if c.action(hash, []string{"/api/v2/torrents/reannounce"}, url.Values{}) {
 		actions = append(actions, "reannounce")
 	}
+	// qBittorrent 5 renamed resume to start.
 	if c.action(hash, []string{"/api/v2/torrents/start", "/api/v2/torrents/resume"}, url.Values{}) {
 		actions = append(actions, "resume")
 	}
 	return actions
 }
 
+// Delete removes a torrent, optionally with its files.
 func (c *Client) Delete(hash string, deleteFiles bool) []string {
 	if c.action(hash, []string{"/api/v2/torrents/delete"}, url.Values{"deleteFiles": {fmt.Sprint(deleteFiles)}}) {
 		if deleteFiles {
@@ -344,6 +365,7 @@ func (c *Client) Delete(hash string, deleteFiles bool) []string {
 	return nil
 }
 
+// Actions the dashboard can apply to torrents, with the endpoints that do them (newest name first).
 var actionPaths = map[string][]string{
 	"start":      {"/api/v2/torrents/start", "/api/v2/torrents/resume"},
 	"stop":       {"/api/v2/torrents/stop", "/api/v2/torrents/pause"},
@@ -352,10 +374,13 @@ var actionPaths = map[string][]string{
 	"delete":     {"/api/v2/torrents/delete"},
 }
 
+// Actions lists what Apply accepts.
 var Actions = []string{"start", "stop", "reannounce", "recheck", "delete"}
 
 var hashRE = regexp.MustCompile(`^[a-f0-9]{40}([a-f0-9]{24})?$`)
 
+// Apply runs an action on the given torrents. Hashes must be real info hashes, since qBittorrent
+// reads "all" as every torrent.
 func (c *Client) Apply(action string, hashes []string, deleteFiles bool) error {
 	paths, ok := actionPaths[action]
 	if !ok {
@@ -376,6 +401,7 @@ func (c *Client) Apply(action string, hashes []string, deleteFiles bool) error {
 	return c.post(paths, form)
 }
 
+// Add adds torrents by magnet link or URL (one per line), optionally into a category and stopped.
 func (c *Client) Add(urls []string, category string, stopped bool) error {
 	if len(urls) == 0 {
 		return errors.New("give at least one magnet link or URL")
@@ -390,12 +416,14 @@ func (c *Client) Add(urls []string, category string, stopped bool) error {
 		form.Set("category", category)
 	}
 	if stopped {
+		// qBittorrent 5 reads "stopped"; 4.x reads "paused".
 		form.Set("stopped", "true")
 		form.Set("paused", "true")
 	}
 	return c.post([]string{"/api/v2/torrents/add"}, form)
 }
 
+// Categories lists the category names, sorted.
 func (c *Client) Categories() ([]string, error) {
 	if !c.ensureConnected() {
 		return nil, errors.New(cmp.Or(c.LastError(), "not connected"))
@@ -422,6 +450,7 @@ func (c *Client) Categories() ([]string, error) {
 	return names, nil
 }
 
+// Summary counts torrents for the startup banner.
 type Summary struct {
 	Total, Downloading, Seeding int
 }

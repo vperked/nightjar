@@ -10,12 +10,15 @@ import (
 	"strings"
 )
 
+// Service is what holds a port: the program name, its executable, and the systemd service it runs
+// in (empty outside one, or in a transient scope such as a login session or container).
 type Service struct {
 	Program string `json:"program,omitempty"`
 	Exe     string `json:"exe,omitempty"`
 	Unit    string `json:"unit,omitempty"`
 }
 
+// Name is a service in a word: its systemd service, else its program.
 func (s Service) Name() string {
 	if s.Unit != "" {
 		return strings.TrimSuffix(s.Unit, ".service")
@@ -26,12 +29,15 @@ func (s Service) Name() string {
 	return filepath.Base(s.Exe)
 }
 
+// holder is a process holding a listening socket, with its parent (servers hand sockets to helpers,
+// such as Postfix's master to smtpd) and whether it holds the port on loopback only.
 type holder struct {
 	pid, ppid int
 	local     bool
 	Service
 }
 
+// listener is a socket listening on a port, from /proc/net.
 type listener struct {
 	port  uint16
 	proto string
@@ -41,6 +47,8 @@ type listener struct {
 
 func portKey(proto string, port uint16) string { return proto + "/" + strconv.Itoa(int(port)) }
 
+// listeners returns the sockets listening on a port, from /proc/net; a port open on several
+// addresses or families has one each.
 func listeners(proc string) []listener {
 	var out []listener
 	for _, t := range []struct{ file, proto, state string }{{"/net/tcp", "tcp", "0A"}, {"/net/tcp6", "tcp", "0A"}, {"/net/udp", "udp", "07"}, {"/net/udp6", "udp", "07"}} {
@@ -54,6 +62,7 @@ func listeners(proc string) []listener {
 			if len(fl) < 10 || fl[0] == "sl" || fl[3] != t.state {
 				continue
 			}
+			// UDP sockets connected to one peer are not listening.
 			if t.proto == "udp" && !strings.HasSuffix(fl[2], ":0000") {
 				continue
 			}
@@ -72,11 +81,13 @@ func listeners(proc string) []listener {
 	return out
 }
 
+// Listening are the ports something listens on, from /proc/net, with the service holding each.
 func Listening(proc string) []Port {
 	ports, _ := scan(proc)
 	return ports
 }
 
+// scan reads the ports something listens on, and every process holding each, by "tcp/22".
 func scan(proc string) ([]Port, map[string][]holder) {
 	ls := listeners(proc)
 	inodes := map[string]bool{}
@@ -90,6 +101,7 @@ func scan(proc string) ([]Port, map[string][]holder) {
 	for _, l := range ls {
 		key := portKey(l.proto, l.port)
 		for _, h := range byInode[l.inode] {
+			// A process is local to the port only if every socket it holds there is on loopback.
 			if i := slices.IndexFunc(holders[key], func(o holder) bool { return o.pid == h.pid }); i >= 0 {
 				holders[key][i].local = holders[key][i].local && l.local
 			} else {
@@ -98,6 +110,7 @@ func scan(proc string) ([]Port, map[string][]holder) {
 			}
 		}
 		if i, ok := seen[key]; ok {
+			// Open on another address too: local only if local everywhere.
 			out[i].Local = out[i].Local && l.local
 			continue
 		}
@@ -106,6 +119,8 @@ func scan(proc string) ([]Port, map[string][]holder) {
 	}
 	for i := range out {
 		if hs := holders[portKey(out[i].Proto, out[i].Port)]; len(hs) > 0 {
+			// The service itself: not systemd holding the socket for it, nor a helper it handed it
+			// to.
 			h := hs[0]
 			if roots := roots(hs); len(roots) > 0 {
 				h = roots[0]
@@ -125,6 +140,7 @@ func scan(proc string) ([]Port, map[string][]holder) {
 	return out, holders
 }
 
+// isLoopback reads a /proc/net address in hex: 127.x.x.x, or ::1.
 func isLoopback(hexAddr string) bool {
 	b, err := hex.DecodeString(hexAddr)
 	if err != nil {
@@ -132,13 +148,14 @@ func isLoopback(hexAddr string) bool {
 	}
 	switch len(b) {
 	case 4:
-		return b[3] == 127
+		return b[3] == 127 // little-endian
 	case 16:
 		return hexAddr == "00000000000000000000000001000000"
 	}
 	return false
 }
 
+// socketHolders maps the given socket inodes to the processes holding each, in PID order.
 func socketHolders(proc string, inodes map[string]bool) map[string][]holder {
 	out := map[string][]holder{}
 	if len(inodes) == 0 {
@@ -176,9 +193,12 @@ func socketHolders(proc string, inodes map[string]bool) map[string][]holder {
 	return out
 }
 
+// roots are the processes holding a port that are not systemd (PID 1), not gone (an exiting process
+// has no executable), and not started by another holder: the service, not its helpers.
 func roots(hs []holder) []holder {
 	pids := map[int]bool{}
 	for _, h := range hs {
+		// systemd starting a service does not make the service one of its helpers.
 		if h.pid != 1 {
 			pids[h.pid] = true
 		}
@@ -192,6 +212,7 @@ func roots(hs []holder) []holder {
 	return out
 }
 
+// readPPid reads a process's parent from its /proc/<pid>/status; 0 when it cannot be read.
 func readPPid(dir string) int {
 	b, err := os.ReadFile(filepath.Join(dir, "status"))
 	if err != nil {
@@ -206,10 +227,12 @@ func readPPid(dir string) int {
 	return 0
 }
 
+// readService reads a process's name, executable and systemd service from its /proc directory.
 func readService(dir string) Service {
 	b, _ := os.ReadFile(filepath.Join(dir, "comm"))
 	s := Service{Program: strings.TrimSpace(string(b))}
 	if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
+		// A program replaced on disk by an upgrade is still the same program.
 		s.Exe = strings.TrimSuffix(exe, " (deleted)")
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "cgroup")); err == nil {
@@ -218,6 +241,9 @@ func readService(dir string) Service {
 	return s
 }
 
+// unitOf returns the systemd service from a /proc/<pid>/cgroup path: the innermost ".service"
+// ("0::/system.slice/nginx.service" is nginx.service). Scopes are ignored since each login session
+// or container is new.
 func unitOf(cgroup string) string {
 	path := ""
 	for line := range strings.Lines(cgroup) {

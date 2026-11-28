@@ -1,3 +1,6 @@
+// Command nightjar-agent runs on a server that the dashboard watches from another machine. Install
+// it with `sudo nightjar-agent install -token <token>`, using the token from Add server in the
+// dashboard.
 package main
 
 import (
@@ -54,6 +57,8 @@ func main() {
 	var err error
 	switch cmd {
 	case "install":
+		// An explicit -tls=true, not the default: enabling HTTPS on an agent serving plain HTTP
+		// needs a new token, since the old one crossed the network in the clear.
 		askedTLS := false
 		fs.Visit(func(f *flag.Flag) { askedTLS = askedTLS || (f.Name == "tls" && *useTLS) })
 		err = agent.Install(*listen, *token, !*useTLS, agent.Options{Firewall: *firewall, Smart: *smartTools, AskedTLS: askedTLS}, os.Stdout)

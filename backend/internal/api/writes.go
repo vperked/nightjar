@@ -9,14 +9,20 @@ import (
 
 const maxBody = 64 << 10
 
+// writable guards changes: a signed-in admin (via auth; a viewer is turned away), then
+// fromDashboard.
 func (s *Server) writable(next http.HandlerFunc) http.Handler {
 	return s.writableUpTo(maxBody, next)
 }
 
+// writableUpTo is writable for a change whose body may be larger than most.
 func (s *Server) writableUpTo(limit int64, next http.HandlerFunc) http.Handler {
 	return s.auth(adminOnly(s.fromDashboardUpTo(limit, s.logged(next))))
 }
 
+// fromDashboard accepts only a JSON body and, when the browser names one, a same-origin Origin. A
+// cross-site form cannot send JSON, and a cross-site fetch cannot pass the Origin check, so another
+// site cannot make changes, or sign anyone in or out, through a visitor's browser.
 func (s *Server) fromDashboard(next http.HandlerFunc) http.HandlerFunc {
 	return s.fromDashboardUpTo(maxBody, next)
 }
@@ -35,6 +41,9 @@ func (s *Server) fromDashboardUpTo(limit int64, next http.HandlerFunc) http.Hand
 	}
 }
 
+// sameOrigin rejects requests whose Origin is another site. The request Host, X-Forwarded-Host from
+// a local proxy, and DASHBOARD_URL all count as the dashboard's origin. DNS rebinding is handled
+// earlier, by knownHost.
 func (s *Server) sameOrigin(w http.ResponseWriter, r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -54,6 +63,9 @@ func (s *Server) sameOrigin(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 	}
+	// The browser's own word: it sets Sec-Fetch-Site, which no page can set or change, and says
+	// same-origin only for a request from a page of the address it is sending to. Behind a proxy
+	// that passes on neither the Host nor X-Forwarded-Host, that is the one sign the page is ours.
 	if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
 		return true
 	}
@@ -65,6 +77,7 @@ func (s *Server) sameOrigin(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// behindProxy reports whether the request came through a reverse proxy on this machine.
 func behindProxy(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

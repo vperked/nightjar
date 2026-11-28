@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// lchtimes backdates a path without following it when it is a symlink.
 func lchtimes(t *testing.T, path string, when time.Time) {
 	t.Helper()
 	ts := []unix.Timespec{unix.NsecToTimespec(when.UnixNano()), unix.NsecToTimespec(when.UnixNano())}
@@ -30,6 +31,7 @@ func writeFile(t *testing.T, path string, data []byte) {
 	}
 }
 
+// Stacked rotation suffixes all come off, but a name that is only a suffix is kept.
 func TestRotatedBaseStripsStackedSuffixes(t *testing.T) {
 	cases := map[string]string{
 		"kern.log.2.gz":          "kern.log",
@@ -41,7 +43,7 @@ func TestRotatedBaseStripsStackedSuffixes(t *testing.T) {
 		"nginx/access.log.14.xz": "nginx/access.log",
 		"wtmp.1":                 "wtmp",
 		"syslog":                 "syslog",
-		".gz":                    ".gz",
+		".gz":                    ".gz", // stripping would leave "", so the name is kept
 		"1":                      "1",
 	}
 	for in, want := range cases {
@@ -51,6 +53,8 @@ func TestRotatedBaseStripsStackedSuffixes(t *testing.T) {
 	}
 }
 
+// Rotated-log matching decides what is deleted under /var/log: libraries, kernel modules, database
+// binlogs and Samba's live per-client logs must never match.
 func TestRotatedLogClassification(t *testing.T) {
 	cases := []struct {
 		name string
@@ -60,19 +64,19 @@ func TestRotatedLogClassification(t *testing.T) {
 		{"kern.log.2.gz", true},
 		{"daemon.log.old", true},
 		{"syslog-20240115", true},
-		{"auth.log-20240115.gz", true},
+		{"auth.log-20240115.gz", true}, // rotated, though protected (checked separately)
 		{"dmesg.0", true},
 		{"mail.err.1", true},
 		{"nginx-access.log.10.bz2", true},
 		{"log.smbd.old", true},
-		{"log.192.168.1.10.old", true},
+		{"log.192.168.1.10.old", true}, // a Samba client log that was rotated
 		{"syslog", false},
 		{"kern.log", false},
-		{"log.192.168.1.10", false},
+		{"log.192.168.1.10", false}, // Samba's live per-client log: .10 is an octet, not a rotation
 		{"10.0.0.1", false},
 		{"libc.so.6", false},
 		{"libssl.so.3", false},
-		{"liblog.so.1", false},
+		{"liblog.so.1", false}, // has "log" in it, but is a library
 		{"ext4.ko.zst", false},
 		{"mysql-bin.000123", false},
 		{"mariadb-relay-bin.000002", false},
@@ -99,6 +103,8 @@ func TestRotatedLogClassification(t *testing.T) {
 	}
 }
 
+// Security and audit logs, live or rotated or under an audit directory, are never emptied or
+// deleted.
 func TestProtectedLogsLiveOrRotated(t *testing.T) {
 	protected := []string{
 		"/var/log/auth.log", "/var/log/auth.log.1", "/var/log/auth.log.2.gz", "/var/log/auth.log-20240115.gz",
@@ -117,6 +123,7 @@ func TestProtectedLogsLiveOrRotated(t *testing.T) {
 	}
 }
 
+// The allowlist check must be by path component: /tmpfoo is not inside /tmp.
 func TestWithinBaseIsByComponent(t *testing.T) {
 	bases := []string{"/tmp", "/var/tmp"}
 	for p, want := range map[string]bool{
@@ -137,8 +144,10 @@ func TestWithinBaseIsByComponent(t *testing.T) {
 	}
 }
 
+// ResolveDirs refuses symlinks (even into the allowlist) and paths outside the allowed bases.
 func TestResolveDirsRefusesSymlinksAndOutsiders(t *testing.T) {
 	base := t.TempDir()
+	// t.TempDir may sit under a symlinked path (macOS /var), so resolve it.
 	base, _ = filepath.EvalSymlinks(base)
 	outside, _ := filepath.EvalSymlinks(t.TempDir())
 	realDir := filepath.Join(base, "cache")
@@ -153,6 +162,7 @@ func TestResolveDirsRefusesSymlinksAndOutsiders(t *testing.T) {
 	if len(got) != 1 || got[0] != realDir {
 		t.Fatalf("ResolveDirs = %v, want only %s", got, realDir)
 	}
+	// With unsafe paths allowed the allowlist is lifted, but symlinks are still refused.
 	c.Opts.AllowUnsafePaths = true
 	got = c.ResolveDirs([]string{link, outside}, []string{base})
 	if len(got) != 1 || got[0] != outside {
@@ -160,6 +170,8 @@ func TestResolveDirsRefusesSymlinksAndOutsiders(t *testing.T) {
 	}
 }
 
+// removeLog and openRegular go through os.Root: a symlink to a directory outside the log dir, or in
+// a log's place, must not be followed.
 func TestRemoveLogDoesNotFollowSymlinks(t *testing.T) {
 	logDir, outside := t.TempDir(), t.TempDir()
 	victim := filepath.Join(outside, "victim.log.1")
@@ -173,6 +185,7 @@ func TestRemoveLogDoesNotFollowSymlinks(t *testing.T) {
 
 	m := &LogMonitor{LogDir: logDir, ThresholdBytes: 1}
 
+	// rootFor: inside the log dir, the root is the log dir and the name is relative.
 	r, name, err := m.rootFor(realLog)
 	if err != nil {
 		t.Fatal(err)
@@ -181,6 +194,7 @@ func TestRemoveLogDoesNotFollowSymlinks(t *testing.T) {
 	if name != filepath.Join("nested", "kern.log.1") {
 		t.Errorf("rootFor relative name = %q", name)
 	}
+	// The log dir itself, or a path escaping it, falls back to the file's own directory.
 	if r, name, err := m.rootFor(filepath.Join(logDir, "..", filepath.Base(outside), "victim.log.1")); err == nil {
 		r.Close()
 		if name != "victim.log.1" {
@@ -222,6 +236,8 @@ func TestRemoveLogDoesNotFollowSymlinks(t *testing.T) {
 	}
 }
 
+// cleanRegular keeps the newest ThresholdBytes in place (same inode) and empties a forced log, but
+// only trims a protected one.
 func TestCleanRegularTrimsAndProtects(t *testing.T) {
 	dir := t.TempDir()
 	m := &LogMonitor{LogDir: dir, ThresholdBytes: 1000}
@@ -269,6 +285,7 @@ func TestCleanRegularTrimsAndProtects(t *testing.T) {
 		t.Error("a log under the threshold was changed")
 	}
 
+	// A rotated protected archive is kept whole by Clean even when forced.
 	arch := filepath.Join(dir, "auth.log.2.gz")
 	writeFile(t, arch, data)
 	old := time.Now().Add(-400 * 24 * time.Hour)
@@ -281,12 +298,13 @@ func TestCleanRegularTrimsAndProtects(t *testing.T) {
 	}
 }
 
+// RotatedLogs lists only regular, rotated, unprotected files, skipping journal, private and audit.
 func TestRotatedLogsListing(t *testing.T) {
 	dir := t.TempDir()
 	outside := t.TempDir()
 	writeFile(t, filepath.Join(outside, "evil.log.1"), []byte("x"))
 	for _, name := range []string{
-		"syslog.1", "kern.log.2.gz", "nginx/access.log.3.gz",
+		"syslog.1", "kern.log.2.gz", "nginx/access.log.3.gz", // listed
 		"syslog", "auth.log.1", "btmp.1", "audit/audit.log.1", "journal/x/system.log.1", "private/foo.log.1",
 		"mysql/mysql-bin.000001", "samba/log.192.168.1.10", "libfoo.so.1",
 	} {
@@ -307,6 +325,8 @@ func TestRotatedLogsListing(t *testing.T) {
 	}
 }
 
+// CleanTree removes stale files, symlinks (never their targets) and empty directories, sparing
+// protected, fresh and special files.
 func TestCleanTreeNeverFollowsLinks(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	target := filepath.Join(outside, "important")
@@ -359,6 +379,8 @@ func TestCleanTreeNeverFollowsLinks(t *testing.T) {
 	}
 }
 
+// mountinfo parsing decides which filesystem cleanup may touch: escapes, optional fields, longest
+// mount point, /dev-backed sources only.
 func TestMountinfoParsingAndContainment(t *testing.T) {
 	const mountinfo = `22 1 0:21 / / rw,relatime shared:1 - btrfs /dev/sda2 rw,subvol=/@
 23 22 0:22 /@var /var rw,relatime shared:2 - btrfs /dev/sda2 rw,subvol=/@var
@@ -381,7 +403,7 @@ bad line
 	for path, want := range map[string]string{
 		"/":                        "/",
 		"/var/log":                 "/var",
-		"/variable":                "/",
+		"/variable":                "/", // not under /var
 		"/var/lib/docker/overlay2": "/var/lib/docker",
 		"/mnt/my disk/films":       "/mnt/my disk",
 		"/tmp/x":                   "/tmp",
@@ -391,6 +413,7 @@ bad line
 			t.Errorf("containingMount(%q) = %q, want %q", path, m.point, want)
 		}
 	}
+	// Two mounts on /tmp: the last one mounted is what a path there is on.
 	if m, _ := containingMount(mounts, "/tmp/x"); m.source != "/dev/sdd1" {
 		t.Errorf("stacked /tmp resolved to %q, want the later /dev/sdd1", m.source)
 	}
@@ -398,10 +421,10 @@ bad line
 		a, b string
 		want bool
 	}{
-		{"/var/log", "/", true},
-		{"/var/lib/docker", "/var", false},
+		{"/var/log", "/", true},            // two btrfs subvolumes of one pool
+		{"/var/lib/docker", "/var", false}, // a different disk
 		{"/mnt/my disk", "/", false},
-		{"/srv/nas", "/srv/nas2", false},
+		{"/srv/nas", "/srv/nas2", false}, // network shares never match
 		{"/home", "/", true},
 	}
 	for _, c := range cases {
@@ -416,6 +439,8 @@ bad line
 	}
 }
 
+// sameFilesystem: a directory and one inside it are on one filesystem; a missing path is on none.
+// deviceOf of a FileInfo without a Stat_t is 0, not a panic.
 func TestSameFilesystemAndDeviceOf(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "sub")
@@ -438,6 +463,8 @@ func TestSameFilesystemAndDeviceOf(t *testing.T) {
 	}
 }
 
+// dirSize counts a hardlinked file once, does not follow symlinks, and skips another filesystem's
+// mount point given the mount table.
 func TestDirSizeHardlinksSymlinksAndMounts(t *testing.T) {
 	dir, outside := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(outside, "huge"), make([]byte, 1<<20))
@@ -453,6 +480,7 @@ func TestDirSizeHardlinksSymlinksAndMounts(t *testing.T) {
 	if partial {
 		t.Error("a complete walk reported partial")
 	}
+	// 1000 + 500 + 4000, plus the symlink's own (tiny) size: never the 1 MiB behind it.
 	if size < 5500 || size > 5500+4096 {
 		t.Errorf("dirSize = %d, want ~5500", size)
 	}
@@ -468,6 +496,7 @@ type fakeInfo struct{ os.FileInfo }
 
 func (fakeInfo) Sys() any { return nil }
 
+// A lock apt or dpkg holds (an fcntl record lock) is seen; a free or missing lock file is not.
 func TestLockHeldSeesDpkgStyleLocks(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "lock-frontend")
@@ -494,6 +523,7 @@ func TestLockHeldSeesDpkgStyleLocks(t *testing.T) {
 	}
 }
 
+// While the package manager works, its downloaded packages stay, in routine and emergency cleanup.
 func TestPackageCachesWaitForThePackageManager(t *testing.T) {
 	cache := filepath.Join(t.TempDir(), "apt", "archives")
 	deb := filepath.Join(cache, "thing_1.0_amd64.deb")

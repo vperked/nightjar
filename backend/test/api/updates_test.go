@@ -16,6 +16,7 @@ import (
 	"nightjar/internal/updates"
 )
 
+// updatesServer is an API whose update manager runs no real commands.
 func updatesServer(t *testing.T, token string) http.Handler {
 	store := storage.Open(":memory:")
 	t.Cleanup(store.Close)

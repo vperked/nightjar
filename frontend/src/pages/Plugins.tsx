@@ -10,6 +10,9 @@ import { useToast } from '../components/Toasts';
 import { formatAgo } from '../format';
 import { useNow } from '../hooks/useNow';
 
+// Plugins: the owner's checks, overview cards and alert channels, each a folder in the plugins
+// folder. A discovered plugin starts off until turned on.
+
 const PROVIDES: Record<PluginProvides, string> = { check: 'Check', card: 'Overview card', notify: 'Alert channel' };
 
 function Field({ s, value, secretSet, onChange, onClear }: { s: PluginSetting; value: string; secretSet: boolean; onChange: (v: string) => void; onClear: () => void }) {
@@ -84,6 +87,7 @@ function PluginItem({ p, onChanged }: { p: Plugin; onChanged: (p: Plugin) => voi
   const [tried, setTried] = useState<Tried>();
   const [wantOn, setWantOn] = useState<boolean>();
   const settings = p.settings ?? [];
+  // Only values that differ from the saved ones are changes; a typed secret always is.
   const changed = Object.fromEntries(
     Object.entries(values).filter(([k, v]) => {
       const s = settings.find((x) => x.key === k);
@@ -93,9 +97,13 @@ function PluginItem({ p, onChanged }: { p: Plugin; onChanged: (p: Plugin) => voi
   const dirty = Object.keys(changed).length > 0 || clear.length > 0;
   const valueOf = (s: PluginSetting) => values[s.key] ?? (s.type === 'secret' ? '' : (p.values[s.key] ?? ''));
 
+  // save sends the typed settings (Save) or only the on/off state (the switch), so flipping it
+  // doesn't
+  // also save half-typed fields.
   const save = async (enabled?: boolean) => {
     const toggling = enabled !== undefined;
     setBusy(toggling ? 'toggle' : 'save');
+    // The switch moves at once and reverts if the change is refused.
     if (toggling) setWantOn(enabled);
     try {
       const { plugin } = await api.configurePlugin(p.id, toggling ? { enabled } : { settings: Object.keys(changed).length ? changed : undefined, clear: clear.length ? clear : undefined });
@@ -269,6 +277,7 @@ export function PluginsPage() {
   useEffect(() => {
     api.plugins().then(setData, (e: Error) => setError(e.message));
   }, []);
+  // Look again also retries a failed first read, so the page isn't stuck on its error.
   const rescan = async () => {
     setScanning(true);
     try {
@@ -277,6 +286,7 @@ export function PluginsPage() {
       setData(next);
       setError('');
       const found = added > 0 ? `Found ${added} new.` : `${next.plugins.length} plugins.`;
+      // A plugin that delivers alerts gets its channel when Nightjar starts.
       notify({ tone: 'ok', title: 'Looked in the plugins folder', body: next.restarting ? `${found} Restarting to set up its alert channel; the page reconnects by itself.` : found });
       if (next.restarting) await waitForRestart();
     } catch (err) {

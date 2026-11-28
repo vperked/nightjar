@@ -12,6 +12,8 @@ import (
 	"nightjar/internal/plugins"
 )
 
+// Plugins: the owner's own checks, cards and alert channels, found in the plugins folder.
+
 func (s *Server) needPlugins(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.ctx.Plugins == nil {
@@ -26,6 +28,9 @@ func (s *Server) listPlugins(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"dir": s.ctx.Plugins.Dir(), "plugins": s.ctx.Plugins.List()})
 }
 
+// rescanPlugins looks in the plugins folder again, for plugins added or changed since the start.
+// When the plugins that deliver alerts changed, Nightjar restarts to set up their channels, and the
+// answer says so with "restarting".
 func (s *Server) rescanPlugins(w http.ResponseWriter, r *http.Request) {
 	before := notifyPlugins(s.ctx.Plugins.List())
 	if err := s.ctx.Plugins.Scan(); err != nil {
@@ -37,6 +42,7 @@ func (s *Server) rescanPlugins(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"dir": s.ctx.Plugins.Dir(), "plugins": list, "restarting": restarting})
 }
 
+// notifyPlugins names the plugins that deliver alerts, by id and name, to tell when they change.
 func notifyPlugins(list []plugins.View) string {
 	var out []string
 	for _, v := range list {
@@ -72,6 +78,7 @@ func (s *Server) configurePlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNotFound, errBody(plugins.ErrUnknown.Error()))
 }
 
+// tryPlugin runs a plugin's check or card once, so the owner can see what it says.
 func (s *Server) tryPlugin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Mode     string `json:"mode"`

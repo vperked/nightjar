@@ -1,3 +1,7 @@
+/* Notifications: the header's bell, the notification center, the routing rules and mute buttons. */
+
+/* Severity marks */
+
 .sev-icon {
   --sev: var(--series-1);
   flex: none;
@@ -23,6 +27,8 @@
 .sev-icon.ok {
   --sev: var(--good);
 }
+
+/* Bell */
 
 .bell {
   position: relative;
@@ -103,6 +109,7 @@
   transform-origin: top right;
   animation: bell-open 0.14s ease-out;
 }
+/* A quick fade with a hair of scale: no slide, no bounce. */
 @keyframes bell-open {
   from {
     opacity: 0;
@@ -186,6 +193,7 @@
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   outline: none;
 }
+/* Unread: a dot in the gutter, beside the icon. */
 .bell-item.unread::before {
   content: '';
   position: absolute;
@@ -288,6 +296,7 @@
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
+/* Phones: the panel spans the screen under the header. */
 @media (max-width: 760px) {
   .bell-panel {
     position: fixed;
@@ -297,6 +306,8 @@
     width: auto;
   }
 }
+
+/* Inbox */
 
 .quiet-banner {
   display: flex;
@@ -541,6 +552,8 @@
   }
 }
 
+/* Rules */
+
 .rules-help {
   margin: 0 0 12px;
 }
@@ -594,6 +607,7 @@
   font-size: 13.5px;
   color: var(--ink-2);
 }
+/* Narrow screens: each area becomes a block, channels beside their names. */
 @media (max-width: 860px) {
   .rules-headrow {
     display: none;
@@ -626,6 +640,7 @@
   gap: 12px 20px;
   margin-top: 12px;
 }
+/* Whose clock the quiet hours are on, under the fields. */
 .quiet-form + .server-time {
   display: block;
   margin-top: 10px;
@@ -675,6 +690,8 @@
   width: min(100%, 240px);
 }
 
+/* Mute buttons */
+
 .mute {
   position: relative;
   display: inline-flex;
@@ -720,6 +737,7 @@
   width: 13px;
   height: 13px;
 }
+/* Fixed, in a portal and placed by MuteButton, so a list that clips overflow cannot cut it off. */
 .mute-menu {
   position: fixed;
   z-index: 45;

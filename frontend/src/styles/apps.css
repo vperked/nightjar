@@ -1,3 +1,5 @@
+/* The app store: the torrent stack strip, app cards and the install sheet. */
+
 .app-tile {
   flex: none;
   display: grid;
@@ -11,6 +13,7 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.16),
     0 2px 6px color-mix(in srgb, var(--app) 30%, transparent);
 }
+/* Logo tile is light in both themes so dark marks (Lidarr, Jackett) stay readable. */
 .app-tile.has-logo {
   background: linear-gradient(160deg, #fff, color-mix(in srgb, var(--app) 14%, #fff));
   box-shadow:
@@ -23,6 +26,8 @@
   object-fit: contain;
   user-select: none;
 }
+
+/* Torrent stack */
 
 .stack {
   margin-top: 18px;
@@ -50,6 +55,7 @@
 .stack-flow li {
   position: relative;
 }
+/* Arrows between the steps. */
 .stack-flow li + li::before {
   content: '';
   position: absolute;
@@ -128,6 +134,8 @@
     display: none;
   }
 }
+
+/* Filters and cards */
 
 .store-filters {
   display: flex;
@@ -242,6 +250,8 @@
   background: var(--crit-mark);
 }
 
+/* Install sheet */
+
 .install-banner {
   display: flex;
   align-items: center;
@@ -264,6 +274,8 @@
   color: var(--series-1);
   font-weight: 500;
 }
+/* Side panel: the page dims behind it (black in both themes) and the panel floats with a gap at the
+   edges. */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
@@ -292,6 +304,7 @@
   scrollbar-width: thin;
   animation: sheet-in 0.18s var(--ease-out);
 }
+/* A fade and a hair of scale: no slide. */
 @keyframes sheet-in {
   from {
     transform: scale(0.985);
@@ -428,6 +441,9 @@
   flex: none;
 }
 
+/* Filters, groups and facts */
+
+/* Each category chip carries its app count. */
 .chip {
   display: inline-flex;
   align-items: center;
@@ -441,12 +457,14 @@
   color: inherit;
   opacity: 0.65;
 }
+/* Installed or not, and the search, share the row's end. */
 .store-filters-end {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
+/* Grid in two groups: on this machine, then available. */
 .app-group + .app-group {
   margin-top: 26px;
 }
@@ -465,6 +483,7 @@
 .app-group-head .num {
   color: var(--ink-3);
 }
+/* A card that opens its sheet says so under the pointer. */
 .app-card.opens {
   cursor: pointer;
 }
@@ -480,6 +499,7 @@
 .store-empty .note {
   margin: 0;
 }
+/* What an install does, or what is installed, as label and value rows. */
 .app-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -510,6 +530,7 @@
   .store-filters-end .seg {
     flex: 1 1 100%;
   }
+  /* Phone: chips scroll sideways in one row. */
   .store-filters .chips {
     flex-wrap: nowrap;
     overflow-x: auto;

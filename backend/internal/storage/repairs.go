@@ -2,6 +2,8 @@ package storage
 
 import "database/sql"
 
+// Repair is one attempt Nightjar made to bring a down check back: what it ran and how it went.
+// Fixed is set once the check came back up after it.
 type Repair struct {
 	ID      int64   `json:"id"`
 	TS      float64 `json:"ts"`
@@ -14,6 +16,7 @@ type Repair struct {
 	Fixed   bool    `json:"fixed"`
 }
 
+// AddRepair stores an attempt and returns its ID (0 when the store is unavailable).
 func (s *Store) AddRepair(r Repair) int64 {
 	db, unlock := s.lock()
 	defer unlock()
@@ -30,6 +33,7 @@ func (s *Store) AddRepair(r Repair) int64 {
 	return id
 }
 
+// MarkRepairFixed records that the check came back after the attempt.
 func (s *Store) MarkRepairFixed(id int64) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("UPDATE repairs SET fixed = 1 WHERE id = ?", id)
@@ -39,6 +43,7 @@ func (s *Store) MarkRepairFixed(id int64) {
 	}
 }
 
+// Repairs returns the newest attempts, for one check or (with an empty name) all of them.
 func (s *Store) Repairs(service string, limit int) []Repair {
 	db, unlock := s.lock()
 	defer unlock()
@@ -62,6 +67,7 @@ func (s *Store) Repairs(service string, limit int) []Repair {
 	return out
 }
 
+// RenameRepairs keeps a check's attempts with it when it is renamed.
 func (s *Store) RenameRepairs(oldName, newName string) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("UPDATE repairs SET service = ? WHERE service = ?", newName, oldName)
@@ -71,6 +77,7 @@ func (s *Store) RenameRepairs(oldName, newName string) {
 	}
 }
 
+// PruneRepairs drops attempts older than the cutoff.
 func (s *Store) PruneRepairs(olderThan float64) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("DELETE FROM repairs WHERE ts < ?", olderThan)

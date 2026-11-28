@@ -1,6 +1,8 @@
 import type { Notification } from '../api/types';
 import { plural } from '../format';
 
+// Shared wording and links for the bell, the notification center and the mute buttons.
+
 export const MUTE_FOR = [
   { minutes: 60, label: '1 hour' },
   { minutes: 240, label: '4 hours' },
@@ -9,6 +11,7 @@ export const MUTE_FOR = [
 
 export const muteSpan = (minutes: number) => MUTE_FOR.find((m) => m.minutes === minutes)?.label ?? (minutes % 60 ? plural(minutes, 'minute') : plural(minutes / 60, 'hour'));
 
+// timeLeft formats the remainder of a mute: "47m left", "3h left".
 export function timeLeft(until: number, now = Date.now() / 1000): string {
   const minutes = Math.max(1, Math.ceil((until - now) / 60));
   if (minutes < 60) return `${minutes}m left`;
@@ -37,8 +40,10 @@ export const AREA_SHORT: Record<string, string> = {
   media: 'Plex',
 };
 
+// subjectLabel is a subject's name on a mute button: "check:Plex" is "Plex".
 export const subjectLabel = (subject: string) => subject.slice(subject.indexOf(':') + 1).replace(/\.service$/, '');
 
+// linkFor is the dashboard page a notification is about.
 export function linkFor(n: Pick<Notification, 'area' | 'subject'>): string {
   const [kind, name] = n.subject ? [n.subject.slice(0, n.subject.indexOf(':')), n.subject.slice(n.subject.indexOf(':') + 1)] : ['', ''];
   if (kind === 'check') return `/services/${encodeURIComponent(name)}`;
@@ -59,12 +64,14 @@ export function linkFor(n: Pick<Notification, 'area' | 'subject'>): string {
   return '/';
 }
 
+// plain strips the Discord markdown alerts are written in.
 export const plain = (s: string) =>
   s
     .replace(/```/g, '')
     .replace(/\*\*(.+?)\*\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1');
 
+// delivery says where a notification went.
 export function delivery(n: Notification): string {
   const to = n.channels.join(', ');
   switch (n.status) {

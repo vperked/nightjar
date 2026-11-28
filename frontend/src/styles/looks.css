@@ -1,3 +1,8 @@
+/* Other looks (Settings → Appearance): line and bar meters, rounded cards, compact density.
+   Selectors carry the root attribute so they win over the base rules. */
+
+/* Charts and meters as lines */
+
 :root[data-charts='lines'] .chart .grid-line {
   stroke: var(--rule);
   stroke-dasharray: 2 4;
@@ -56,6 +61,8 @@
   background: var(--series-1);
 }
 
+/* Cards: rounded, raised panels in sans */
+
 :root[data-style='cards'] {
   --radius: 12px;
   --radius-sm: 8px;
@@ -100,6 +107,7 @@
 :root[data-style='cards'] .columns {
   gap: 0 12px;
 }
+/* Titles in sentence case. */
 :root[data-style='cards'] .section-head .label {
   font-family: var(--sans);
   font-size: 14px;
@@ -124,6 +132,7 @@
   margin-top: 16px;
   border: 0;
 }
+/* A reading's chart runs to its card's edges. */
 :root[data-style='cards'] .readout {
   padding: 14px 16px 0;
   overflow: hidden;
@@ -251,6 +260,7 @@
 :root[data-style='cards'] .masthead {
   border-bottom-color: var(--card-rule);
 }
+/* Tabs in a pill with a raised highlight; phones keep their bottom bar. */
 @media (min-width: 761px) {
   :root[data-style='cards'] .nav {
     padding: 3px;
@@ -278,6 +288,7 @@
       inset 0 -2px 0 color-mix(in srgb, var(--accent) 75%, transparent);
   }
 }
+/* Closer on small laptops and tablets on their side, as in frame.css. */
 @media (min-width: 761px) and (max-width: 1180px) {
   :root[data-style='cards'] .nav a {
     padding: 6px 10px;
@@ -311,6 +322,9 @@
   }
 }
 
+/* Ruled, softened: keeps rules and mono, but nothing is a hard box */
+
+/* The four readings are rounded tiles, not cells of one ruled strip. */
 :root:not([data-style='cards']) :is(.readouts, .stats-row) {
   gap: 12px;
   border: 0;
@@ -326,6 +340,7 @@
 :root:not([data-style='cards']) .panel::before {
   content: none;
 }
+/* Sections are soft panels; they keep mono numbered titles, which distinguishes Ruled from Cards. */
 :root:not([data-style='cards']) :is(.section, .panel) {
   padding: 16px 20px 18px;
   border: 1px solid var(--card-rule);
@@ -341,6 +356,7 @@
 :root:not([data-style='cards']) .columns {
   gap: 0 12px;
 }
+/* Rows are parted by quiet lines; a hovered row is a rounded band. */
 :root:not([data-style='cards']) :is(.table td, .kv dt, .kv dd) {
   border-bottom-color: color-mix(in srgb, var(--rule) 60%, transparent);
 }
@@ -351,9 +367,11 @@
 :root:not([data-style='cards']) .table tbody tr.link:hover td:last-child {
   border-radius: 0 10px 10px 0;
 }
+/* Tags are pills; banners and boxes have rounded corners. */
 :root:not([data-style='cards']) :is(.health-chip, .health-verdict, .attention-chip, .attention-icon, .inc-state, .inc-kind, .inc-hit) {
   border-radius: 999px;
 }
+/* A side stripe bends with a rounded corner, so the tone tints the whole edge instead. */
 :root:not([data-style='cards']) :is(.latest-incident, .attention) {
   border: 1px solid var(--rule-strong);
   border-radius: 12px;
@@ -367,6 +385,7 @@
 :root:not([data-style='cards']) :is(.repairs pre, .hb-output pre, .stream-foot, .plugin-missing, .twofa-secret, .twofa-recovery code, .unit-facts > div, .bell-quiet) {
   border-radius: var(--radius);
 }
+/* Check results have soft corners; the disk gauge is one rounded bar. */
 :root:not([data-style='cards'])[data-charts='lines'] .tick {
   border-radius: 4px;
 }
@@ -397,6 +416,8 @@
     justify-self: start;
   }
 }
+
+/* Compact: tighter spacing and smaller type */
 
 :root[data-density='compact'] body {
   font-size: 13px;
@@ -443,6 +464,10 @@
   background: var(--ink-3);
 }
 
+/* Cards in one voice */
+
+/* Sentence-case sans throughout: replaces the Ruled look's mono capitals and square tags. Code,
+   logs, addresses and paths stay mono. */
 :root[data-style='cards']
   :is(
     .inc-when,
@@ -478,6 +503,7 @@
   letter-spacing: 0;
   text-transform: none;
 }
+/* Tags: pills, slightly larger in lower case. */
 :root[data-style='cards'] :is(.inc-state, .inc-confidence, .inc-kind, .inc-flag, .repair-result, .dx-likely, .stream-kind, .chip-btn) {
   border-radius: 999px;
   font-size: 12px;
@@ -489,6 +515,7 @@
 :root[data-style='cards'] .inc-hit {
   border-radius: 999px;
 }
+/* Timestamps: quiet sans after the words they belong to. */
 :root[data-style='cards'] :is(.inc-when, .inc-peaks, .inc-at, .inc-hit span, .latest-when, .repair-when, .maint-meta, .report-meta, .activity-when) {
   font-size: 12.5px;
   color: var(--ink-3);
@@ -496,11 +523,13 @@
 :root[data-style='cards'] .inc-toggle {
   font-size: 13px;
 }
+/* Block labels: small, strong, sentence case. */
 :root[data-style='cards'] :is(.inc-role, .inc-readings-head .label, .dx-panel-label, .dx-fix-label, .plex-stats-label, .sections-group-label, .inbox-day-head, .inc-notice-form .label) {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
 }
+/* Latest incident on the overview is a rounded card. */
 :root[data-style='cards'] .latest-incident {
   border: 1px solid var(--rule);
   border-radius: var(--radius);
@@ -514,12 +543,14 @@
 :root[data-style='cards'] .latest-incident:hover {
   border-color: var(--ink-3);
 }
+/* Capitalise lower-case words written for the Ruled look. */
 :root[data-style='cards'] :is(.inc-role, .inc-flag, .inc-confidence, .dx-likely, .stream-kind) {
   display: inline-block;
 }
 :root[data-style='cards'] :is(.inc-role, .inc-flag, .inc-confidence, .dx-likely, .stream-kind)::first-letter {
   text-transform: uppercase;
 }
+/* Page subtitle is sans even when it holds an address. */
 :root[data-style='cards'] .page-title .svc-target {
   font-family: var(--sans);
   font-size: 13.5px;

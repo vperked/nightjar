@@ -1,5 +1,4 @@
-# Nightjar: Go backend (backend/) + React/TypeScript frontend (frontend/).
-# `make` builds one self-contained binary at bin/nightjar with the UI embedded.
+# Run `make help` for targets. `make` builds bin/nightjar with the UI and agents embedded.
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 BIN     := bin/nightjar

@@ -1,12 +1,22 @@
 import { useEffect } from 'react';
 
+// Motion that needs script: the theme reveal origin, the cursor light along card edges, and page
+// titles that decode into place. Each stands down under reduced motion or where the browser lacks
+// support (as in tests).
+
 export const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? true;
 
+// Where the pointer last went down, so the theme can spread from the click that switched it.
 let lastPress: { x: number; y: number; at: number } | undefined;
 if (typeof window !== 'undefined') {
   window.addEventListener('pointerdown', (e) => (lastPress = { x: e.clientX, y: e.clientY, at: Date.now() }), { capture: true, passive: true });
 }
 
+/**
+ * revealTheme spreads the new theme in a circle from the click that asked for it (or the top-right
+ * corner, where the account menu is, when the keyboard did). Runs inside a view transition that has
+ * captured the old theme.
+ */
 export function revealTheme(ready: Promise<unknown> | undefined) {
   ready
     ?.then(() => {
@@ -24,6 +34,10 @@ export function revealTheme(ready: Promise<unknown> | undefined) {
 
 const CARDS = '.section, .readout, .panel, .stats-row > div';
 
+/**
+ * useEdgeLight tells the card under the pointer where the pointer is, as --mx and --my, for its
+ * edge light (see motion.css). One listener serves every card.
+ */
 export function useEdgeLight() {
   useEffect(() => {
     if (reducedMotion() || !window.matchMedia?.('(hover: hover)').matches) return;
@@ -53,6 +67,11 @@ const UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&*+=/<>';
 const LOWER = 'abcdefghijkmnopqrstuvwxyz0123456789';
 const pick = (set: string) => set[Math.floor(Math.random() * set.length)];
 
+/**
+ * decode scrambles an element's text and lets each character settle left to right with some jitter.
+ * It works on React's text nodes and gives way at once if React changes one, so it always ends on
+ * the true text. Returns a cancel function.
+ */
 function decode(el: HTMLElement): () => void {
   const nodes: { node: Text; text: string; written: string }[] = [];
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -76,6 +95,7 @@ function decode(el: HTMLElement): () => void {
     let k = 0;
     let done = true;
     for (const n of nodes) {
+      // React rewrote this node: leave it as React has it.
       if (n.node.nodeValue !== n.written) {
         stopped = true;
         return;
@@ -107,6 +127,10 @@ function decode(el: HTMLElement): () => void {
   };
 }
 
+/**
+ * useTitleDecode decodes the page title on each page change, watching briefly since the title may
+ * only appear once data loads.
+ */
 export function useTitleDecode(page: string) {
   useEffect(() => {
     if (reducedMotion() || typeof MutationObserver === 'undefined') return;
@@ -134,9 +158,15 @@ export function useTitleDecode(page: string) {
   }, [page]);
 }
 
+// The page's headline figures: overview readings, stat cards, server meters.
 const FIGURES = '.page main :is(.readout-value, .host-metric-value)';
+// A figure counts only when it starts with its number ("99.61%", "1,909", "58m"), not when the
+// number sits in words ("since Oct 31").
 const LEADING = /^(\s*)(\d[\d,]*(?:\.\d+)?)/;
 
+// countUp runs a figure's leading number up from zero to what React wrote. Like decode it writes
+// only to React's text node and stops when React changes it, so live data wins. Returns a cancel
+// function.
 function countUp(el: HTMLElement): () => void {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   let node: Text | null = null;
@@ -162,7 +192,7 @@ function countUp(el: HTMLElement): () => void {
   let stopped = false;
   const step = (now: number) => {
     if (node!.nodeValue !== written) {
-      stopped = true;
+      stopped = true; // React wrote a new value: it stands
       return;
     }
     const p = Math.min(1, (now - start) / duration);
@@ -181,6 +211,10 @@ function countUp(el: HTMLElement): () => void {
   };
 }
 
+/**
+ * useCountUp counts each headline figure up from zero the first time it appears on a page. Figures
+ * arrive after the page, so it watches for a few seconds; each is counted once.
+ */
 export function useCountUp(page: string) {
   useEffect(() => {
     if (reducedMotion() || typeof MutationObserver === 'undefined') return;

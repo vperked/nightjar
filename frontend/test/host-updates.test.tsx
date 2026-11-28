@@ -6,6 +6,9 @@ import { UpdatesProvider, useWaitingUpdates } from '../src/api/UpdatesContext';
 import { ToastProvider } from '../src/components/Toasts';
 import { UpdatesPage, batchKey } from '../src/pages/Updates';
 
+// Updates on agent servers: the machine picker, every action reaching the picked machine, the
+// server's own settings, and what an agent too old for updates looks like.
+
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const t = (over: Partial<UpdateTarget>): UpdateTarget => ({ id: 'sonarr', name: 'Sonarr', kind: 'arr', auto: false, paused: false, available: false, can_update: true, checked: 1, ...over });
 const page = (targets: UpdateTarget[], over: Partial<UpdatesResponse> = {}): UpdatesResponse => ({
@@ -33,6 +36,8 @@ const HOSTS = [summary({ id: 'h1', name: 'USOVH-1', available: 3 }), summary({ i
 
 type Handler = (url: string, init?: RequestInit) => Response | undefined;
 
+// serve answers this machine's updates, the summary and USOVH-1's updates, unless extra answers
+// first.
 function serve(extra: Handler = () => undefined, hosts = HOSTS) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input);

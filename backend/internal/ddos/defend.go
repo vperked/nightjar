@@ -1,5 +1,10 @@
 package ddos
 
+// Defence: during an attack the defender installs per-address limits and blocks in its own iptables
+// chains (NIGHTJAR, and NIGHTJAR-UDP), jumped to first from INPUT, for IPv4 and IPv6. IPv6 limits
+// and blocks work per /64. Trusted addresses (see trustList) and replies to this machine's own
+// connections return to INPUT untouched. Removing the chains undoes everything.
+
 import (
 	"context"
 	"errors"
@@ -17,49 +22,64 @@ import (
 
 var log = logx.Component("Attacks")
 
+// Measure is one defence in force.
 type Measure struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	How  string `json:"how"`
 }
 
+// Block is an address cut off until a time.
 type Block struct {
 	Address string  `json:"address"`
 	Until   float64 `json:"until"`
 	Why     string  `json:"why"`
-	Where   string  `json:"where"`
+	// Where is "firewall" for a directly connected address, or "web" for one behind a proxy such as
+	// Cloudflare, which is blocked in nginx instead.
+	Where string `json:"where"`
 }
 
+// DefenseView is what the defender is doing, for the dashboard.
 type DefenseView struct {
-	On       bool      `json:"on"`
+	On bool `json:"on"`
+	// Problem says why it cannot defend on this machine.
 	Problem  string    `json:"problem,omitempty"`
-	Active   bool      `json:"active"`
+	Active   bool      `json:"active"` // its rules are in place
 	Measures []Measure `json:"measures"`
 	Blocked  []Block   `json:"blocked"`
-	Cannot   []string  `json:"cannot,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Web      bool      `json:"web"`
+	// Cannot lists what it cannot do about the attack under way.
+	Cannot []string `json:"cannot,omitempty"`
+	// Error is why putting its rules in place last failed.
+	Error string `json:"error,omitempty"`
+	// Web is whether it can also block addresses in the web server.
+	Web bool `json:"web"`
 }
 
+// Situation is what the defender works from at each sample.
 type Situation struct {
-	Attacking     bool
-	Methods       []string
-	Kinds         []Kind
-	Sources       []Source
-	Interval      float64
-	Requests      int
-	OpenUDP       []uint16
-	Conntrack     bool
+	Attacking bool
+	Methods   []string // the methods found now, expected ones left out
+	Kinds     []Kind
+	Sources   []Source // the busiest addresses, Requests counted over Interval
+	Interval  float64  // seconds
+	Requests  int      // web requests in the interval, from everyone
+	OpenUDP   []uint16 // local UDP ports with a socket open
+	Conntrack bool     // the kernel tracks connections, so packets outside one can be told apart
+	// SynCookiesOff is true when the kernel's SYN cookies are switched off.
 	SynCookiesOff bool
-	Upstream      []string
+	// Upstream are the name servers and gateways this machine relies on, never blocked.
+	Upstream []string
 }
 
+// Thresholds for blocking one address during an attack. Half-open connections are excluded: forged
+// addresses cause them, so the SYN limit and SYN cookies answer them instead.
 const (
-	blockConnections = 300
-	blockRequests    = 30
+	blockConnections = 300 // connections held
+	blockRequests    = 30  // web requests a second, and a twentieth of them all
 	maxBlocks        = 2000
 )
 
+// Rates the limits allow one address, and everyone together for pings.
 const (
 	synPerSecond   = 50
 	udpPerSecond   = 10000
@@ -68,46 +88,66 @@ const (
 	pingsPerSecond = 100
 )
 
+// Defender keeps a firewall table that answers the attack under way.
 type Defender struct {
-	On           func() bool
-	Trusted      func() []string
+	// On says whether to defend at all; nil always does.
+	On func() bool
+	// Trusted are further addresses or networks never to block: the dashboard, its servers, and any
+	// named in settings.
+	Trusted func() []string
+	// WebBlockFile is a file of nginx deny lines, in a directory nginx includes in its http block,
+	// for addresses behind a proxy. Empty blocks in the firewall only.
 	WebBlockFile string
-	BlockFor     time.Duration
-	Exec         func(ctx context.Context, stdin []byte, name string, args ...string) (string, error)
-	Now          func() time.Time
-	NginxDir     string
+	// BlockFor is how long a block lasts; it is renewed while the address keeps on. Default 15m.
+	BlockFor time.Duration
+	// Exec runs iptables and nginx, with stdin; nil runs them. For tests.
+	Exec func(ctx context.Context, stdin []byte, name string, args ...string) (string, error)
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+	// NginxDir is nginx's settings directory, read for set_real_ip_from proxies, which are never
+	// blocked. Empty is /etc/nginx; "-" reads none.
+	NginxDir string
 
-	mu          sync.Mutex
-	started     bool
-	present     bool
-	ipv6        bool
-	problem     string
-	applied     string
-	active      bool
-	measures    []Measure
-	cannot      []string
-	blocked     map[string]Block
-	pardoned    map[string]time.Time
+	mu       sync.Mutex
+	started  bool
+	present  bool // its chains may be in the firewall
+	ipv6     bool // ip6tables is there too
+	problem  string
+	applied  string // the rules in place, so they are replaced only on change
+	active   bool
+	measures []Measure
+	cannot   []string
+	blocked  map[string]Block
+	pardoned map[string]time.Time // unblocked by hand: left alone until then
+	// proxies are the networks nginx takes visitors' addresses from, as read at proxiesRead.
 	proxies     []string
 	proxiesRead time.Time
 	lastErr     string
-	v6Err       string
-	web         string
-	webStale    bool
-	last        Situation
+	v6Err       string // why IPv6 last could not take the rules
+	web         string // the deny file as last written
+	// webStale is a deny file left by an earlier run, whose content is not web's.
+	webStale bool
+	last     Situation
 }
 
+// DefendKey is where the dashboard keeps whether to defend: "off", or anything else for on.
 const DefendKey = "attacks.defend"
 
+// The defender's chains.
 const (
 	chain    = "NIGHTJAR"
 	udpChain = "NIGHTJAR-UDP"
 )
 
+// Chain is the defender's chain, which INPUT jumps to first. It precedes RulesChain so that an
+// allow there cannot let a flood in before the limits and blocks apply.
 const Chain = chain
 
+// RulesChain is where the firewall the dashboard manages keeps its incoming rules.
 const RulesChain = "NIGHTJAR-RULES"
 
+// JumpPositions returns the 1-based positions of hook's plain jumps to target in the output of
+// "iptables -S hook".
 func JumpPositions(listing, hook, target string) []int {
 	var out []int
 	n := 0
@@ -124,6 +164,7 @@ func JumpPositions(listing, hook, target string) []int {
 	return out
 }
 
+// pardonFor is how long an address unblocked by hand is left alone.
 const pardonFor = time.Hour
 
 func (d *Defender) now() time.Time {
@@ -166,6 +207,7 @@ func lastLine(s string) string {
 	return strings.TrimSpace(lines[len(lines)-1])
 }
 
+// Start checks the defender can work here and removes chains left by an earlier run.
 func (d *Defender) Start(ctx context.Context) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -189,17 +231,21 @@ func (d *Defender) startLocked(ctx context.Context) {
 		d.ipv6 = true
 	}
 	works := d.ipv6 && ipv6Works(ctx, d.run)
+	// Remove from both families what an earlier run left, in case IPv6 took rules then.
 	d.present = true
 	d.removeLocked(ctx)
 	d.ipv6 = works
 	if d.WebBlockFile != "" {
 		if _, err := os.Stat(d.WebBlockFile); err == nil {
+			// Blocks from an earlier run are forgotten with its chains.
 			d.webStale = true
 			d.writeWebLocked(ctx, "")
 		}
 	}
 }
 
+// Update brings the firewall in line with the situation, and removes everything once the attack is
+// over and the blocks have expired.
 func (d *Defender) Update(ctx context.Context, s Situation) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -239,6 +285,8 @@ func (d *Defender) Update(ctx context.Context, s Situation) {
 	d.syncLocked(ctx, p, trust)
 }
 
+// Stop removes the defender's rules and nginx blocks. Before Start, it removes what an earlier run
+// left.
 func (d *Defender) Stop(ctx context.Context) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -257,6 +305,7 @@ func (d *Defender) Stop(ctx context.Context) {
 	d.writeWebLocked(ctx, "")
 }
 
+// Unblock lifts a block by hand and leaves the address alone for an hour.
 func (d *Defender) Unblock(ctx context.Context, addr string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -279,6 +328,7 @@ func (d *Defender) Unblock(ctx context.Context, addr string) bool {
 	return true
 }
 
+// View is what the defender is doing now.
 func (d *Defender) View() DefenseView {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -294,6 +344,7 @@ func (d *Defender) View() DefenseView {
 	return v
 }
 
+// syncLocked puts the plan and the blocks in place, if they differ from what is there.
 func (d *Defender) syncLocked(ctx context.Context, p plan, trust trustList) {
 	var fw, web []Block
 	for _, b := range d.blocked {
@@ -309,12 +360,16 @@ func (d *Defender) syncLocked(ctx context.Context, p plan, trust trustList) {
 		return
 	}
 	v4, v6 := Rules(p, trust, fw)
+	// Each family's chains are filled in one step, then jumped to from INPUT, first.
 	type family struct{ cmd, rules string }
 	families := []family{{"iptables", v4}}
 	if d.ipv6 {
 		families = append(families, family{"ip6tables", v6})
 	}
 	if v4+v6 == d.applied {
+		// Unchanged while still present and first: tools that reload the whole firewall (netfilter-
+		// persistent, iptables-restore) remove them silently. IPv6 that could not take them is left
+		// until they change.
 		gone := slices.ContainsFunc(families, func(f family) bool {
 			if f.cmd == "ip6tables" && d.v6Err != "" {
 				return false
@@ -331,6 +386,7 @@ func (d *Defender) syncLocked(ctx context.Context, p plan, trust trustList) {
 	for _, f := range families {
 		if err := d.applyFamilyLocked(ctx, f.cmd, f.rules); err != nil {
 			if f.cmd == "ip6tables" {
+				// IPv6 failing is no reason to leave IPv4 undefended.
 				if v6Err = err.Error(); v6Err != d.v6Err {
 					log.Warn("Could not defend over IPv6; IPv4 is defended", "err", err)
 				}
@@ -347,6 +403,7 @@ func (d *Defender) syncLocked(ctx context.Context, p plan, trust trustList) {
 	d.applied, d.active, d.lastErr, d.v6Err = v4+v6, true, "", v6Err
 }
 
+// applyFamilyLocked fills one family's chains and sends INPUT through them first.
 func (d *Defender) applyFamilyLocked(ctx context.Context, cmd, rules string) error {
 	if _, err := d.run(ctx, []byte(rules), cmd+"-restore", "-w", "--noflush"); err != nil {
 		return fmt.Errorf("could not put the firewall rules in place: %w", err)
@@ -356,6 +413,8 @@ func (d *Defender) applyFamilyLocked(ctx context.Context, cmd, rules string) err
 	if ok {
 		return nil
 	}
+	// A jump below the firewall's rules is removed before the new one goes first: deleting by match
+	// takes the first, which would be the new one. Only the defender's own jump is touched.
 	for range jumps {
 		d.run(ctx, nil, cmd, "-w", "-D", "INPUT", "-j", chain)
 	}
@@ -365,6 +424,8 @@ func (d *Defender) applyFamilyLocked(ctx context.Context, cmd, rules string) err
 	return nil
 }
 
+// jumpPlaced reads where INPUT jumps to the defender's chain; ok means a jump precedes any jump to
+// the firewall's rules.
 func (d *Defender) jumpPlaced(ctx context.Context, cmd string) (jumps []int, ok bool) {
 	listing, err := d.run(ctx, nil, cmd, "-w", "-S", "INPUT")
 	if err != nil {
@@ -374,6 +435,8 @@ func (d *Defender) jumpPlaced(ctx context.Context, cmd string) (jumps []int, ok 
 	return jumps, len(jumps) > 0 && (len(rules) == 0 || jumps[0] < rules[0])
 }
 
+// ipv6Works reports whether ip6tables can take rules; on a kernel booted with ipv6.disable=1 every
+// change fails.
 func ipv6Works(ctx context.Context, run func(ctx context.Context, stdin []byte, name string, args ...string) (string, error)) bool {
 	if _, err := run(ctx, nil, "ip6tables", "-w", "-S", "INPUT"); err != nil {
 		log.Info("IPv6 has no firewall here; defending over IPv4 only", "err", err)
@@ -382,6 +445,7 @@ func ipv6Works(ctx context.Context, run func(ctx context.Context, stdin []byte, 
 	return true
 }
 
+// removeLocked takes the jump out of INPUT and deletes the defender's chains, in both families.
 func (d *Defender) removeLocked(ctx context.Context) {
 	if !d.present {
 		return
@@ -391,6 +455,7 @@ func (d *Defender) removeLocked(ctx context.Context) {
 		cmds = append(cmds, "ip6tables")
 	}
 	for _, cmd := range cmds {
+		// Remove the jump however many times it is there.
 		for range 10 {
 			if _, err := d.run(ctx, nil, cmd, "-w", "-D", "INPUT", "-j", chain); err != nil {
 				break
@@ -408,6 +473,8 @@ func (d *Defender) removeLocked(ctx context.Context) {
 	d.applied, d.active, d.present, d.lastErr, d.v6Err = "", false, false, "", ""
 }
 
+// writeWebLocked writes the nginx deny file and reloads nginx when it changed; an empty file is
+// removed. A config nginx rejects is undone.
 func (d *Defender) writeWebLocked(ctx context.Context, content string) {
 	if d.WebBlockFile == "" || (content == d.web && !d.webStale) {
 		return
@@ -439,6 +506,7 @@ func (d *Defender) writeWebLocked(ctx context.Context, content string) {
 	d.web, d.webStale = content, false
 }
 
+// webDenyFile is nginx's deny lines for the web blocks; empty when there are none.
 func webDenyFile(blocks []Block) string {
 	if len(blocks) == 0 {
 		return ""
@@ -453,6 +521,8 @@ func webDenyFile(blocks []Block) string {
 	return b.String()
 }
 
+// blockLocked blocks the addresses doing the most damage, or renews their blocks. Each is judged by
+// the attack's kind, so a busy visitor is not blocked for requests during a flood of another kind.
 func (d *Defender) blockLocked(s Situation, trust trustList, now time.Time) {
 	holds := slices.Contains(s.Methods, ConnectionFlood) || slices.ContainsFunc(s.Kinds, func(k Kind) bool { return k.ID == "http_slowloris" || k.ID == "http_slow" })
 	floods := slices.Contains(s.Methods, HTTPFlood)
@@ -481,6 +551,7 @@ func (d *Defender) blockLocked(s Situation, trust trustList, now time.Time) {
 		}
 		where := "firewall"
 		if src.Established+src.SynRecv == 0 {
+			// Its requests come through a proxy, so only the web server sees who it is.
 			if d.WebBlockFile == "" {
 				continue
 			}
@@ -491,7 +562,7 @@ func (d *Defender) blockLocked(s Situation, trust trustList, now time.Time) {
 			continue
 		}
 		if had && old.Until-float64(now.Unix()) > d.blockFor().Seconds()/2 {
-			continue
+			continue // renewed only when half run out, so the rules change rarely
 		}
 		d.blocked[src.Address] = Block{Address: src.Address, Until: until, Why: why, Where: where}
 		if !had {
@@ -500,11 +571,14 @@ func (d *Defender) blockLocked(s Situation, trust trustList, now time.Time) {
 	}
 }
 
+// target is what one block covers: an IPv4 address, or the /64 of an IPv6 one written as a network
+// ("2001:db8::/64").
 type target struct {
 	Source
 	net *net.IPNet
 }
 
+// blockTargets gathers the sources into block targets, busiest first.
 func blockTargets(sources []Source) []target {
 	var out []target
 	at := map[string]int{}
@@ -534,14 +608,20 @@ func blockTargets(sources []Source) []target {
 	return out
 }
 
+// rule is one iptables rule, as the arguments after "-A <chain>" for each family; an empty one
+// skips that family.
 type rule struct{ chain, v4, v6 string }
 
+// both is a rule written the same for IPv4 and IPv6.
 func both(r string) rule { return rule{chain: chain, v4: r, v6: r} }
 
+// plan is the measures an attack calls for, and their rules.
 type plan struct {
-	measures  []Measure
-	rules     []rule
-	cannot    []string
+	measures []Measure
+	rules    []rule
+	cannot   []string
+	// conntrack is whether the kernel tracks connections, so replies to this machine's own can be
+	// returned before any block.
 	conntrack bool
 }
 
@@ -550,6 +630,7 @@ func (p *plan) add(id, name, how string, rules ...rule) {
 	p.rules = append(p.rules, rules...)
 }
 
+// above matches traffic over a rate, per address with mode srcip, or all together without one.
 func above(name string, rate int, mode string) string {
 	s := fmt.Sprintf("-m hashlimit --hashlimit-above %d/sec --hashlimit-burst %d --hashlimit-name %s", rate, 2*rate, name)
 	if mode != "" {
@@ -558,11 +639,14 @@ func above(name string, rate int, mode string) string {
 	return s
 }
 
+// perSource drops what one address sends beyond a rate, an IPv6 /64 counting as one address.
 func perSource(match, name string, rate int) rule {
 	r := match + " " + above(name, rate, "srcip")
 	return rule{chain: chain, v4: r + " -j DROP", v6: r + " --hashlimit-srcmask 64 -j DROP"}
 }
 
+// connsOver matches a new connection from an address that already holds n, an IPv6 /64 counting as
+// one address.
 func connsOver(match string, n int) rule {
 	r := func(mask int) string {
 		return fmt.Sprintf("-p tcp --syn %s-m connlimit --connlimit-above %d --connlimit-mask %d -j DROP", match, n, mask)
@@ -570,8 +654,10 @@ func connsOver(match string, n int) rule {
 	return rule{chain: chain, v4: r(32), v6: r(64)}
 }
 
+// newOnly matches packets that start no tracked connection: not replies to this machine's own.
 const newOnly = "-m conntrack --ctstate NEW"
 
+// planFor works out the measures for an attack's methods and exact packet kinds.
 func planFor(s Situation, webBlocks bool) plan {
 	var p plan
 	has := func(m string) bool { return slices.Contains(s.Methods, m) }
@@ -597,6 +683,8 @@ func planFor(s Situation, webBlocks bool) plan {
 		}
 	}
 
+	// TCP that belongs to no connection: ACK, RST, FIN, PSH-ACK, NULL and XMAS floods, SYN-ACK
+	// reflection.
 	if stray := kind(func(id string) bool { return strings.HasPrefix(id, "tcp_") && id != "tcp_SYN" }); len(stray) > 0 {
 		if s.Conntrack {
 			p.add("stray_tcp", "Drop TCP outside connections", "TCP packets that neither start a connection nor belong to one, such as a flood of ACKs or of replies to connections never made, are dropped before anything handles them.",
@@ -606,6 +694,7 @@ func planFor(s Situation, webBlocks bool) plan {
 		}
 	}
 
+	// Reflection: replies to requests this machine never made.
 	var ports []string
 	for _, k := range kind(func(id string) bool { return strings.HasPrefix(id, "udp_reflect_") }) {
 		ports = append(ports, strings.TrimPrefix(k.ID, "udp_reflect_"))
@@ -615,6 +704,7 @@ func planFor(s Situation, webBlocks bool) plan {
 		if s.Conntrack {
 			var rules []rule
 			var what []string
+			// multiport takes at most 15 ports a rule.
 			for chunk := range slices.Chunk(ports, 15) {
 				rules = append(rules, both("-p udp -m multiport --sports "+strings.Join(chunk, ",")+" "+newOnly+" -j DROP"))
 			}
@@ -635,6 +725,8 @@ func planFor(s Situation, webBlocks bool) plan {
 		p.add("udp_limit", "UDP limit per address", fmt.Sprintf("UDP from one address beyond %d packets a second is dropped.", udpPerSecond),
 			perSource("-p udp", "nj-udp", udpPerSecond))
 		if s.Conntrack {
+			// New UDP goes through its own chain: back to INPUT for a port something listens on,
+			// dropped otherwise.
 			rules := []rule{both("-p udp " + newOnly + " -j " + udpChain)}
 			for _, port := range s.OpenUDP {
 				rules = append(rules, rule{chain: udpChain, v4: fmt.Sprintf("-p udp --dport %d -j RETURN", port), v6: fmt.Sprintf("-p udp --dport %d -j RETURN", port)})
@@ -689,6 +781,10 @@ func planFor(s Situation, webBlocks bool) plan {
 	return p
 }
 
+// Rules returns the iptables-restore input for a plan and blocks, for IPv4 and IPv6. The chains are
+// declared (emptying them) and filled in one step with --noflush, so nothing else is touched.
+// Trusted addresses and, where connections are tracked, replies to this machine's own connections
+// return to INPUT first; blocked ones are dropped.
 func Rules(p plan, trust trustList, blocks []Block) (v4, v6 string) {
 	var b4, b6 []string
 	for _, bl := range blocks {
@@ -718,6 +814,7 @@ func Rules(p plan, trust trustList, blocks []Block) (v4, v6 string) {
 			w("-A %s -s %s -j RETURN", chain, n)
 		}
 		if p.conntrack {
+			// A block must not drop answers to this machine's own requests.
 			w("-A %s -m conntrack --ctstate ESTABLISHED,RELATED --ctdir REPLY -j RETURN", chain)
 		}
 		for _, addr := range blocked {
@@ -734,13 +831,17 @@ func Rules(p plan, trust trustList, blocks []Block) (v4, v6 string) {
 	return family(trust.v4, b4, func(r rule) string { return r.v4 }), family(trust.v6, b6, func(r rule) string { return r.v6 })
 }
 
+// trustList is the networks never limited or blocked, by family.
 type trustList struct {
 	nets   []*net.IPNet
 	v4, v6 []string
 }
 
+// alwaysTrusted are private ranges, carrier-grade NAT, link-local (needed for IPv6 neighbour
+// discovery) and unique-local IPv6.
 var alwaysTrusted = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10", "::1/128"}
 
+// overlaps reports whether n contains any trusted address.
 func (t trustList) overlaps(n *net.IPNet) bool {
 	for _, m := range t.nets {
 		if m.Contains(n.IP) || n.Contains(m.IP) {
@@ -778,6 +879,8 @@ func (t *trustList) add(s string) {
 	}
 }
 
+// trust is everyone never to block now: local networks, name servers and gateways, Cloudflare and
+// nginx's real-IP proxies, SSH logins, addresses unblocked by hand, and configured trusted ones.
 func (d *Defender) trust(s Situation) trustList {
 	var t trustList
 	for _, c := range alwaysTrusted {

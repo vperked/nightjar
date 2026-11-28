@@ -12,6 +12,8 @@ const BellOffIcon = () => (
   </svg>
 );
 
+// MuteButton snoozes alerts for a check, service, drive or area. Alerts are still kept in the
+// notification center but go to no channel until the mute expires.
 export function MuteButton({ subject, label, compact = false }: { subject: string; label: string; compact?: boolean }) {
   const { summary, mutedUntil, mute } = useNotifications();
   const [open, setOpen] = useState(false);
@@ -22,11 +24,12 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
   const until = mutedUntil(subject);
   const canEdit = useCanEdit();
   const keys = useMenu(menu, button, open, setOpen);
+  // After the server answers, focus follows to the new control unless it moved elsewhere.
   const swapped = useRef(false);
   const takeFocus = swapped.current && (!document.activeElement || document.activeElement === document.body || !!root.current?.contains(document.activeElement));
   useEffect(() => {
     swapped.current = false;
-  }, [!!until]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [!!until]);
 
   useEffect(() => {
     if (!open) return;
@@ -38,10 +41,13 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
+  // The menu is portalled and fixed so clipping ancestors can't cut it off; it opens below the
+  // button, or above when there is no room.
   useLayoutEffect(() => {
     if (!open) return;
     const position = () => {
       const b = button.current?.getBoundingClientRect();
+      // offset sizes, as the opening animation scales the menu.
       const m = menu.current && { width: menu.current.offsetWidth, height: menu.current.offsetHeight };
       if (!b || !m) return;
       const gap = 6;
@@ -62,6 +68,7 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
   if (!summary) return null;
 
   if (until) return <MutedTag subject={subject} label={label} compact={compact} rootRef={root} autoFocus={takeFocus} onUnmute={() => (swapped.current = true)} />;
+  // Viewers see mutes but only the admin can mute.
   if (!canEdit) return null;
 
   return (
@@ -106,8 +113,11 @@ export function MuteButton({ subject, label, compact = false }: { subject: strin
   );
 }
 
+// Rows that open on click must not open from a click on their mute button.
 const stop = (e: MouseEvent) => e.stopPropagation();
 
+// MutedTag shows the time a mute has left and unmutes on click; nothing when not muted. readOnly
+// omits the unmute, for use inside a button.
 export function MutedTag({
   subject,
   label,

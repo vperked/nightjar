@@ -2,6 +2,7 @@ package monitor
 
 import "time"
 
+// updateScheduler gives the update manager the clock; it schedules checks and installs itself.
 type updateScheduler struct {
 	handler
 }

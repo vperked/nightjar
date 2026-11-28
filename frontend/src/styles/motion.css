@@ -1,3 +1,7 @@
+/* Motion and depth */
+
+/* Pages rise into place as they fade in. Only opacity and a small transform change, so the
+   compositor animates them. */
 @keyframes enter {
   from {
     opacity: 0;
@@ -8,6 +12,7 @@
 .page > .skeleton {
   animation: enter 0.4s var(--ease-out) backwards;
 }
+/* Skeletons wait a moment before showing, so fast pages do not flash one. */
 .page > .skeleton,
 .page > main > .skeleton {
   animation-delay: 0.16s;
@@ -40,12 +45,14 @@
 .stats-row > :nth-child(4) {
   animation-delay: 150ms;
 }
+/* Cards catch light along the top edge in the dark theme. */
 :root[data-theme='dark'] :is(.section, .readout, .panel, .stats-row > div, .upd-list, .attention) {
   background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0) 120px);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.045),
     var(--shadow);
 }
+/* Clickable things lift slightly. */
 :is(.iface, .attention-chip, .setup-pick):hover {
   transform: translateY(-1px);
   box-shadow: var(--shadow-lift);
@@ -56,6 +63,7 @@
     box-shadow 0.15s ease-out,
     border-color 0.15s;
 }
+/* Live badge pulse */
 .live-badge {
   display: inline-flex;
   align-items: center;
@@ -95,6 +103,7 @@
     opacity: 0;
   }
 }
+/* Theme switch: the new theme spreads in a circle from the click (motion.ts animates the clip). */
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
@@ -104,6 +113,7 @@
   z-index: 2;
 }
 
+/* Edge light where the pointer is (motion.ts sets --mx and --my). The mask leaves a 1px ring. */
 :root {
   --edge-light: rgba(255, 255, 255, 0.6);
 }
@@ -136,6 +146,7 @@
   :is(.section, .readout, .panel, .stats-row > div):hover::after {
     opacity: 1;
   }
+  /* Ruled cells are square, so they get a soft glow under the pointer instead of a ring. */
   :root:not([data-style='cards']) :is(.section, .readout, .panel, .stats-row > div)::after {
     padding: 0;
     background: radial-gradient(200px circle at var(--mx, -500px) var(--my, -500px), var(--hover-glow), transparent 70%);
@@ -150,6 +161,7 @@
   --hover-glow: rgba(0, 0, 0, 0.03);
 }
 
+/* Charts draw in from the left. */
 @keyframes plot-draw {
   from {
     clip-path: inset(0 100% 0 0);
@@ -162,10 +174,12 @@
   animation: plot-draw 0.6s var(--ease-out) both;
 }
 
+/* Uptime rows wipe in once, as one piece. */
 .ticks {
   animation: plot-draw 0.5s var(--ease-out) both;
 }
 
+/* Mark: shooting star on hover, twinkling moon star. */
 .brand-sky {
   position: absolute;
   inset: 0;
@@ -180,6 +194,7 @@
   width: 17px;
   height: 2px;
   border-radius: 2px;
+  /* Tail thickening into a bright head. */
   background: linear-gradient(90deg, transparent, color-mix(in srgb, currentColor 60%, transparent) 65%, currentColor);
   opacity: 0;
   transform: rotate(28deg);
@@ -237,6 +252,9 @@
   }
 }
 
+/* Press */
+
+/* Buttons, chips and cards give under the pointer; only transform changes. */
 :is(.btn, .btn-quiet, .btn-ghost, .icon-btn, .account-btn, .seg > button, .health-chip, .attention-chip) {
   transition:
     opacity var(--dur-quick),
@@ -255,6 +273,9 @@
   transition-duration: 0.05s;
 }
 
+/* Problems breathe */
+
+/* Attention states glow red slowly, on a layer of their own so the opacity change costs no repaint. */
 @keyframes breathe {
   50% {
     opacity: 1;
@@ -276,6 +297,9 @@
   animation: breathe 3.2s ease-in-out infinite;
 }
 
+/* Row details open */
+
+/* Details under a row grow open; ones that cannot animate to height auto fade in instead. */
 @keyframes reveal {
   from {
     opacity: 0;
@@ -308,6 +332,9 @@
   }
 }
 
+/* Sliding highlights */
+
+/* Segmented controls: one highlight glides between options (ui.tsx places it). */
 .seg.slides {
   position: relative;
 }
@@ -337,6 +364,7 @@
     width 0.3s var(--ease-out),
     opacity 0.15s;
 }
+/* Sub-tabs: one underline glides between tabs. */
 .subtabs.slides {
   position: relative;
 }
@@ -357,6 +385,9 @@
     width 0.35s var(--ease-out);
 }
 
+/* Live data */
+
+/* Bars fill from empty, then glide to new readings. clip-path keeps dotted bars' dots round. */
 @keyframes fill-x {
   from {
     clip-path: inset(0 100% 0 0);
@@ -376,6 +407,7 @@
   transition: height 0.6s var(--ease-out);
 }
 
+/* Arriving rows slide in and glow briefly (useArrivals). */
 @keyframes arrive {
   from {
     opacity: 0;
@@ -396,6 +428,7 @@ tr.arrive > td {
   animation: arrive-glow 2.4s ease-out;
 }
 
+/* A changed status flashes once in its new colour, its dot popping. */
 @keyframes state-changed {
   0% {
     background: color-mix(in srgb, currentColor 20%, transparent);
@@ -447,11 +480,16 @@ tr.arrive > td {
   :is(.host-card, .app-card, .docs-card, .iface, .latest-incident):active {
     transform: none;
   }
+  /* Still marked, just not moving. */
   :is(.latest-incident.ongoing, .attention, .host-card.offline)::before {
     opacity: 0.6;
   }
 }
 
+/* Page turn */
+
+/* The new page slides in from the side of the tab; only transform and opacity, so nothing is
+   pictured or resized. */
 .page.turn-forward {
   --turn: 1;
 }
@@ -484,6 +522,9 @@ tr.arrive > td {
   }
 }
 
+/* Self-drawing icons */
+
+/* A tab icon draws along its stroke on hover and when it becomes current. */
 @keyframes icon-draw {
   from {
     stroke-dasharray: 1;
@@ -497,6 +538,7 @@ tr.arrive > td {
 .nav a.active svg path {
   animation: icon-draw 0.55s var(--ease-out) both;
 }
+/* :hover sticks after a tap on touch screens, so these apply only to a real pointer. */
 .nav-utils svg {
   transition: transform 0.45s var(--ease-out);
 }
@@ -512,6 +554,9 @@ tr.arrive > td {
   }
 }
 
+/* Check history */
+
+/* The newest check pops in at the right end; a hovered check stands out. */
 @keyframes tick-in {
   from {
     transform: scale(0);

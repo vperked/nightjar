@@ -21,6 +21,7 @@ import (
 	"nightjar/internal/updates"
 )
 
+// pretendApt answers like a server with one Debian package at 1.0 and 2.0 to install.
 type pretendApt struct {
 	mu        sync.Mutex
 	installed string
@@ -49,6 +50,7 @@ func (p *pretendApt) run(_ context.Context, c updates.Command) (updates.Output, 
 	return updates.Output{Code: 127, Stderr: "unexpected command: " + line}, nil
 }
 
+// hostUpdatesServer is the API with one server, whose agent keeps a pretend machine updated.
 func hostUpdatesServer(t *testing.T, token string) (http.Handler, string, *agent.Updates) {
 	t.Helper()
 	db := storage.Open(filepath.Join(t.TempDir(), "d.db"))
@@ -180,6 +182,7 @@ func TestServersUpdatesAreManagedFromTheDashboard(t *testing.T) {
 	}
 }
 
+// Without sign-in, a server's update commands are as locked as this machine's.
 func TestServersUpdateCommandsNeedSignIn(t *testing.T) {
 	h, id, _ := hostUpdatesServer(t, "")
 	base := "/api/hosts/" + id + "/updates"

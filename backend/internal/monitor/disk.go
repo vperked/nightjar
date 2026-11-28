@@ -77,6 +77,8 @@ type diskCleanup struct {
 	lastCleanup float64
 }
 
+// rootPercent is how full the root filesystem is. Cleanup frees space only there, so other
+// disks and the total must not trigger it.
 func rootPercent(s *Snapshot) float64 {
 	for _, p := range s.Partitions {
 		if p.Mountpoint == "/" {
@@ -89,6 +91,8 @@ func rootPercent(s *Snapshot) float64 {
 	return 0
 }
 
+// logsPercent is how full the filesystem holding the logs is. Emptying logs only helps that
+// filesystem, which may differ from root.
 func logsPercent(ctx *Context, s *Snapshot) float64 {
 	dir := "/var/log"
 	if ctx.Cleaner != nil && ctx.Cleaner.Logs != nil && ctx.Cleaner.Logs.LogDir != "" {
@@ -132,6 +136,8 @@ func (h *diskCleanup) check(s *Snapshot) {
 	}
 }
 
+// cleanLogs is the log step for a filling log partition: at DISK_CLEANUP_THRESHOLD it removes
+// rotated archives, and only at DISK_AGGRESSIVE_CLEANUP_THRESHOLD does it empty the logs.
 func (h *diskCleanup) cleanLogs(s *Snapshot, percent float64) {
 	ctx := h.ctx
 	aggressive := percent >= ctx.Cfg.DiskAggressiveCleanupThreshold
@@ -154,6 +160,8 @@ func (h *diskCleanup) cleanLogs(s *Snapshot, percent float64) {
 	h.lastCleanup = s.Now
 }
 
+// notify sends a cleanup's result through the alert gate under key, so a disk that stays full
+// backs off like any other alert.
 func (h handler) notify(key string, now, interval float64, sev discord.Severity, title, desc string, fields []discord.Field, footer string) {
 	ctx := h.ctx
 	h.raiseAlertEvery(key, now, interval, title, ctx.DiskWebhook, func() bool {
@@ -226,14 +234,20 @@ func (h diskAlerts) gateOK(key string, now float64) bool {
 	return true
 }
 
+// largestBudget is how long an alert waits for the largest directories; it runs in the loop, so
+// it stays short.
 const largestBudget = 10 * time.Second
 
+// largest sizes the biggest directories in path for an alert, within largestBudget in all, so
+// a slow subdirectory or hung mount cannot hold up the loop.
 func (h handler) largest(path string, limit int, perDir time.Duration) []cleanup.DirEntry {
 	return withTimeout(h.ctx, largestBudget, []cleanup.DirEntry(nil), "sizing the largest directories in "+path, func() []cleanup.DirEntry {
 		return cleanup.LargestSubdirs(path, limit, perDir)
 	})
 }
 
+// alertPartitions alerts on each partition past the threshold when partitions are watched
+// individually; otherwise alertTotal alerts on the total.
 func (h diskAlerts) alertPartitions(s *Snapshot) {
 	cfg, ctx := h.ctx.Cfg, h.ctx
 	if !cfg.MonitorIndividualPartitions {
@@ -301,6 +315,7 @@ func (h *partitionMaintenance) maintain(p collect.Partition, now float64) {
 	since := now - h.lastCleanup[key]
 	switch {
 	case key == "/":
+		// Root is cleaned every cycle by diskCleanup.
 	case p.Percent >= cfg.DiskEmergencyThreshold:
 		if since >= diskEmergencyCooldown {
 			h.emergency(p, now)
@@ -308,11 +323,13 @@ func (h *partitionMaintenance) maintain(p collect.Partition, now float64) {
 	case p.Percent >= cfg.DiskCleanupThreshold && since >= diskCleanupCooldownNormal:
 		h.routine(p, now)
 	}
+	// Past DiskThreshold, alertPartitions has already alerted.
 	if p.Percent < cfg.DiskThreshold && p.Percent >= cfg.DiskEarlyWarningThreshold {
 		h.earlyWarning(p, now)
 	}
 }
 
+// run runs one partition's cleanup; ran is false when it was skipped because one is still going.
 func (h *partitionMaintenance) run(name string, fn func() cleanup.Stats) (st cleanup.Stats, ran bool) {
 	h.ctx.Heartbeat()
 	st, ran = cleanupStep(h.handler, 5*time.Minute, cleanup.Stats{Errors: []string{"cleanup timed out"}}, name, fn)

@@ -1,9 +1,15 @@
+// VNC viewer: the RFB protocol (RFC 6143, versions 3.3–3.8) over the dashboard's WebSocket.
+// Supports no-auth and VNC password logins and the Raw, CopyRect, RRE and Hextile encodings.
+
 import { vncAuthResponse } from './des';
 import { charKeysym, keysym, XK } from './keysym';
 
+/** Session state reported through {@link RfbEvents.state}. */
 export type RfbState = 'connecting' | 'password' | 'connected' | 'closed';
 
+/** Callbacks for session events. */
 export interface RfbEvents {
+  /** detail explains an unrequested close. */
   state: (state: RfbState, detail?: string) => void;
   resize: (width: number, height: number) => void;
   name: (name: string) => void;
@@ -18,6 +24,7 @@ const ENCODINGS = [Enc.CopyRect, Enc.Hextile, Enc.RRE, Enc.Raw, Enc.DesktopSize,
 const SEC_NONE = 1;
 const SEC_VNC = 2;
 
+/** Byte buffer of received, unparsed data. Views it returns are valid until the next push. */
 export class Queue {
   private buf = new Uint8Array(64 << 10);
   private start = 0;
@@ -79,12 +86,14 @@ interface Rect {
   h: number;
   enc: number;
   done: number;
+  // Hextile colours carry over from tile to tile.
   bg: [number, number, number];
   fg: [number, number, number];
 }
 
 type Stage = 'version' | 'security-types' | 'security-33' | 'challenge' | 'password' | 'security-result' | 'failure-reason' | 'server-init' | 'normal';
 
+/** A VNC session drawing to a canvas and taking its mouse and keyboard input. */
 export class RfbClient {
   width = 0;
   height = 0;
@@ -123,6 +132,7 @@ export class RfbClient {
     this.on.state?.('connecting');
   }
 
+  /** Feeds incoming data: binary RFB bytes, or a JSON `{error}` text message from the dashboard. */
   receive(data: ArrayBuffer | string) {
     if (this.finished) return;
     if (typeof data === 'string') {
@@ -245,6 +255,7 @@ export class RfbClient {
     return true;
   }
 
+  /** Answers the server's VNC password challenge. */
   sendPassword(password: string) {
     if (this.stage !== 'password' || !this.challenge) return;
     this.send(vncAuthResponse(password, this.challenge));
@@ -470,6 +481,7 @@ export class RfbClient {
   }
 
   private setPixelFormat() {
+    // 32bpp little-endian, red in the low byte, so pixels land in canvas RGBA order.
     this.send(new Uint8Array([0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0]));
   }
 
@@ -490,6 +502,7 @@ export class RfbClient {
     this.send(new Uint8Array(b.buffer));
   }
 
+  /** Presses or releases a key by X11 keysym. */
   key(sym: number, down: boolean) {
     if (this.stage !== 'normal') return;
     const b = new DataView(new ArrayBuffer(8));
@@ -499,6 +512,7 @@ export class RfbClient {
     this.send(new Uint8Array(b.buffer));
   }
 
+  /** Moves the pointer with a VNC button mask (1 left, 2 middle, 4 right, 8/16 wheel). */
   pointer(x: number, y: number, buttons: number) {
     if (this.stage !== 'normal') return;
     const b = new DataView(new ArrayBuffer(6));
@@ -509,6 +523,7 @@ export class RfbClient {
     this.send(new Uint8Array(b.buffer));
   }
 
+  /** Sets the remote clipboard. RFB carries Latin-1, so other characters become "?". */
   sendClipboard(text: string) {
     if (this.stage !== 'normal') return;
     const chars = Array.from(text, (c) => (c.codePointAt(0)! <= 0xff ? c.codePointAt(0)! : 0x3f));
@@ -519,6 +534,7 @@ export class RfbClient {
     this.send(b);
   }
 
+  /** Types text key by key, for places where pasting doesn't work. */
   typeText(text: string) {
     for (const ch of text) {
       const sym = charKeysym(ch.codePointAt(0)!);
@@ -538,6 +554,7 @@ export class RfbClient {
       const box = c.getBoundingClientRect();
       return { x: Math.floor(((e.clientX - box.left) * this.width) / box.width), y: Math.floor(((e.clientY - box.top) * this.height) / box.height) };
     };
+    // Browser buttons (left 1, right 2, middle 4) to VNC's (left 1, middle 2, right 4).
     const vncButtons = (b: number) => (b & 1) | ((b & 4) >> 1) | ((b & 2) << 1);
     const move = (e: PointerEvent) => {
       const p = at(e);
@@ -584,6 +601,7 @@ export class RfbClient {
       this.pressed.delete(id);
       this.key(sym, false);
     };
+    // Release held keys on blur, or they stay down on the server.
     const blur = () => this.releaseKeys();
     const noMenu = (e: Event) => e.preventDefault();
     const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {

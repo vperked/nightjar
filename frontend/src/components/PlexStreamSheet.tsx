@@ -7,6 +7,9 @@ import { useDialog } from '../hooks/useDialog';
 import { useNow } from '../hooks/useNow';
 import { useToast } from './Toasts';
 
+// PlexStreamSheet shows one stream in detail and lets the admin stop it with a message. Given a
+// finished play, it shows how that stream was last delivered.
+
 const DEFAULT_MESSAGE = 'The server owner stopped this stream.';
 const PRESETS = [DEFAULT_MESSAGE, 'Server maintenance, back soon.', 'Too many streams right now, try again later.', 'Please set quality to Original to avoid transcoding.'];
 const CUSTOM = -1;
@@ -26,6 +29,7 @@ function deliveryDetail(s: PlexStream): string {
   return [s.video_decision && `video ${s.video_decision}`, s.audio_decision && `audio ${s.audio_decision}`].filter(Boolean).join(' · ');
 }
 
+// hardware names what converted a transcode: one name when the same hardware decodes and encodes.
 function hardware(s: PlexStream): { value: string; detail?: string } {
   const dec = s.hw_decode;
   const enc = s.hw_encode;
@@ -36,10 +40,12 @@ function hardware(s: PlexStream): { value: string; detail?: string } {
 
 const DECISION: Record<string, string> = { transcode: 'Converted', copy: 'Sent as is', burn: 'Burned in' };
 
+// language is a track's language as Plex names it: "English (TRUEHD 7.1)" → "English".
 const language = (track?: string) => track?.split(' (')[0] ?? '';
 
 const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
 
+// Formats compares the file with what the player is sent: video, audio, container and subtitles.
 function Formats({ s }: { s: PlexStream }) {
   const src = s.source;
   const out = s.output;
@@ -73,6 +79,7 @@ function Formats({ s }: { s: PlexStream }) {
   );
 }
 
+// asStream reads a finished play as the stream it was, using how it was last seen when recorded.
 function asStream(p: PlexPlay): PlexStream {
   const base: PlexStream = p.last ?? {
     id: '',
@@ -127,14 +134,17 @@ export function PlexStreamSheet({ stream, play, onClose, onStopped }: { stream?:
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Snapshot at open, so it still reads right after the stream ends.
   const [last, setLast] = useState(stream);
   useEffect(() => {
     if (stream) setLast(stream);
   }, [stream]);
+  // Focus moves into the sheet and returns to the opener on close.
   const sheet = useRef<HTMLDivElement>(null);
   useDialog(sheet, !!(play || stream || last));
 
   useEffect(() => {
+    // An Escape already used by something on top (the finder) is not for the sheet.
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && !e.defaultPrevented && !busy && onClose();
     document.addEventListener('keydown', esc);
     return () => document.removeEventListener('keydown', esc);
@@ -143,6 +153,7 @@ export function PlexStreamSheet({ stream, play, onClose, onStopped }: { stream?:
   const s = play ? asStream(play) : (stream ?? last);
   if (!s) return null;
   const ended = !stream;
+  // Capped at the played duration so a stream left paused overnight reads right.
   const watched = play ? Math.min(play.ended - play.started, play.duration_ms ? play.duration_ms / 1000 : Infinity) : 0;
   const hw = s.decision === 'transcode' ? hardware(s) : undefined;
   const message = choice === CUSTOM ? custom.trim() || DEFAULT_MESSAGE : PRESETS[choice];

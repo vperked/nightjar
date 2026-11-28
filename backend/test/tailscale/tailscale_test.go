@@ -36,6 +36,7 @@ func TestTheTailnetIsReadAsTheDashboardShowsIt(t *testing.T) {
 	if laptop.Direct != "192.168.1.20:41641" || laptop.RX != 100 || laptop.User != "owner@example.com" {
 		t.Fatalf("laptop: %+v", laptop)
 	}
+	// A tagged machine belongs to the tailnet; the exit routes it offers are not subnets.
 	if vps.User != "" || !vps.ExitNodeOption || vps.Relay != "fra" || !slices.Equal(vps.Routes, []string{"10.0.0.0/24"}) {
 		t.Fatalf("vps: %+v", vps)
 	}
@@ -95,6 +96,7 @@ func TestConnectingAndLoggingInAndOut(t *testing.T) {
 	if err := m.Login(ctx, "hunter2"); err == nil || !strings.Contains(err.Error(), "tskey-") {
 		t.Fatalf("not a key: %v", err)
 	}
+	// A key goes through a file, never the command line.
 	if err := m.Login(ctx, " tskey-auth-kAbC123-xyz "); err != nil {
 		t.Fatal(err)
 	}

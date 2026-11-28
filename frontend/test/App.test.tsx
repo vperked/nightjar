@@ -590,6 +590,8 @@ describe('SettingsPage', () => {
 
 describe('demo data', () => {
   it('answers the API and keeps edits', async () => {
+    // At midday: from 03:00 to 03:30 the demo's nightly backup window puts nas-backup in
+    // maintenance.
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-05T12:00:00'));
     onTestFinished(() => {
@@ -814,7 +816,7 @@ describe('updates', () => {
     const put = fetchMock.mock.calls.find(([u, i]) => u === '/api/updates/sonarr' && i?.method === 'PUT')!;
     const sent = JSON.parse(put[1]?.body as string);
     expect(sent).toMatchObject({ id: 'sonarr', auto: true });
-    expect(sent).not.toHaveProperty('installed');
+    expect(sent).not.toHaveProperty('installed'); // only the definition is saved
   });
 
   it('demo data updates a target', async () => {
@@ -878,8 +880,11 @@ describe('qBittorrent', () => {
 
   it('sorts by ratio from the column header, turns the order round, and remembers it', async () => {
     localStorage.removeItem('nightjar.qbittorrent.sort');
+    // The saved order must not outlive this test, or the next one sees its list sorted by ratio.
     onTestFinished(() => localStorage.removeItem('nightjar.qbittorrent.sort'));
     const q = state({ torrents: [torrent({ hash: '1', name: 'mid.iso', ratio: 1.5 }), torrent({ hash: '2', name: 'low.iso', ratio: 0.2 }), torrent({ hash: '3', name: 'high.iso', ratio: 7.25 })] });
+    // A fresh reply each time: a Response's body can only be read once, and the page is opened
+    // twice.
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ enabled: true, qbittorrent: q }), { headers: { 'Content-Type': 'application/json' } }));
     const view = page();
     await screen.findByText('mid.iso');
@@ -1187,7 +1192,7 @@ describe('system services', () => {
 
     fireEvent.click(screen.getByText('nightjar'));
     await screen.findAllByText(/Recent log/);
-    expect(screen.queryByText('stop…')).not.toBeInTheDocument();
+    expect(screen.queryByText('stop…')).not.toBeInTheDocument(); // the monitor cannot stop itself from here
   });
 
   it('opens the service a link points at', async () => {
@@ -1425,6 +1430,7 @@ describe('network', () => {
     expect(screen.getAllByText('10% of link')).toHaveLength(1);
     expect(screen.getByText(/via qBittorrent/)).toHaveAttribute('title', expect.stringContaining('uTP'));
     expect(screen.getByText('198.51.100.7')).toBeInTheDocument();
+    // The page also asks for the attack watch; the meter's own polls ask only for new samples.
     const meter = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/api/network'));
     await waitFor(() => expect(meter().length).toBeGreaterThan(1), { timeout: 2500 });
     expect(meter()[1]).toBe('/api/network?since=101');
@@ -1702,6 +1708,8 @@ describe('status page design', () => {
       '@import url("https://fonts.example/a.css");\nbody { background: #111 }\n:root{--x:1}\n.status-row { color: red; content: "}" }\n@keyframes glow { to { opacity: 1 } }\n@media (max-width: 600px) { html .status-top { display: none } }',
       '.sd-frame',
     );
+    // An imported sheet would style the whole dashboard, so the preview goes without it; its own
+    // animations are renamed so they cannot replace the dashboard's.
     expect(css.startsWith('@keyframes nj-preview-glow')).toBe(true);
     expect(css).not.toContain('@import');
     expect(css).toContain('@scope (.sd-frame) {\n:scope { background: #111 }\n:scope{--x:1}\n.status-row { color: red; content: "}" }\n@media (max-width: 600px) { :scope .status-top');
@@ -1831,6 +1839,8 @@ describe('notifications', () => {
     expect(screen.getByText(/Quiet hours are on/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Search notifications'), { target: { value: 'bazarr' } });
+    // The list empties while the search loads, so wait until the rest has gone and the match is
+    // back.
     const result = await waitFor(() => {
       expect(screen.queryByText('Download Complete')).not.toBeInTheDocument();
       return screen.getByRole('button', { name: /bazarr failed/ });
@@ -1887,6 +1897,7 @@ describe('notifications', () => {
     });
     wrap(<MuteButton subject="unit:sonarr.service" label="sonarr" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Mute sonarr' }));
+    // The menu lives outside the button, so pressing an item must not count as a click away.
     const item = screen.getByRole('menuitem', { name: '4 hours' });
     fireEvent.mouseDown(item);
     fireEvent.click(item);
@@ -1914,6 +1925,8 @@ describe('notifications', () => {
     fireEvent.click(button);
     const menu = screen.getByRole('menu', { name: 'Mute apt-daily for' });
     expect(menu.parentElement).toBe(document.body);
+    // Lined up with the button's left edge, since lining up its right edge would run off the
+    // window.
     expect(menu.style.left).toBe('20px');
     expect(menu.style.top).toBe('336px');
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '1 hour' }));
@@ -2741,6 +2754,8 @@ describe('media cleanup', () => {
     const before = { ...structuredClone(demoCleanup()), enabled: false };
     const after = { ...before, items: before.items.filter((i) => i.key !== 'k2'), kept: [...before.kept, { key: 'k2', title: 'Cats', at: 1 }] };
     const reply = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+    // The first read answers at once; the second (the 60 s poll) hangs until released, with the
+    // list from before the Keep; reads after that see the change.
     let gets = 0;
     let release: () => void = () => {};
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
@@ -3501,6 +3516,8 @@ describe('attack watch', () => {
 });
 
 describe('firewall', () => {
+  // fakeFirewall is a machine's firewall that behaves like the real one: blocks before allows, the
+  // dashboard's own address refused, the default waiting to be kept.
   function fakeFirewall(over: Partial<FirewallStatus> = {}) {
     let st: FirewallStatus = {
       full: true,
@@ -3677,6 +3694,7 @@ describe('firewall', () => {
       </ToastProvider>,
     );
     expect(await screen.findByText('Dropped most')).toBeInTheDocument();
+    // 45.142.120.11 is in a blocked network; 198.51.100.9 is not, so it can be blocked from here.
     const top = screen.getByText('Dropped most').closest('.fw-top') as HTMLElement;
     expect(within(top).getByText('blocked')).toBeInTheDocument();
     expect(within(top).queryByRole('button', { name: 'Block 45.142.120.11' })).not.toBeInTheDocument();

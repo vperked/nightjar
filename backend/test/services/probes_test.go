@@ -10,6 +10,7 @@ import (
 	"nightjar/internal/services"
 )
 
+// serve answers each connection on a local port with reply(conn), and returns host:port.
 func serve(t *testing.T, reply func(net.Conn)) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -80,8 +81,8 @@ func mysqlPacket(body []byte) []byte {
 
 func TestMySQLCheck(t *testing.T) {
 	greeting := mysqlPacket(append([]byte{10}, []byte("11.4.3-MariaDB\x00rest-of-handshake")...))
-	tooMany := mysqlPacket(append([]byte{0xff, 0x10, 0x04}, []byte("Too many connections")...))
-	notAllowed := mysqlPacket(append([]byte{0xff, 0x6a, 0x04}, []byte("Host '10.0.0.9' is not allowed")...))
+	tooMany := mysqlPacket(append([]byte{0xff, 0x10, 0x04}, []byte("Too many connections")...))              // 1040
+	notAllowed := mysqlPacket(append([]byte{0xff, 0x6a, 0x04}, []byte("Host '10.0.0.9' is not allowed")...)) // 1130
 	for _, c := range []struct {
 		name  string
 		reply []byte
@@ -174,6 +175,8 @@ func TestNewTypesValidate(t *testing.T) {
 	}
 }
 
+// With a password, AUTH goes first as a RESP array; a refused password is down, and so is LOADING,
+// which a server with a password hides from a PING sent without one.
 func TestRedisCheckWithPassword(t *testing.T) {
 	for _, c := range []struct {
 		name, authReply, pingReply string
@@ -191,7 +194,7 @@ func TestRedisCheckWithPassword(t *testing.T) {
 			addr := serve(t, func(conn net.Conn) {
 				r := bufio.NewReader(conn)
 				var lines []string
-				for i := 0; i < 5; i++ {
+				for i := 0; i < 5; i++ { // *2, $4, AUTH, $n, password
 					l, err := r.ReadString('\n')
 					if err != nil {
 						return

@@ -1,3 +1,5 @@
+/* What went wrong: findings read out of the logs */
+
 .dx-panel {
   display: grid;
   gap: 8px;
@@ -157,6 +159,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* One line in a list row: the cause in its tone. */
 .dx-cause {
   font-family: var(--sans);
   font-weight: 500;

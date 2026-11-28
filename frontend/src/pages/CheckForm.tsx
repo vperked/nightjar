@@ -37,6 +37,7 @@ const TARGET_HINT: Record<CheckType, string> = {
   docker: 'container name',
 };
 
+// ContainerPick chooses a Docker container by name; without Docker the name is typed.
 function ContainerPick({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
   const [list, setList] = useState<ContainersResponse>();
   useEffect(() => {
@@ -59,6 +60,7 @@ function ContainerPick({ value, onChange, label }: { value: string; onChange: (v
   );
 }
 
+// Schedules most jobs use, offered as one click.
 const SCHEDULES = [
   { value: '0 3 * * *', label: 'nightly at 3:00' },
   { value: '@hourly', label: 'hourly' },
@@ -118,6 +120,8 @@ function NumberInput({ value, onChange, unit, label, min, max, step }: { value: 
   );
 }
 
+// parseStatuses reads the expected status codes, reporting any entry that isn't a single code
+// (so "200-299" is rejected) rather than dropping it.
 const parseStatuses = (raw: string) => {
   const codes: number[] = [];
   const bad: string[] = [];
@@ -129,6 +133,7 @@ const parseStatuses = (raw: string) => {
   return { codes, bad };
 };
 
+// blankNumber names the first number field on show that was left empty, if any.
 const blankNumber = (d: CheckSpec): string | undefined => {
   const shown: [string, number | undefined][] =
     d.type === 'heartbeat'
@@ -148,8 +153,10 @@ const blankNumber = (d: CheckSpec): string | undefined => {
   return shown.find(([, v]) => Number.isNaN(v))?.[0];
 };
 
+// A target means different things by type: a heartbeat's ping token, a container name, a plugin id.
 const OWN_TARGET: CheckType[] = ['heartbeat', 'docker', 'plugin'];
 
+// TestResult says whether the target answered the test, in words as well as colour.
 function TestResult({ result, target }: { result: CheckResult; target: string }) {
   const ms = result.latency_ms === null ? '' : ` · ${Math.round(result.latency_ms)} ms`;
   return (
@@ -160,6 +167,8 @@ function TestResult({ result, target }: { result: CheckResult; target: string })
   );
 }
 
+// PluginTarget picks a plugin's check and argument; the target is the plugin's id, then a colon
+// and the argument if any.
 function PluginTarget({ target, onChange }: { target: string; onChange: (t: string) => void }) {
   const [plugins, setPlugins] = useState<Plugin[]>();
   useEffect(() => {
@@ -204,6 +213,8 @@ function PluginTarget({ target, onChange }: { target: string; onChange: (t: stri
   );
 }
 
+// ServerField picks which watched server the check runs on; shown only when servers with the
+// agent exist.
 function ServerField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [hosts, setHosts] = useState<{ id: string; name: string }[]>();
   useEffect(() => {
@@ -222,6 +233,8 @@ function ServerField({ value, onChange }: { value: string; onChange: (v: string)
   );
 }
 
+// RepairFields says what Nightjar does when the check goes down: nothing, restart a system
+// service, or run a script from the repairs folder.
 function RepairFields({ repair, onChange }: { repair?: Repair; onChange: (r: Repair | undefined) => void }) {
   const [units, setUnits] = useState<string[]>();
   const [scripts, setScripts] = useState<RepairsResponse>();
@@ -312,23 +325,29 @@ function RepairFields({ repair, onChange }: { repair?: Repair; onChange: (r: Rep
   );
 }
 
+// CheckForm adds a check, or edits the one in `initial` (which may rename it).
 export function CheckForm({ initial, server, onSaved, onCancel }: { initial?: CheckSpec; server?: string; onSaved: (spec: CheckSpec) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState<CheckSpec>(initial ?? { ...NEW_CHECK, server });
   const [statuses, setStatuses] = useState((initial?.expected_status ?? []).join(', '));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  // The last test and the check it ran; editing the check makes it stale.
   const [tested, setTested] = useState<{ result: CheckResult; key: string }>();
   const notify = useToast();
   const set = <K extends keyof CheckSpec>(key: K, value: CheckSpec[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   const spec = (): CheckSpec => ({ ...draft, expected_status: draft.type === 'http' ? parseStatuses(statuses).codes : null });
+  // invalid says what must be fixed before the check can be tested or saved.
   const invalid = (): string | undefined => {
     const blank = blankNumber(draft);
     if (blank) return `${blank} is empty. Give it a number.`;
     const { bad } = draft.type === 'http' ? parseStatuses(statuses) : { bad: [] };
     if (bad.length) return `${bad.map((b) => `“${b}”`).join(', ')} ${bad.length === 1 ? 'is not a status code' : 'are not status codes'}. List single codes, such as 200, 204.`;
   };
+  // Switching to or from these types starts the target afresh (a new heartbeat gets its token when
+  // added) so a hidden old target isn't saved. Returning to the edited check's own type restores
+  // it.
   const setType = (type: CheckType) =>
     setDraft((d) => {
       if (type === d.type) return d;
@@ -372,6 +391,7 @@ export function CheckForm({ initial, server, onSaved, onCancel }: { initial?: Ch
     }
   };
 
+  // Saving tests the target first; one that doesn't answer needs a second click ("Save anyway").
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const s = spec();
@@ -380,6 +400,7 @@ export function CheckForm({ initial, server, onSaved, onCancel }: { initial?: Ch
       setError(problem);
       return;
     }
+    // A heartbeat has nothing to reach; it waits for its job's pings.
     if (!s.paused && !current && s.type !== 'heartbeat') {
       const result = await runTest(s);
       if (!result?.up) return;

@@ -14,21 +14,27 @@ import (
 	"time"
 )
 
+// Command is one program to run for a check or an update.
 type Command struct {
-	Argv    []string
-	Dir     string
-	Env     []string
-	User    string
+	Argv []string
+	Dir  string
+	Env  []string // extra KEY=value pairs
+	// User runs it as that account (a checkout's owner, say), so files it writes keep their owner.
+	User string
+	// Root marks commands that need root; without it they run through passwordless sudo.
 	Root    bool
 	Timeout time.Duration
-	Output  io.Writer
+	// Output, when set, also gets what the command prints as it prints it.
+	Output io.Writer
 }
 
+// Output is what a command printed and how it exited.
 type Output struct {
 	Stdout, Stderr string
 	Code           int
 }
 
+// Tail is the end of the output, where a failing command usually says why.
 func (o Output) Tail(n int) string {
 	s := o.Stderr
 	if len(bytes.TrimSpace([]byte(s))) == 0 {
@@ -41,12 +47,15 @@ func (o Output) Tail(n int) string {
 	return s
 }
 
+// Runner runs a command. err is set when it could not start or timed out, not for a non-zero
+// exit, which Output.Code reports. Tests substitute a fake.
 type Runner func(ctx context.Context, c Command) (Output, error)
 
 var passthroughEnv = []string{"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR"}
 
 const defaultPath = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+// Exec runs commands on this machine with a minimal environment.
 func Exec(ctx context.Context, c Command) (Output, error) {
 	if c.Timeout > 0 {
 		var cancel context.CancelFunc
@@ -64,6 +73,7 @@ func Exec(ctx context.Context, c Command) (Output, error) {
 	}
 	argv := c.Argv
 	root := os.Geteuid() == 0
+	// sudo clears the environment it is given, so what the command needs goes through env.
 	sudo := func(args ...string) []string {
 		if len(c.Env) > 0 {
 			args = append(append(args, "env"), c.Env...)
@@ -91,6 +101,9 @@ func Exec(ctx context.Context, c Command) (Output, error) {
 	if c.Output != nil {
 		cmd.Stdout, cmd.Stderr = io.MultiWriter(&stdout, c.Output), io.MultiWriter(&stderr, c.Output)
 	}
+	// On timeout the whole group is killed: runuser, sudo and sh -c start the real work as a child
+	// that killing only them would leave running. Whatever still holds the output open after that
+	// is not waited for.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
@@ -99,6 +112,7 @@ func Exec(ctx context.Context, c Command) (Output, error) {
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
+	// It finished but left something running that holds its output open.
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
@@ -115,13 +129,19 @@ func isCurrentUser(name string) bool {
 	return err == nil && u.Username == name
 }
 
+// MaxOutput is the most of each stream an Output keeps: half from the start, half from the end.
+// Without it, endless build output would fill the agent's 128 MB mid-update.
 const MaxOutput = 4 << 20
 
+// OutputBuffer keeps what a command prints up to MaxOutput: its start, where a parser looks,
+// and its end, where a failure is explained. The middle is dropped and String says how much.
+// The zero value is ready to use; like bytes.Buffer, one writer at a time.
 type OutputBuffer struct {
-	head      []byte
+	head []byte
+	// tail is a ring of the last bytes once head is full.
 	tail      []byte
 	end       int
-	tailBytes int64
+	tailBytes int64 // written to tail in all
 }
 
 const outputHalf = MaxOutput / 2
@@ -141,6 +161,7 @@ func (b *OutputBuffer) Write(p []byte) (int, error) {
 		p = p[len(p)-outputHalf:]
 	}
 	if len(b.tail) < outputHalf {
+		// Still filling: grows as needed, so short output takes little.
 		room := outputHalf - len(b.tail)
 		take := min(room, len(p))
 		b.tail = append(b.tail, p[:take]...)
@@ -155,6 +176,7 @@ func (b *OutputBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+// Len is how many bytes it keeps.
 func (b *OutputBuffer) Len() int { return len(b.head) + len(b.tail) }
 
 func (b *OutputBuffer) String() string {
@@ -170,4 +192,5 @@ func (b *OutputBuffer) String() string {
 	return string(b.head) + string(tail)
 }
 
+// shell runs a command line with sh.
 func shell(line string) []string { return []string{"sh", "-c", line} }

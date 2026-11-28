@@ -6,12 +6,13 @@ import (
 	"sync"
 )
 
+// RotatingFile is an io.Writer that rotates at maxBytes, keeping backups as path.1 … path.N.
 type RotatingFile struct {
 	mu       sync.Mutex
 	path     string
 	maxBytes int64
 	backups  int
-	f        *os.File
+	f        *os.File // nil after a rotation whose new file could not be opened
 	size     int64
 }
 
@@ -51,10 +52,13 @@ func (r *RotatingFile) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.f == nil {
+		// The last rotation moved the file away but could not open a new one: retry only the open,
+		// or each write would push every backup out.
 		if err := r.open(); err != nil {
 			return 0, err
 		}
 	}
+	// An empty file is not rotated, however big the write: that would only shift the backups along.
 	if r.maxBytes > 0 && r.size > 0 && r.size+int64(len(p)) > r.maxBytes {
 		if err := r.rotate(); err != nil {
 			return 0, err

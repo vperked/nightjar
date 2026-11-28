@@ -7,6 +7,7 @@ import (
 	"strings"
 )
 
+// Notification is one alert the monitor raised, whether or not it went anywhere.
 type Notification struct {
 	ID       int64           `json:"id"`
 	TS       float64         `json:"ts"`
@@ -16,23 +17,31 @@ type Notification struct {
 	Body     string          `json:"body"`
 	Fields   json.RawMessage `json:"fields"`
 	Subject  string          `json:"subject,omitempty"`
-	Status   string          `json:"status"`
-	Channels []string        `json:"channels"`
-	Error    string          `json:"error,omitempty"`
-	Read     bool            `json:"read"`
+	// Status is sent, failed, held (until quiet hours end, or after too many alerts at once),
+	// digest (sent in that summary), muted, maintenance (raised during planned downtime), kept (no
+	// channel takes it) or throttled (kept back while its subject flaps, or with no store to hold
+	// it).
+	Status string `json:"status"`
+	// Channels are where it was delivered, or where it will go once held.
+	Channels []string `json:"channels"`
+	Error    string   `json:"error,omitempty"`
+	Read     bool     `json:"read"`
 }
 
+// NotificationQuery filters the notification history. Zero values match everything.
 type NotificationQuery struct {
 	Search     string
 	Severities []string
 	Area       string
 	Unread     bool
-	Before     int64
+	Before     int64 // only notifications older than this ID, for paging
 	Limit      int
 }
 
+// NotificationCounts sums up what is unread.
 type NotificationCounts struct {
-	Unread int    `json:"unread"`
+	Unread int `json:"unread"`
+	// Alerts are unread warnings and criticals; the rest is information and recoveries.
 	Alerts int    `json:"alerts"`
 	Worst  string `json:"worst,omitempty"`
 	Latest int64  `json:"latest"`
@@ -40,6 +49,7 @@ type NotificationCounts struct {
 
 const notificationColumns = "id, ts, area, severity, title, body, fields, subject, status, channels, error, read"
 
+// AddNotification stores a notification and returns its ID (0 when the store is unavailable).
 func (s *Store) AddNotification(n Notification) int64 {
 	channels, _ := json.Marshal(nonNil(n.Channels))
 	if len(n.Fields) == 0 {
@@ -61,6 +71,7 @@ func (s *Store) AddNotification(n Notification) int64 {
 	return id
 }
 
+// SetNotificationStatus records how delivering a notification went.
 func (s *Store) SetNotificationStatus(id int64, status string, channels []string, errText string) {
 	list, _ := json.Marshal(nonNil(channels))
 	if err := s.tx(func(tx *sql.Tx) error {
@@ -71,6 +82,7 @@ func (s *Store) SetNotificationStatus(id int64, status string, channels []string
 	}
 }
 
+// Notifications returns the newest notifications matching q, and how many match in all.
 func (s *Store) Notifications(q NotificationQuery) ([]Notification, int) {
 	where, args := q.where()
 	db, unlock := s.lock()
@@ -131,6 +143,7 @@ func joinWhere(where, clause string) string {
 	return where + " AND " + clause
 }
 
+// HeldNotifications returns the notifications waiting for quiet hours to end, oldest first.
 func (s *Store) HeldNotifications() []Notification {
 	db, unlock := s.lock()
 	defer unlock()
@@ -145,6 +158,8 @@ func (s *Store) HeldNotifications() []Notification {
 	return scanNotifications(rows)
 }
 
+// NotificationsBetween returns the notifications from `from` to `to`, oldest first, at most limit:
+// the newest when there are more, since callers explain what happened just before `to`.
 func (s *Store) NotificationsBetween(from, to float64, limit int) []Notification {
 	db, unlock := s.lock()
 	defer unlock()
@@ -178,6 +193,7 @@ func scanNotifications(rows *sql.Rows) []Notification {
 	return out
 }
 
+// MarkNotificationsRead marks the given notifications (or, with all, every one) read or unread.
 func (s *Store) MarkNotificationsRead(ids []int64, all, read bool) error {
 	return s.tx(func(tx *sql.Tx) error {
 		if all {
@@ -193,6 +209,7 @@ func (s *Store) MarkNotificationsRead(ids []int64, all, read bool) error {
 	})
 }
 
+// NotificationCounts sums up the unread notifications.
 func (s *Store) NotificationCounts() NotificationCounts {
 	var c NotificationCounts
 	db, unlock := s.lock()
@@ -215,6 +232,7 @@ func (s *Store) NotificationCounts() NotificationCounts {
 	return c
 }
 
+// PruneNotifications deletes notifications older than the cutoff, keeping held ones.
 func (s *Store) PruneNotifications(olderThan float64) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("DELETE FROM notifications WHERE ts < ? AND status != 'held'", olderThan)

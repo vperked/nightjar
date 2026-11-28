@@ -10,10 +10,16 @@ import (
 	"sync"
 )
 
+// standIn is a hash no password matches, checked when no viewer has the name signed in with.
 var standIn = sync.OnceValue(func() string { return hashPassword("\x00stand-in") })
+
+// Viewers are read-only accounts the admin makes. They sign in like the admin and see everything a
+// signed-in browser sees, except what holds secrets, but cannot change anything. They have no
+// two-factor of their own; the admin removes one to lock it out.
 
 const viewersKey = "auth.viewers"
 
+// MaxViewers is how many viewer accounts there can be.
 const MaxViewers = 50
 
 var (
@@ -21,6 +27,7 @@ var (
 	ErrNoViewer     = errors.New("no viewer with that name")
 )
 
+// Role is what a signed-in account may do.
 type Role string
 
 const (
@@ -28,11 +35,13 @@ const (
 	RoleViewer Role = "viewer"
 )
 
+// Who is a signed-in account.
 type Who struct {
 	Username string `json:"username"`
 	Role     Role   `json:"role"`
 }
 
+// Admin reports whether the account may change things.
 func (w Who) Admin() bool { return w.Role == RoleAdmin }
 
 type viewer struct {
@@ -41,10 +50,12 @@ type viewer struct {
 	Created  float64 `json:"created"`
 }
 
+// Viewer is a viewer account as the admin sees it.
 type Viewer struct {
 	Username string  `json:"username"`
 	Created  float64 `json:"created"`
-	Sessions int     `json:"sessions"`
+	// Sessions is how many browsers it is signed in on.
+	Sessions int `json:"sessions"`
 }
 
 func (a *Accounts) loadViewers() {
@@ -72,6 +83,7 @@ func (a *Accounts) saveViewersLocked(vs []viewer) error {
 	return nil
 }
 
+// Viewers lists the viewer accounts, oldest first.
 func (a *Accounts) Viewers() []Viewer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -88,6 +100,7 @@ func (a *Accounts) Viewers() []Viewer {
 	return out
 }
 
+// AddViewer makes a viewer account. Its name may not be the admin's or another viewer's.
 func (a *Accounts) AddViewer(username, password string) error {
 	username = strings.TrimSpace(username)
 	if err := validate(username, password); err != nil {
@@ -113,6 +126,8 @@ func (a *Accounts) AddViewer(username, password string) error {
 	return nil
 }
 
+// ChangeViewerPassword is a viewer changing its own password: it needs the current one, and signs
+// out the viewer's other browsers, keeping the one with keepToken.
 func (a *Accounts) ChangeViewerPassword(username, current, next, keepToken string) error {
 	a.mu.Lock()
 	i := a.viewerIndexLocked(username)
@@ -133,6 +148,7 @@ func (a *Accounts) ChangeViewerPassword(username, current, next, keepToken strin
 	hash := hashPassword(next)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Removed, or its password changed, while the passwords were hashed: nothing to change.
 	if i = a.viewerIndexLocked(username); i < 0 || a.viewers[i].Hash != v.Hash {
 		return ErrWrongCurrent
 	}
@@ -146,6 +162,7 @@ func (a *Accounts) ChangeViewerPassword(username, current, next, keepToken strin
 	return nil
 }
 
+// SetViewerPassword gives a viewer a new password and signs it out everywhere.
 func (a *Accounts) SetViewerPassword(username, password string) error {
 	if err := validate(strings.TrimSpace(username), password); err != nil {
 		return err
@@ -166,6 +183,7 @@ func (a *Accounts) SetViewerPassword(username, password string) error {
 	return nil
 }
 
+// RemoveViewer deletes a viewer account and signs it out everywhere.
 func (a *Accounts) RemoveViewer(username string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -187,6 +205,7 @@ func (a *Accounts) viewerIndexLocked(username string) int {
 	return slices.IndexFunc(a.viewers, func(v viewer) bool { return strings.EqualFold(v.Username, username) })
 }
 
+// endSessionsLocked signs out every session whose user matches.
 func (a *Accounts) endSessionsLocked(match func(hash, user string) bool) {
 	var gone []string
 	for h, s := range a.sessions {
@@ -200,6 +219,9 @@ func (a *Accounts) endSessionsLocked(match func(hash, user string) bool) {
 	}
 }
 
+// Login checks a username and password against the admin and every viewer, and says who it is.
+// Every account's password is checked whatever the name, so timing reveals neither which names
+// exist nor whether one is a viewer's.
 func (a *Accounts) Login(username, password string) (Who, error) {
 	a.mu.Lock()
 	ad := a.admin
@@ -230,6 +252,8 @@ func (a *Accounts) Login(username, password string) (Who, error) {
 	return who, nil
 }
 
+// SessionWho is who a cookie value is signed in as, keeping the session alive; ok is false for no
+// live session, or one whose viewer has been removed.
 func (a *Accounts) SessionWho(token string) (who Who, ok bool) {
 	user, ok := a.valid(token)
 	if !ok {

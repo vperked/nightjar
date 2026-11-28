@@ -4,24 +4,29 @@ import (
 	"database/sql"
 )
 
+// Sample is one server's minute: averages, peaks, and Up, the share of its checks answered. A nil
+// field had no reading (no sensor or agent).
 type Sample struct {
-	Host       string   `json:"-"`
-	TS         float64  `json:"t"`
-	Up         float64  `json:"up"`
-	CPU        *float64 `json:"cpu"`
-	CPUMax     *float64 `json:"cpu_max"`
-	Mem        *float64 `json:"mem"`
-	MemMax     *float64 `json:"mem_max"`
-	Temp       *float64 `json:"temp"`
-	TempMax    *float64 `json:"temp_max"`
-	Disk       *float64 `json:"disk"`
-	Rx         *float64 `json:"rx"`
-	Tx         *float64 `json:"tx"`
-	Latency    *float64 `json:"latency"`
+	Host    string   `json:"-"`
+	TS      float64  `json:"t"`
+	Up      float64  `json:"up"`
+	CPU     *float64 `json:"cpu"`
+	CPUMax  *float64 `json:"cpu_max"`
+	Mem     *float64 `json:"mem"`
+	MemMax  *float64 `json:"mem_max"`
+	Temp    *float64 `json:"temp"`
+	TempMax *float64 `json:"temp_max"`
+	Disk    *float64 `json:"disk"`
+	Rx      *float64 `json:"rx"`
+	Tx      *float64 `json:"tx"`
+	Latency *float64 `json:"latency"`
+	// LatencyMax is the slowest answer; minutes stored before it was kept use their average.
 	LatencyMax *float64 `json:"latency_max"`
-	Minutes    int      `json:"minutes"`
+	// Minutes is how many stored minutes a bucket stands for (1 for a stored row).
+	Minutes int `json:"minutes"`
 }
 
+// AddSamples stores finished minutes.
 func (s *Store) AddSamples(rows []Sample) {
 	if len(rows) == 0 {
 		return
@@ -40,6 +45,8 @@ func (s *Store) AddSamples(rows []Sample) {
 	}
 }
 
+// SampleBuckets summarises a host's samples since since into buckets of width seconds, oldest first,
+// omitting empty buckets. Buckets of an hour or more use hourly rollups, reaching past minute retention.
 func (s *Store) SampleBuckets(host string, since, width float64) []Sample {
 	out := []Sample{}
 	if width <= 0 {
@@ -69,6 +76,7 @@ func (s *Store) SampleBuckets(host string, since, width float64) []Sample {
 		FROM src GROUP BY CAST((ts - ?) / ? AS INTEGER) ORDER BY 1`,
 			host, host, since, host, since, since, since, width, width, since, width)
 	} else {
+		// A minute stored before peaks were kept stands in with its average.
 		rows, err = db.Query(`SELECT ? + CAST((ts - ?) / ? AS INTEGER) * ?, AVG(up), AVG(cpu), MAX(cpu_max), AVG(mem), MAX(COALESCE(mem_max, mem)),
 		AVG(temp), MAX(temp_max), AVG(disk), AVG(rx), AVG(tx), AVG(latency), MAX(COALESCE(latency_max, latency)), COUNT(*)
 		FROM samples WHERE host = ? AND ts >= ? GROUP BY CAST((ts - ?) / ? AS INTEGER) ORDER BY 1`,
@@ -93,6 +101,9 @@ func (s *Store) SampleBuckets(host string, since, width float64) []Sample {
 	return out
 }
 
+// RollupSamples folds every finished hour's minutes into samples_hourly (and down minutes into
+// samples_down) for every host, and returns how many hours it wrote. The first run rolls up
+// everything; later runs redo the last rolled-up hour so a late-stored minute still counts.
 func (s *Store) RollupSamples(now float64) int {
 	db, unlock := s.lock()
 	defer unlock()
@@ -121,12 +132,14 @@ func (s *Store) RollupSamples(now float64) int {
 		return 0
 	}
 	n, _ := res.RowsAffected()
+	// Down minutes of the same hours, for listing outages after the minutes are gone.
 	if _, err := db.Exec(`INSERT OR IGNORE INTO samples_down (host, ts) SELECT host, ts FROM samples WHERE ts >= ? AND ts < ? AND up < 0.5`, from, until); err != nil {
 		log.Warn("Samples rollup failed", "err", err)
 	}
 	return int(n)
 }
 
+// PruneHourlySamples deletes rolled-up hours older than the cutoff.
 func (s *Store) PruneHourlySamples(olderThan float64) {
 	db, unlock := s.lock()
 	defer unlock()
@@ -138,6 +151,8 @@ func (s *Store) PruneHourlySamples(olderThan float64) {
 	}
 }
 
+// DownMinutes are a host's minutes since `since` in which it missed most of its checks, oldest
+// first, from kept minutes and from samples_down for older ones.
 func (s *Store) DownMinutes(host string, since float64) []float64 {
 	db, unlock := s.lock()
 	defer unlock()
@@ -161,6 +176,7 @@ func (s *Store) DownMinutes(host string, since float64) []float64 {
 	return out
 }
 
+// DeleteSamples forgets a host's history, when it stops being watched.
 func (s *Store) DeleteSamples(host string) {
 	db, unlock := s.lock()
 	defer unlock()
@@ -171,6 +187,7 @@ func (s *Store) DeleteSamples(host string) {
 	}
 }
 
+// PruneSamples deletes minutes older than the cutoff.
 func (s *Store) PruneSamples(olderThan float64) {
 	db, unlock := s.lock()
 	defer unlock()
@@ -189,6 +206,9 @@ func nf(v sql.NullFloat64) *float64 {
 	return &x
 }
 
+// RecordSamples adds a host's stored minutes to a check's history, one result a minute, up when
+// most of the minute's polls answered. It moves a server watched with no agent into an uptime
+// check.
 func (s *Store) RecordSamples(service string, samples []Sample) error {
 	db, unlock := s.lock()
 	defer unlock()

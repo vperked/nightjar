@@ -141,6 +141,7 @@ func TestHTTPCheckFailsWhenTheBodyBreaksOff(t *testing.T) {
 func TestTLSCheckAcceptsURLTargets(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
+	// The test server's certificate is untrusted, so reaching the handshake shows the URL was understood.
 	if r := services.Run(spec("tls", srv.URL+"/some/path")); r.Up || !strings.HasPrefix(r.Detail, "TLS error") {
 		t.Fatalf("got up=%v %s", r.Up, r.Detail)
 	}

@@ -1,3 +1,6 @@
+// Package report sums up a week for Discord, on Monday mornings unless set otherwise: uptime,
+// incidents and their causes, what Nightjar repaired, what made the most noise, and what is coming
+// (a disk filling, a certificate expiring, a heartbeat that stopped).
 package report
 
 import (
@@ -20,22 +23,24 @@ import (
 
 var log = logx.Component("Report")
 
+// Report is one week.
 type Report struct {
-	From      float64          `json:"from"`
-	To        float64          `json:"to"`
-	Checks    []CheckLine      `json:"checks"`
-	Overall   *float64         `json:"overall"`
-	Incidents int              `json:"incidents"`
-	Open      int              `json:"open"`
-	Down      float64          `json:"down"`
-	Causes    []Count          `json:"causes"`
-	Top       []IncidentLine   `json:"top"`
-	Repairs   int              `json:"repairs"`
-	Fixed     int              `json:"fixed"`
-	Alerts    int              `json:"alerts"`
-	Noisiest  []Count          `json:"noisiest"`
-	Forecasts []string         `json:"forecasts"`
-	Plex      *plexstats.Stats `json:"plex,omitempty"`
+	From      float64        `json:"from"`
+	To        float64        `json:"to"`
+	Checks    []CheckLine    `json:"checks"` // worst first
+	Overall   *float64       `json:"overall"`
+	Incidents int            `json:"incidents"`
+	Open      int            `json:"open"`
+	Down      float64        `json:"down"` // seconds in incidents
+	Causes    []Count        `json:"causes"`
+	Top       []IncidentLine `json:"top"`
+	Repairs   int            `json:"repairs"`
+	Fixed     int            `json:"fixed"`
+	Alerts    int            `json:"alerts"`
+	Noisiest  []Count        `json:"noisiest"`
+	Forecasts []string       `json:"forecasts"`
+	// Plex is the week on Plex, when Nightjar watches it.
+	Plex *plexstats.Stats `json:"plex,omitempty"`
 }
 
 type CheckLine struct {
@@ -57,6 +62,7 @@ type IncidentLine struct {
 	Open    bool    `json:"open"`
 }
 
+// kindWords names a cause in the report.
 var kindWords = map[string]string{
 	"memory": "out of memory", "disk": "disk full", "hardware": "hardware", "restart": "machine restarted", "crash": "crashed service",
 	"network": "network", "change": "after a change", "overload": "overloaded", "check": "the check's own error",
@@ -64,6 +70,7 @@ var kindWords = map[string]string{
 
 var tlsDaysRE = regexp.MustCompile(`valid for (\d+) day`)
 
+// Make sums up the week before now.
 func Make(c *monitor.Context, now time.Time) Report {
 	to := float64(now.Unix())
 	from := to - 7*86400
@@ -175,6 +182,8 @@ func counted(m map[string]int, name func(string) string) []Count {
 	return out
 }
 
+// diskForecast fits a line to the last two weeks of disk use and says when it reaches full, if
+// within three months.
 func diskForecast(c *monitor.Context, to float64) string {
 	var xs, ys []float64
 	for _, s := range c.Store.SampleBuckets(analytics.Local, to-14*86400, 6*3600) {
@@ -201,7 +210,7 @@ func diskForecast(c *monitor.Context, to float64) string {
 	if den == 0 {
 		return ""
 	}
-	slope := num / den
+	slope := num / den // percent a day
 	last := ys[len(ys)-1]
 	if slope < 0.05 || last >= 100 {
 		return ""
@@ -213,6 +222,7 @@ func diskForecast(c *monitor.Context, to float64) string {
 	return fmt.Sprintf("The disk is %.0f%% full and growing %.1f%% a day: full in about %d days", last, slope, int(math.Round(days)))
 }
 
+// Send posts the report to Discord (and wherever system alerts go).
 func Send(c *monitor.Context, r Report) bool {
 	if c.Webhook == nil {
 		return false
@@ -289,13 +299,16 @@ func plural(n int, w string) string {
 
 const sentKey = "report.sent"
 
+// retryEvery is how long after a weekly report that did not get through it is tried again.
 const retryEvery = 30 * time.Minute
 
+// When is a weekday and time, "Mon 09:00".
 type When struct {
 	Day    time.Weekday
 	Minute int
 }
 
+// ParseWhen reads "Mon 09:00".
 func ParseWhen(s string) (When, error) {
 	day, clock, ok := strings.Cut(strings.TrimSpace(s), " ")
 	days := map[string]time.Weekday{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6}
@@ -310,8 +323,11 @@ func ParseWhen(s string) (When, error) {
 	return When{d, h*60 + m}, nil
 }
 
+// Last is the latest time at or before now that the report is due.
 func (w When) Last(now time.Time) time.Time {
 	back := (int(now.Weekday()) - int(w.Day) + 7) % 7
+	// Built from the clock time, not midnight plus a duration: a DST day is 23 or 25 hours and the
+	// report would be an hour off.
 	t := time.Date(now.Year(), now.Month(), now.Day()-back, w.Minute/60, w.Minute%60, 0, 0, now.Location())
 	if t.After(now) {
 		t = t.AddDate(0, 0, -7)
@@ -319,14 +335,19 @@ func (w When) Last(now time.Time) time.Time {
 	return t
 }
 
+// Next is the first time after now that the report is due.
 func (w When) Next(now time.Time) time.Time { return w.Last(now).AddDate(0, 0, 7) }
 
+// Schedule sends the report when it is due, until stop closes. A report missed by more than a day
+// (machine off) is skipped rather than sent late.
 func Schedule(stop <-chan struct{}, c *monitor.Context) {
 	if c.Store.Meta(sentKey) == "" {
+		// A new install starts counting now, so its first report covers a whole week.
 		c.Store.SetMeta(sentKey, strconv.FormatInt(time.Now().Unix(), 10))
 	}
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	// tried is when an undelivered report was last tried; it is retried every retryEvery while due.
 	var tried time.Time
 	for {
 		select {
@@ -348,6 +369,7 @@ func Schedule(stop <-chan struct{}, c *monitor.Context) {
 		if sent >= due.Unix() || now.Sub(due) > 24*time.Hour || now.Sub(tried) < retryEvery {
 			continue
 		}
+		// Marked sent only once delivered, so a brief outage does not lose the week's report.
 		if !Send(c, Make(c, now)) {
 			tried = now
 			log.Warn("Weekly report not delivered; trying again later", "in", retryEvery)

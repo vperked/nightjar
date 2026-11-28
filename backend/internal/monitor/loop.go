@@ -12,6 +12,7 @@ import (
 
 const metricsRetryDelay = 300
 
+// Loop owns the handlers and runs them once per check interval.
 type Loop struct {
 	ctx               *Context
 	lastMetricsReport float64
@@ -38,6 +39,7 @@ type Loop struct {
 	drives     *driveWatcher
 }
 
+// NewLoop wires every handler.
 func NewLoop(ctx *Context) *Loop {
 	return &Loop{
 		ctx:        ctx,
@@ -64,8 +66,13 @@ func NewLoop(ctx *Context) *Loop {
 	}
 }
 
+// stopBudget is the most Wait gives checks, repairs and reads still running. It must fit in
+// systemd's TimeoutStopSec (90s) with the rest of shutdown.
 var stopBudget = 30 * time.Second
 
+// Wait blocks until background work from earlier cycles finishes or its time limits pass, and reports
+// whether everything finished. Running updates are waited for in full, since interrupting apt or dpkg
+// can break packages.
 func (l *Loop) Wait() bool {
 	var updates sync.WaitGroup
 	if l.ctx.Updates != nil {
@@ -89,7 +96,9 @@ func (l *Loop) Wait() bool {
 	return finished
 }
 
+// Run executes cycles until ctx is cancelled. A failing cycle is logged and reported, never fatal.
 func (l *Loop) Run(stop context.Context) {
+	// Locked to one OS thread so LoopWaiting can tell the loop's alerts from others'.
 	release := l.ctx.claimThread()
 	defer release()
 	l.services.stop = stop
@@ -98,6 +107,7 @@ func (l *Loop) Run(stop context.Context) {
 		select {
 		case <-stop.Done():
 			return
+		// Read each cycle so a changed interval applies at once.
 		case <-time.After(time.Duration(l.ctx.Cfg.CheckInterval * float64(time.Second))):
 		}
 	}
@@ -115,6 +125,7 @@ func (l *Loop) safeCycle() {
 	l.RunCycle()
 }
 
+// RunCycle collects one snapshot, runs disk cleanup, then evaluates it.
 func (l *Loop) RunCycle() {
 	ctx := l.ctx
 	if ctx.applyPending() {
@@ -137,6 +148,7 @@ func (l *Loop) RunCycle() {
 	l.Evaluate(s)
 }
 
+// Evaluate runs every alert handler on a collected snapshot and publishes it, in alert order.
 func (l *Loop) Evaluate(s *Snapshot) {
 	ctx := l.ctx
 	l.reportMetrics(s.Now)
@@ -169,6 +181,7 @@ func (l *Loop) Evaluate(s *Snapshot) {
 	ctx.setLatest(s)
 }
 
+// localReading is this machine's snapshot in analytics terms; Disk is the fullest partition.
 func localReading(s *Snapshot) analytics.Reading {
 	r := analytics.Reading{Up: true, CPU: &s.CPUPercent, Mem: &s.Memory.Percent, Temp: s.CPUTemp}
 	for _, p := range s.Partitions {
@@ -194,6 +207,7 @@ func (l *Loop) reportMetrics(now float64) {
 		log.Info("Metrics report sent", "to", ctx.AlertDestinations())
 		l.lastMetricsReport = now
 	} else {
+		// Retry in 5 minutes, not every cycle, while Discord is unreachable.
 		log.Warn("Failed to send metrics report to Discord")
 		l.lastMetricsReport = now - ctx.Cfg.MetricsReportInterval + metricsRetryDelay
 	}

@@ -10,6 +10,8 @@ import { formatDuration, plural } from '../format';
 import { usePoll } from '../hooks/usePoll';
 import { IncidentsTabs } from './Incidents';
 
+// The weekly report: the last seven days as the Monday message to Discord sums them up.
+
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 
 export function WeeklyReportPage() {

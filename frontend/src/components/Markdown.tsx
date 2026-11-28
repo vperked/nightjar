@@ -2,14 +2,20 @@ import { Fragment, memo, useMemo, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useCopy } from '../clipboard';
 
+// Markdown renders the docs' small Markdown subset. It builds React elements only, never HTML, so
+// document text cannot run as markup.
+
+// italic is _a phrase_ between underscores, but not snake_case inside a word.
 const italic = /(?<![\w\\])_(?=\S)([^_\n]*?\S)_(?!\w)/g;
 
+// slug turns a heading into its anchor: "When it won't connect" → "when-it-won-t-connect".
 export const slug = (text: string) =>
   text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
+// plain is a line's text without Markdown, for search and anchors.
 export const plain = (text: string) =>
   text
     .replace(/<kbd>([^<]*)<\/kbd>/g, '$1')
@@ -35,6 +41,7 @@ const cells = (line: string) =>
 
 const listItem = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
 
+// parse splits a document into blocks.
 function parse(source: string): Block[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: Block[] = [];
@@ -103,6 +110,7 @@ function parse(source: string): Block[] {
 
 const token = /(`[^`]+`)|(\*\*(?:[^*]|\*(?!\*))+\*\*)|(\[[^\]]+\]\([^)\s]+\))|(<kbd>[^<]+<\/kbd>)|((?<![\w\\])_(?=\S)[^_\n]*?\S_(?!\w))/g;
 
+// DocLink opens dashboard pages and other docs in the app, and external links in a new tab.
 function DocLink({ href, children }: { href: string; children: ReactNode }) {
   if (href.startsWith('/')) return <Link to={href}>{children}</Link>;
   if (href.startsWith('#')) return <a href={href}>{children}</a>;
@@ -112,9 +120,10 @@ function DocLink({ href, children }: { href: string; children: ReactNode }) {
         {children}
       </a>
     );
-  return <>{children}</>;
+  return <>{children}</>; // javascript: and other schemes are not links
 }
 
+// Inline renders a line's code, bold, links and keys.
 function Inline({ text }: { text: string }) {
   const out: ReactNode[] = [];
   let last = 0;
@@ -149,6 +158,7 @@ function Inline({ text }: { text: string }) {
   return <>{out}</>;
 }
 
+// Light syntax colouring for shell and config; everything stays text.
 const codeToken = /(#.*$)|("(?:[^"\\]|\\.)*"|'[^']*')|((?<=\s)--?[A-Za-z][\w-]*(?:=\S*)?)|(\$\{?[A-Za-z_]\w*\}?)/g;
 
 function CodeLine({ line, lang }: { line: string; lang: string }) {
@@ -182,8 +192,10 @@ function CodeLine({ line, lang }: { line: string; lang: string }) {
 
 const LANGS: Record<string, string> = { bash: 'Shell', sh: 'Shell', nginx: 'nginx', json: 'JSON', yaml: 'YAML', env: '.env' };
 
+// CodeBlock is a fenced block with its language and a copy button.
 export function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const code = useRef<HTMLElement>(null);
+  // On plain http the code is selected and the button asks for Ctrl+C.
   const { state, copy, label } = useCopy(text, code);
   const copied = state === 'copied';
   const lines = text.split('\n');
@@ -212,6 +224,7 @@ export function CodeBlock({ lang, text }: { lang: string; text: string }) {
   );
 }
 
+// Quotes opening with **Tip:**, **Note:** or **Warning:** (or GitHub's [!TIP] etc.) become notes.
 const NOTE = /^(?:\*\*(Tip|Note|Warning|Important|Caution):\*\*|\[!(TIP|NOTE|WARNING|IMPORTANT|CAUTION)\])\s*/i;
 const NOTE_ICON: Record<string, string> = {
   tip: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z',
@@ -315,6 +328,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
   );
 }
 
+// A page is parsed once and re-rendered only when it changes, as scrolling redraws the docs page.
 export const Markdown = memo(function Markdown({ source }: { source: string }) {
   const blocks = useMemo(() => parse(source), [source]);
   return (

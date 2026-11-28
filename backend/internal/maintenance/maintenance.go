@@ -1,3 +1,6 @@
+// Package maintenance keeps planned downtime windows, one-off or weekly. While a window is on, the
+// checks it covers don't run, alert, repair or count against uptime; a window over everything also
+// holds back every other alert. Windows can be shown on the status page.
 package maintenance
 
 import (
@@ -17,19 +20,22 @@ import (
 
 const key = "maintenance.windows"
 
+// Window is one planned stretch of downtime: one-off, from Start to End (unix seconds), or weekly,
+// on Days (0 is Sunday) from From to To ("02:00", local time; To before From runs past midnight).
 type Window struct {
 	ID     string   `json:"id"`
 	Title  string   `json:"title"`
-	Checks []string `json:"checks"`
+	Checks []string `json:"checks"` // empty covers everything Nightjar watches
 	Start  float64  `json:"start,omitempty"`
 	End    float64  `json:"end,omitempty"`
 	Days   []int    `json:"days,omitempty"`
 	From   string   `json:"from,omitempty"`
 	To     string   `json:"to,omitempty"`
-	Public bool     `json:"public"`
-	Note   string   `json:"note,omitempty"`
+	Public bool     `json:"public"`         // shown on the status page
+	Note   string   `json:"note,omitempty"` // what visitors read
 }
 
+// Span is one occurrence of a window.
 type Span struct {
 	Start float64 `json:"start"`
 	End   float64 `json:"end"`
@@ -37,8 +43,10 @@ type Span struct {
 
 var clockRE = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 
+// Weekly reports whether the window repeats every week.
 func (w Window) Weekly() bool { return len(w.Days) > 0 }
 
+// Validate tidies a window and says what is wrong with it.
 func (w *Window) Validate() error {
 	w.Title, w.Note = strings.TrimSpace(w.Title), strings.TrimSpace(w.Note)
 	if w.Title == "" || len(w.Title) > 80 {
@@ -80,6 +88,7 @@ func minutes(clock string) int {
 	return h*60 + m
 }
 
+// At is the occurrence that contains now or, failing that, the next one to begin within a week.
 func (w Window) At(now time.Time) (Span, bool) {
 	t := float64(now.Unix())
 	if !w.Weekly() {
@@ -89,16 +98,19 @@ func (w Window) At(now time.Time) (Span, bool) {
 		return Span{}, false
 	}
 	from, to := minutes(w.From), minutes(w.To)
+	// To before From ends the next day.
 	endDay := 0
 	if to <= from {
 		endDay = 1
 	}
+	// Yesterday's may still be running past midnight; then today's and the week's after.
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	for d := -1; d <= 7; d++ {
 		day := midnight.AddDate(0, 0, d)
 		if !slices.Contains(w.Days, int(day.Weekday())) {
 			continue
 		}
+		// Built from the wall clock so daylight saving changes keep the set start and end times.
 		start := time.Date(day.Year(), day.Month(), day.Day(), from/60, from%60, 0, 0, day.Location())
 		end := time.Date(day.Year(), day.Month(), day.Day()+endDay, to/60, to%60, 0, 0, day.Location())
 		if end.After(now) {
@@ -108,15 +120,18 @@ func (w Window) At(now time.Time) (Span, bool) {
 	return Span{}, false
 }
 
+// Active reports whether the window is on at now.
 func (w Window) Active(now time.Time) bool {
 	s, ok := w.At(now)
 	return ok && s.Start <= float64(now.Unix())
 }
 
+// Covers reports whether the window covers the check.
 func (w Window) Covers(check string) bool {
 	return len(w.Checks) == 0 || slices.Contains(w.Checks, check)
 }
 
+// Manager keeps the windows in the store. Its methods are safe for concurrent use.
 type Manager struct {
 	store *storage.Store
 	Now   func() time.Time
@@ -133,6 +148,7 @@ func New(store *storage.Store) *Manager {
 	return m
 }
 
+// List returns every window, soonest first, with ones that are over last.
 func (m *Manager) List() []Window {
 	if m == nil {
 		return []Window{}
@@ -165,6 +181,7 @@ func (m *Manager) persist() error {
 	return m.store.SetMeta(key, string(data))
 }
 
+// Save adds a window (with no ID) or replaces the one with its ID.
 func (m *Manager) Save(w Window) (Window, error) {
 	if err := w.Validate(); err != nil {
 		return Window{}, err
@@ -188,6 +205,7 @@ func (m *Manager) Save(w Window) (Window, error) {
 
 var ErrNotFound = errors.New("no maintenance window with that id")
 
+// Delete removes a window.
 func (m *Manager) Delete(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -199,6 +217,7 @@ func (m *Manager) Delete(id string) error {
 	return m.persist()
 }
 
+// Rename keeps windows pointing at a check after it is renamed.
 func (m *Manager) Rename(oldName, newName string) {
 	if m == nil {
 		return
@@ -208,6 +227,7 @@ func (m *Manager) Rename(oldName, newName string) {
 	changed := false
 	for i := range m.list {
 		if j := slices.Index(m.list[i].Checks, oldName); j >= 0 {
+			// A new slice: copies already handed out by List and For share the old one.
 			checks := slices.Clone(m.list[i].Checks)
 			checks[j] = newName
 			m.list[i].Checks = checks
@@ -219,6 +239,7 @@ func (m *Manager) Rename(oldName, newName string) {
 	}
 }
 
+// For is the window on at now that covers the check, if any.
 func (m *Manager) For(check string, now time.Time) (Window, bool) {
 	if m == nil {
 		return Window{}, false
@@ -233,6 +254,8 @@ func (m *Manager) For(check string, now time.Time) (Window, bool) {
 	return Window{}, false
 }
 
+// Holds reports whether an alert about subject is held back at now: a check's by any window
+// covering it, anything else only by a window over everything.
 func (m *Manager) Holds(subject string, now time.Time) bool {
 	if m == nil {
 		return false
@@ -251,6 +274,7 @@ func (m *Manager) Holds(subject string, now time.Time) bool {
 	return false
 }
 
+// Occurrence is a window's current or next time.
 type Occurrence struct {
 	Window Window  `json:"window"`
 	Start  float64 `json:"start"`
@@ -258,6 +282,7 @@ type Occurrence struct {
 	On     bool    `json:"on"`
 }
 
+// Upcoming lists the windows on now or beginning within the next days, soonest first.
 func (m *Manager) Upcoming(now time.Time, days int) []Occurrence {
 	out := []Occurrence{}
 	limit := float64(now.Unix()) + float64(days)*86400
@@ -269,6 +294,7 @@ func (m *Manager) Upcoming(now time.Time, days int) []Occurrence {
 	return out
 }
 
+// Prune drops one-off windows that ended more than a month ago.
 func (m *Manager) Prune(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

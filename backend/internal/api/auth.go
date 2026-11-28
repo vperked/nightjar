@@ -12,8 +12,12 @@ import (
 	"nightjar/internal/accounts"
 )
 
+// The admin account: create it once with the setup code, then sign in and out.
+
 const cookieName = "nightjar_session"
 
+// deviceCookieName marks a browser that signed in before (see accounts.NewDevice). It goes only to
+// the sign-in routes and lasts a year.
 const (
 	deviceCookieName = "nightjar_device"
 	deviceCookieLife = 365 * 24 * time.Hour
@@ -27,6 +31,10 @@ func sessionCookie(r *http.Request) string {
 	return c.Value
 }
 
+// account describes the admin account for /api/config. Signed out, it says only what the sign-in
+// and setup screens need: whether there is an account, whether it asks for a code, and (for the
+// setup code) which journal to look in. The username and recovery codes are for whoever is signed
+// in.
 func (s *Server) account(signedIn bool, who accounts.Who) map[string]any {
 	if s.cfg.Accounts == nil {
 		return map[string]any{"configured": true}
@@ -37,12 +45,15 @@ func (s *Server) account(signedIn bool, who accounts.Who) map[string]any {
 		if who.Admin() {
 			out["username"], out["recovery_left"] = s.cfg.Accounts.Username(), s.cfg.Accounts.RecoveryLeft()
 		} else {
+			// A viewer has no two-factor of its own; the admin's is not its business.
 			out["username"], out["two_factor"] = who.Username, false
 		}
 	}
 	return out
 }
 
+// setCookie signs the browser in. The cookie is HttpOnly, and Secure when the dashboard is reached
+// over HTTPS (directly or through a proxy that says so).
 func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode,
@@ -56,6 +67,8 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, who accoun
 		writeJSON(w, http.StatusServiceUnavailable, errBody(err.Error()))
 		return
 	}
+	// The cookie lasts as long as a session can at most; the server ends it sooner when unused
+	// (accounts.SessionLife), and auth then clears it.
 	s.setCookie(w, r, token, int(accounts.SessionMaxAge.Seconds()))
 	if who.Admin() {
 		who.Username = s.cfg.Accounts.Username()
@@ -71,9 +84,11 @@ type credentials struct {
 	Username  string `json:"username"`
 	Password  string `json:"password"`
 	SetupCode string `json:"setup_code"`
-	Code      string `json:"code"`
+	Code      string `json:"code"` // the authenticator's, with two-factor sign-in on
 }
 
+// readCredentials reads a sign-in's credentials and starts a try at them (see passwordTry), at the
+// setup code or at the account named; finish ends it.
 func (s *Server) readCredentials(w http.ResponseWriter, r *http.Request, setup bool) (c credentials, finish func(tryResult), ok bool) {
 	if s.cfg.Accounts == nil {
 		writeJSON(w, http.StatusNotFound, errBody("Accounts are not enabled"))
@@ -91,6 +106,7 @@ func (s *Server) readCredentials(w http.ResponseWriter, r *http.Request, setup b
 	return c, finish, ok
 }
 
+// createAdmin makes the admin account (once, with the setup code) and signs this browser in.
 func (s *Server) createAdmin(w http.ResponseWriter, r *http.Request) {
 	c, finish, ok := s.readCredentials(w, r, true)
 	if !ok {
@@ -153,6 +169,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// guessed is how a try went, by the error it ended with: right with none, wrong with one of wrong,
+// and nothing guessed otherwise (a new password too short, say).
 func guessed(err error, wrong ...error) tryResult {
 	if err == nil {
 		return rightGuess
@@ -165,12 +183,18 @@ func guessed(err error, wrong ...error) tryResult {
 	return notAGuess
 }
 
+// accountOf is the account a signed-in request is from, for the per-account limits: the admin's for
+// the API token too.
 func (s *Server) accountOf(who accounts.Who) string {
 	if who.Admin() {
 		return s.cfg.Accounts.Username()
 	}
 	return who.Username
 }
+
+// The signed-in account's own changes ask for the password again, and each counts as a try at it
+// like a sign-in (see passwordTry), so a session left open or stolen can't be used to guess the
+// password.
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Accounts == nil {
@@ -207,6 +231,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"changed": true})
 }
 
+// beginTwoFactor offers a new authenticator secret, to confirm with enableTwoFactor.
 func (s *Server) beginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Accounts == nil {
 		writeJSON(w, http.StatusNotFound, errBody("Accounts are not enabled"))
@@ -220,6 +245,7 @@ func (s *Server) beginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"secret": secret, "link": link})
 }
 
+// enableTwoFactor turns two-factor sign-in on, with the password and a code from the new secret.
 func (s *Server) enableTwoFactor(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Accounts == nil {
 		writeJSON(w, http.StatusNotFound, errBody("Accounts are not enabled"))
@@ -235,6 +261,7 @@ func (s *Server) enableTwoFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	codes, err := s.cfg.Accounts.EnableTwoFactor(in.Password, in.Code, sessionCookie(r))
+	// A wrong code here is for the new authenticator, not a guess at the account.
 	finish(guessed(err, accounts.ErrWrongCurrent))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, errBody(err.Error()))
@@ -265,6 +292,8 @@ func (s *Server) disableTwoFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// Viewers are read-only accounts; only the admin lists, adds and removes them.
 
 func (s *Server) listViewers(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Accounts == nil {

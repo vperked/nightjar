@@ -13,21 +13,27 @@ import (
 	"time"
 )
 
+// HealthPath reports whether the agent is still sampling.
 const HealthPath = "/v1/health"
 
+// Self-check timing: how often it runs, how many misses trigger a restart, and the oldest
+// sample still considered fresh.
 const (
 	HealthEvery = 20 * time.Second
 	HealthFails = 3
 	StaleAfter  = 12 * Interval
 )
 
+// Health is the response served at HealthPath.
 type Health struct {
-	OK        bool    `json:"ok"`
+	OK bool `json:"ok"`
+	// SampleAge is the newest sample's age in seconds, or -1 before the first.
 	SampleAge float64 `json:"sample_age"`
 	Started   float64 `json:"started"`
 	Error     string  `json:"error,omitempty"`
 }
 
+// Restart records why the previous run restarted itself.
 type Restart struct {
 	At     float64 `json:"at"`
 	Reason string  `json:"reason"`
@@ -75,6 +81,7 @@ func healthHandler(s *Sampler, authorized func(*http.Request) bool) http.Handler
 	}
 }
 
+// probeAddress maps an unspecified listen host to loopback for the self-check.
 func probeAddress(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
@@ -86,6 +93,7 @@ func probeAddress(listen string) string {
 	return net.JoinHostPort(host, port)
 }
 
+// SelfCheck polls the agent's own HealthPath, exercising the listener, TLS, auth and sampler.
 type SelfCheck struct {
 	URL    string
 	Token  string
@@ -100,6 +108,7 @@ func newSelfCheck(listen, token string, plain bool) *SelfCheck {
 	return &SelfCheck{URL: scheme + "://" + probeAddress(listen) + HealthPath, Token: token, Client: &http.Client{Timeout: 10 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
+// Check runs one probe and returns nil when healthy.
 func (c *SelfCheck) Check(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL, nil)
 	if err != nil {
@@ -121,6 +130,7 @@ func (c *SelfCheck) Check(ctx context.Context) error {
 	return nil
 }
 
+// Watch probes every interval and calls unhealthy once fails consecutive probes have failed.
 func (c *SelfCheck) Watch(ctx context.Context, every time.Duration, fails int, unhealthy func(reason string)) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -150,6 +160,7 @@ func (c *SelfCheck) Watch(ctx context.Context, every time.Duration, fails int, u
 	}
 }
 
+// underSystemd reports whether a supervisor will restart the agent after it exits.
 func underSystemd() bool { return os.Getenv("INVOCATION_ID") != "" }
 
 func noteRestart(reason string, now time.Time) {
@@ -159,6 +170,7 @@ func noteRestart(reason string, now time.Time) {
 	}
 }
 
+// lastRestart returns the recorded restart reason if it is under a day old.
 func lastRestart(now time.Time) *Restart {
 	b, err := os.ReadFile(restartFile)
 	if err != nil {

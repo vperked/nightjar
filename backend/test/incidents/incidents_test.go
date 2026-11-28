@@ -90,6 +90,7 @@ func TestCausesFromWhatCameBefore(t *testing.T) {
 			t.Errorf("%s: want %s, got %+v", c.name, c.kind, list)
 		}
 	}
+	// A change only counts as the lead-up when it came first.
 	list := incidents.Build([]note{n(100, "updates", "ok", "Radarr updated", "", ""), n(400, "uptime", "critical", "x is down", "", "check:x")}, nil, 1000, nil)
 	if list[0].Events[0].Role != "before" {
 		t.Fatalf("the update is the lead-up: %+v", list[0].Events)
@@ -170,6 +171,8 @@ func TestDraftForVisitors(t *testing.T) {
 	}
 }
 
+// A check that stays down past Join is re-alerted with growing gaps; its incident stays one and
+// closes when it recovers, rather than leaving the first half open for ever.
 func TestALongOutageClosesWhenItRecovers(t *testing.T) {
 	notes := []note{
 		n(0, "uptime", "critical", "plex is down", "timed out", "check:plex"),
@@ -183,6 +186,8 @@ func TestALongOutageClosesWhenItRecovers(t *testing.T) {
 		t.Fatalf("one incident from 0 to the recovery at 3000, got %+v", list)
 	}
 
+	// Something else going wrong long after is its own incident; the first still ends when its
+	// check recovers, even though that comes during the second.
 	notes = []note{
 		n(0, "uptime", "critical", "plex is down", "timed out", "check:plex"),
 		n(5000, "services", "critical", "bazarr failed", "", "unit:bazarr.service"),
@@ -202,6 +207,8 @@ func TestALongOutageClosesWhenItRecovers(t *testing.T) {
 	}
 }
 
+// Alerts with no recovery to follow (a drive warning, a check deleted while down) must not leave
+// their incident ongoing for ever, nor pull in everything that happens afterwards.
 func TestAnIncidentNothingRecoversFromClosesOnceQuiet(t *testing.T) {
 	notes := []note{
 		n(0, "storage", "warning", "sda is wearing out", "", "drive:sda"),
@@ -224,6 +231,7 @@ func TestAnIncidentNothingRecoversFromClosesOnceQuiet(t *testing.T) {
 		t.Fatalf("still within Quiet, want ongoing: %+v", list)
 	}
 
+	// A problem about it after a long silence starts a new incident instead of joining the old one.
 	notes = append(notes[:2], n(600+incidents.Quiet+60, "storage", "warning", "sda is wearing out", "", "drive:sda"))
 	list = incidents.Build(notes, nil, 600+incidents.Quiet+120, nil)
 	if len(list) != 2 || list[1].Ended == nil || *list[1].Ended != 600 || list[0].Ended != nil {
@@ -250,6 +258,7 @@ func TestSavingOneEntryNeverLosesTheOthers(t *testing.T) {
 		t.Fatalf("every concurrent save should be kept, got %d of 20", got)
 	}
 
+	// What cannot be read is not overwritten with the one entry being saved.
 	db.SetMeta("incidents.feedback", "{not json")
 	if err := incidents.SetFeedback(db, 1, &incidents.Feedback{Verdict: "right"}); err == nil {
 		t.Fatal("saving over unreadable feedback should fail")

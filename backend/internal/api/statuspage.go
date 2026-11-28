@@ -16,34 +16,46 @@ import (
 	"nightjar/internal/statusproxy"
 )
 
+// The public status page is designed in the dashboard: a title and intro, an optional announcement,
+// and groups of checks under names the owner chooses. Checks not in the design never appear;
+// without a design every check is listed. The owner may add their own CSS and HTML; the page takes
+// scripts, frames and forms out of the HTML before showing it.
+
 const designKey = "statuspage.design"
 
+// StatusDesign is how the public status page looks.
 type StatusDesign struct {
 	Title        string        `json:"title"`
 	Description  string        `json:"description"`
 	Announcement string        `json:"announcement"`
-	Tone         string        `json:"tone"`
+	Tone         string        `json:"tone"` // info, warning or crit
 	ShowUptime   bool          `json:"show_uptime"`
 	ShowHistory  bool          `json:"show_history"`
 	Footer       string        `json:"footer"`
 	Groups       []StatusGroup `json:"groups"`
-	CSS          string        `json:"css"`
-	HeaderHTML   string        `json:"header_html"`
-	FooterHTML   string        `json:"footer_html"`
+	CSS          string        `json:"css"`         // styles the public page
+	HeaderHTML   string        `json:"header_html"` // shown above the title
+	FooterHTML   string        `json:"footer_html"` // shown above the footer
 }
 
+// How long the owner's own code may be.
 const (
 	maxCSS  = 50000
 	maxHTML = 20000
 )
 
+// maxDesignBody is the largest design that may be saved: more than the usual limit on a change,
+// since the CSS and HTML alone may be 90,000 characters, and more in JSON, plus up to 30 groups of
+// 200 checks.
 const maxDesignBody = 2 << 20
 
+// StatusGroup is a heading and the checks under it.
 type StatusGroup struct {
 	Name  string       `json:"name"`
 	Items []StatusItem `json:"items"`
 }
 
+// StatusItem is one check, optionally under a public name.
 type StatusItem struct {
 	Check string `json:"check"`
 	Label string `json:"label,omitempty"`
@@ -66,6 +78,7 @@ func (d *StatusDesign) validate() error {
 			return err
 		}
 	}
+	// The owner's code keeps its own spacing; only its ends are trimmed.
 	for _, f := range []struct {
 		p     *string
 		limit int
@@ -107,6 +120,7 @@ func (d *StatusDesign) validate() error {
 	return nil
 }
 
+// design is the stored design, or nil when the page has never been designed.
 func (s *Server) design() *StatusDesign {
 	raw := s.cfg.Store.Meta(designKey)
 	if raw == "" {
@@ -119,6 +133,7 @@ func (s *Server) design() *StatusDesign {
 	return &d
 }
 
+// renameInDesign keeps the page pointing at a check after it is renamed in the dashboard.
 func (s *Server) renameInDesign(oldName, newName string) {
 	d := s.design()
 	if d == nil || oldName == "" || oldName == newName {
@@ -139,6 +154,7 @@ func (s *Server) renameInDesign(oldName, newName string) {
 	}
 }
 
+// removeFromDesign takes a deleted check off the page.
 func (s *Server) removeFromDesign(name string) {
 	d := s.design()
 	if d == nil || name == "" {
@@ -158,6 +174,7 @@ func (s *Server) removeFromDesign(name string) {
 	}
 }
 
+// statusPageDesign serves the design for the editor, with the checks there are to choose from.
 func (s *Server) statusPageDesign(w http.ResponseWriter, r *http.Request) {
 	cfg := s.ctx.Config()
 	d := s.design()
@@ -201,6 +218,7 @@ func (s *Server) saveStatusPageDesign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"design": d})
 }
 
+// publicService is what the public status page may show: no targets, details or latency.
 type publicService struct {
 	Name      string       `json:"name"`
 	Status    string       `json:"status"`
@@ -211,15 +229,20 @@ type publicService struct {
 	Days      []publicDay  `json:"days"`
 }
 
+// publicDay is one day of a check: the share of its checks that passed (nil without any), and
+// about how long it was down.
 type publicDay struct {
-	T      float64  `json:"t"`
+	T      float64  `json:"t"` // local midnight
 	Uptime *float64 `json:"uptime"`
 	DownS  float64  `json:"down_s"`
-	checks int
+	checks int      // how many checks ran, to weigh the day by
 }
 
+// statusDays is how many days the page shows.
 const statusDays = 90
 
+// dayCache keeps each check's days for a few minutes: visitors poll the page every 30 seconds, and
+// days change slowly.
 type dayCache struct {
 	mu   sync.Mutex
 	at   time.Time
@@ -228,6 +251,8 @@ type dayCache struct {
 
 const dayCacheTTL = 5 * time.Minute
 
+// checkDays is every check's last statusDays days, by name, oldest first and with every day
+// present.
 func (s *Server) checkDays() map[string][]publicDay {
 	c := &s.days
 	c.mu.Lock()
@@ -237,6 +262,8 @@ func (s *Server) checkDays() map[string][]publicDay {
 	}
 	out := map[string][]publicDay{}
 	if s.ctx.Services != nil {
+		// Each day starts at its own local midnight: one offset for all of them would put the days
+		// before a clock change an hour out.
 		now := time.Now()
 		y, m, day := now.Date()
 		starts := make([]float64, statusDays)
@@ -265,6 +292,7 @@ func (s *Server) checkDays() map[string][]publicDay {
 	return out
 }
 
+// uptimeOver is the share of all the days' checks that passed.
 func uptimeOver(days []publicDay) *float64 {
 	var up, all float64
 	for _, d := range days {
@@ -320,6 +348,7 @@ func (s *Server) statusPage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
+// publicRows is every check as the public may see it, by name, and the names in display order.
 func (s *Server) publicRows() (map[string]publicService, []string) {
 	rows := map[string]publicService{}
 	var order []string
@@ -341,6 +370,7 @@ func (s *Server) publicRows() (map[string]publicService, []string) {
 	return rows, order
 }
 
+// everyCheck is the page before it has been designed: every check, uptime and history shown.
 func everyCheck(order []string) *StatusDesign {
 	d := &StatusDesign{ShowUptime: true, ShowHistory: true, Groups: []StatusGroup{{}}}
 	for _, name := range order {
@@ -349,6 +379,8 @@ func everyCheck(order []string) *StatusDesign {
 	return d
 }
 
+// lay puts the checks into the design's groups under their public names, hiding what it says to
+// hide. Checks deleted since the page was designed are skipped, and so are empty groups.
 func (d *StatusDesign) lay(rows map[string]publicService) (groups []publicGroup, all []publicService) {
 	groups, all = []publicGroup{}, []publicService{}
 	for _, g := range d.Groups {
@@ -375,6 +407,7 @@ func (d *StatusDesign) lay(rows map[string]publicService) (groups []publicGroup,
 	return groups, all
 }
 
+// overall is the page's verdict. Paused checks say nothing about how things are going.
 func overall(rows []publicService) string {
 	watched, down := 0, 0
 	for _, r := range rows {
@@ -395,6 +428,7 @@ func overall(rows []publicService) string {
 	return "operational"
 }
 
+// statusProxyOptions are the nginx set-up for the status page's domain as saved in the settings.
 func (s *Server) statusProxyOptions(email string) statusproxy.Options {
 	cfg := s.ctx.Config()
 	o := statusproxy.Options{Domain: cfg.StatusPageDomain, Port: cfg.WebPort, Email: email}
@@ -404,6 +438,8 @@ func (s *Server) statusProxyOptions(email string) statusproxy.Options {
 	return o
 }
 
+// statusProxy says what is set up in nginx for the status page's domain, with the server block to
+// use by hand instead.
 func (s *Server) statusProxy(w http.ResponseWriter, r *http.Request) {
 	o := s.statusProxyOptions("")
 	if o.Domain == "" {
@@ -413,6 +449,7 @@ func (s *Server) statusProxy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"domain": o.Domain, "state": statusproxy.Inspect(o)})
 }
 
+// setUpStatusProxy puts the status page's domain into nginx and gets it a certificate.
 func (s *Server) setUpStatusProxy(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email string `json:"email"`
@@ -435,6 +472,7 @@ func (s *Server) setUpStatusProxy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": err == nil, "steps": steps, "state": statusproxy.Inspect(o)})
 }
 
+// removeStatusProxy takes the status page's site out of nginx.
 func (s *Server) removeStatusProxy(w http.ResponseWriter, r *http.Request) {
 	o := s.statusProxyOptions("")
 	if o.Domain == "" {

@@ -6,6 +6,7 @@ import (
 	"time"
 )
 
+// ErrBreakerOpen is returned while the breaker refuses calls.
 var ErrBreakerOpen = errors.New("circuit breaker is open")
 
 type breakerState int
@@ -16,7 +17,9 @@ const (
 	halfOpen
 )
 
+// CircuitBreaker stops calling a failing service for a cooldown, then probes it.
 type CircuitBreaker struct {
+	// Service names what the breaker guards in log lines ("qBittorrent", "Discord").
 	Service          string
 	mu               sync.Mutex
 	failureThreshold int
@@ -32,11 +35,13 @@ func NewCircuitBreaker(failureThreshold int, timeout time.Duration, successThres
 	return &CircuitBreaker{failureThreshold: failureThreshold, timeout: timeout, successThreshold: successThreshold}
 }
 
+// Named sets the service the breaker guards, for its log lines.
 func (b *CircuitBreaker) Named(service string) *CircuitBreaker {
 	b.Service = service
 	return b
 }
 
+// Call runs fn unless the breaker is open, and updates the breaker from its result.
 func (b *CircuitBreaker) Call(fn func() error) error {
 	b.mu.Lock()
 	if b.state == open {
@@ -80,6 +85,8 @@ func (b *CircuitBreaker) Call(fn func() error) error {
 	return nil
 }
 
+// IsOpen reports whether a call made now would be refused. Once the timeout has passed the breaker
+// counts as closed, so the next Call can probe.
 func (b *CircuitBreaker) IsOpen() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

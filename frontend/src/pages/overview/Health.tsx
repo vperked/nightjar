@@ -6,8 +6,13 @@ import { useWaitingUpdates } from '../../api/UpdatesContext';
 import { isProblem, verdict as unitVerdict } from '../../components/unitState';
 import { formatAgo, noun, plural } from '../../format';
 
+// The overview's health at a glance: the one-line verdict under the server's name, and the card
+// for systemd services needing attention.
+
+// HealthSummary is the overview's one-line verdict, with a chip for each part that links to it.
 export function HealthSummary({ units, drives }: { units: UnitsResponse | undefined; drives: DrivesResponse | undefined }) {
   const { data: checks } = useServices();
+  // The same count as the Apps tab: every machine's, and the chip leads to where they wait.
   const updates = useWaitingUpdates();
   const list = checks?.services ?? [];
   const watched = list.filter((c) => c.status !== 'paused');
@@ -61,6 +66,7 @@ export function HealthSummary({ units, drives }: { units: UnitsResponse | undefi
   );
 }
 
+// ServiceProblems lists systemd services that are down or restarting, when there are any.
 export function ServiceProblems({ data }: { data: UnitsResponse | undefined }) {
   const canEdit = useCanEdit();
   const now = Date.now() / 1000;
@@ -71,6 +77,9 @@ export function ServiceProblems({ data }: { data: UnitsResponse | undefined }) {
     if (u.sub === 'auto-restart') return u.restarts ? plural(u.restarts, 'restart') : 'restarting';
     return u.since ? `for ${formatAgo(u.since, now).replace(' ago', '')}` : '';
   };
+  // The section is an alert, so it is read out on every change; "for 12m" would change constantly,
+  // so
+  // screen readers get the time it went down instead.
   const since = (u: Unit) => (!u.flapping && u.sub !== 'auto-restart' && u.since ? `since ${new Date(u.since * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : '');
   return (
     <section className="attention" role="alert" aria-label="Services that need attention">

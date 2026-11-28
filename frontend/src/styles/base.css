@@ -1,4 +1,5 @@
 :root {
+  /* Motion: one easing curve for settling into place, and its durations. */
   --ease-out: cubic-bezier(0.22, 0.8, 0.24, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-quick: 0.15s;
@@ -78,11 +79,13 @@ body {
   background: var(--bg);
   color: var(--ink);
 }
+/* With dot charts, a faint dot field behind every page. */
 :root[data-charts='dots'] body {
   background-image: radial-gradient(circle, var(--dot-sky) 1px, transparent 1.6px);
   background-size: 24px 24px;
   background-position: 12px 12px;
 }
+/* A faint light at the top of every page, behind everything; it catches no clicks. */
 body::before {
   content: '';
   position: absolute;
@@ -108,6 +111,7 @@ a {
   color: inherit;
   text-decoration: none;
 }
+/* A link inside a sentence is underlined, or it reads as plain text. */
 :is(.page-sub, .form-help, .setup-why, .note) a:not([class*='btn']) {
   text-decoration: underline;
   text-decoration-color: var(--rule-strong);
@@ -162,6 +166,7 @@ textarea {
   white-space: nowrap;
 }
 
+/* Touch screens: small text links get a bigger hit area drawn past their edges. */
 @media (pointer: coarse) {
   :is(.crumb a, .readout-link, .inc-toggle) {
     position: relative;

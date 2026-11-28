@@ -25,6 +25,7 @@ import (
 
 const token = "0123456789abcdef0123456789abcdef"
 
+// fakeAgent serves readings the test controls, and can go down.
 type fakeAgent struct {
 	mu     sync.Mutex
 	r      agent.Readings
@@ -65,6 +66,7 @@ func (a *fakeAgent) set(f func(r *agent.Readings, down *bool)) {
 	f(&a.r, &a.down)
 }
 
+// alerts records what the monitor sends; sends happen in the background.
 type alerts struct {
 	mu  sync.Mutex
 	got []string
@@ -77,6 +79,7 @@ func (s *alerts) SendEmbed(title, _ string, sev discord.Severity, _ []discord.Fi
 	return true
 }
 
+// after waits briefly for n alerts and returns them.
 func (s *alerts) after(n int) []string {
 	for range 100 {
 		s.mu.Lock()
@@ -87,7 +90,7 @@ func (s *alerts) after(n int) []string {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond) // and no more than that
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.got...)
@@ -198,7 +201,7 @@ func TestReadingsOverTheLimitsAlertAndRecover(t *testing.T) {
 		r.Disks[0].Percent = 95
 		r.Drives[0].Health, r.Drives[0].Problems = "failing", []string{"12 reallocated sectors"}
 	})
-	m.PollAll(ctx)
+	m.PollAll(ctx) // one hot reading is not enough; a full disk and a failing drive are
 	got := sent.after(2)
 	if len(got) != 2 || got[0] != "warning: nas: / is 95% full" || got[1] != "critical: nas: drive /dev/sda is failing" {
 		t.Fatalf("first poll: %v", got)
@@ -217,6 +220,7 @@ func TestReadingsOverTheLimitsAlertAndRecover(t *testing.T) {
 		t.Fatalf("after a restart: %v", got)
 	}
 
+	// 78° is under the limit but within 5° of it: still hot. 70° clears it.
 	a.set(func(r *agent.Readings, _ *bool) { t := 78.0; r.Temperature = &t })
 	m2.PollAll(ctx)
 	if got := sent.after(3); len(got) != 3 {
@@ -314,6 +318,7 @@ func TestServersWithoutAnAgentBecomeUptimeChecks(t *testing.T) {
 	if got := m.List(1); len(got) != 1 || got[0].Name != "nas" {
 		t.Fatalf("only the agent is a server: %+v", got)
 	}
+	// A check called router already exists, so the moved one takes the next free name.
 	checks := services.NewMonitor([]services.Spec{{Name: "router", Type: "ping", Target: "10.0.0.1", Interval: 60}}, db)
 	db.SaveMonitor("", "router", []byte(`{"name":"router","type":"ping","target":"10.0.0.1"}`))
 	m.MoveLegacyChecks(checks)
@@ -348,6 +353,8 @@ func TestServersWithoutAnAgentBecomeUptimeChecks(t *testing.T) {
 	}
 }
 
+// A drive that drops off the bus is announced as gone (critical if already failing), its health alert
+// kept and resolved when it returns. An agent that has not read its drives yet leaves alerts as they are.
 func TestADriveThatDisappearsIsAnnounced(t *testing.T) {
 	a := newAgent(t)
 	sent := &alerts{}
@@ -363,6 +370,7 @@ func TestADriveThatDisappearsIsAnnounced(t *testing.T) {
 	if got := sent.after(1); len(got) != 1 || got[0] != "critical: nas: drive /dev/sda is failing" {
 		t.Fatalf("failing: %v", got)
 	}
+	// The agent restarted, and has not read its drives yet.
 	a.set(func(r *agent.Readings, _ *bool) { r.Drives, r.DrivesPending = []smart.Drive{}, true })
 	m.PollAll(ctx)
 	if l := m.List(60); len(sent.after(1)) != 1 || !strings.Contains(fmt.Sprint(l[0].Problems), "Drive /dev/sda is failing") {

@@ -98,6 +98,7 @@ func TestBot(t *testing.T) {
 			if !strings.Contains(last, "PATCH /webhooks/app/itok/messages/@original") || !strings.Contains(last, "Checking plex again now.") {
 				t.Fatalf("follow-up: %s", last)
 			}
+			// The same signed click sent again does nothing, and so does one signed long ago.
 			if rec := click(allowed, true); !strings.Contains(rec.Body.String(), "already handled") {
 				t.Fatalf("a replayed click: %s", rec.Body)
 			}

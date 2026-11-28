@@ -6,10 +6,16 @@ import (
 	"strings"
 )
 
+// LogPrefix starts the kernel log line of each packet a rule drops: "NJ:<end of the rule's ID> ",
+// or "NJ:default " for the default drop.
 const LogPrefix = "NJ:"
 
+// logEvery limits each rule's drops written to the kernel log, so a flood cannot fill it.
 const logEvery = "--limit 10/min --limit-burst 5"
 
+// Build returns iptables-restore input for one address family, IPv6 when six is true. Rules apply in
+// order, first match wins. Traffic to taken locked ports is dropped first. With the default "drop",
+// unmatched incoming traffic is dropped except replies, ping, DHCP and open ports.
 func Build(rules []Rule, def string, open []uint16, six bool, taken ...Lock) string {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -77,6 +83,7 @@ func Build(rules []Rule, def string, open []uint16, six bool, taken ...Lock) str
 	return b.String()
 }
 
+// lines writes a rule's lines: one per protocol it covers, preceded by a log line when it blocks.
 func lines(w func(string, ...any), chain string, r Rule, six bool) {
 	target := "DROP"
 	if r.Action == "allow" {
@@ -110,6 +117,7 @@ func lines(w func(string, ...any), chain string, r Rule, six bool) {
 		if r.Action == "limit" {
 			match += limitMatch(r, p, six)
 		}
+		// A limit is not logged: a second rule with its match would count its packets twice.
 		if r.Action == "block" && r.ID != "" {
 			w(`-A %s %s-m limit %s -j LOG --log-prefix "%s%s "`, chain, match, logEvery, LogPrefix, short(r.ID))
 		}
@@ -121,6 +129,7 @@ func lines(w func(string, ...any), chain string, r Rule, six bool) {
 	}
 }
 
+// short is the end of a rule's ID that its log lines carry.
 func short(id string) string {
 	if len(id) > 10 {
 		return id[len(id)-10:]
@@ -128,6 +137,8 @@ func short(id string) string {
 	return id
 }
 
+// limitMatch is the hashlimit match for a limit rule: per address, new connections over tcp and
+// packets over udp, with a table per rule. For IPv6 an address is a /64.
 func limitMatch(r Rule, proto string, six bool) string {
 	n, unit, _ := strings.Cut(r.Rate, "/")
 	burst, _ := strconv.Atoi(n)

@@ -1,3 +1,5 @@
+// Package diagnose turns log lines into plain-language findings. Known errors are matched by rules;
+// other error lines are grouped by shape and counted.
 package diagnose
 
 import (
@@ -8,28 +10,35 @@ import (
 	"strings"
 )
 
+// Finding is one problem found in the logs.
 type Finding struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Explain  string `json:"explain"`
 	Fix      string `json:"fix,omitempty"`
-	Severity string `json:"severity"`
-	Line     string `json:"line,omitempty"`
-	Count    int    `json:"count"`
-	Known    bool   `json:"known"`
+	Severity string `json:"severity"` // critical, warning
+	// Line is the latest log line that shows it.
+	Line  string `json:"line,omitempty"`
+	Count int    `json:"count"`
+	// Known is true for a recognised cause, false for a repeated error grouped by its shape.
+	Known bool `json:"known"`
 
 	rank int
 	key  string
 	last int
 }
 
+// Context is what else is known about the program the lines come from.
 type Context struct {
+	// Result and ExitStatus are systemd's: why the service last stopped.
 	Result     string
 	ExitStatus int
 }
 
+// maxFindings caps what one diagnosis returns.
 const maxFindings = 5
 
+// Lines diagnoses log lines, oldest first. The strongest likely cause comes first.
 func Lines(lines []string, c Context) []Finding {
 	found := map[string]*Finding{}
 	add := func(f Finding, i int) {
@@ -78,6 +87,7 @@ func Lines(lines []string, c Context) []Finding {
 	return out
 }
 
+// Text diagnoses one message, such as a failed check's detail. It reports only recognised causes.
 func Text(msg string) (Finding, bool) {
 	f, ok := match(Strip(msg))
 	if ok {
@@ -86,18 +96,21 @@ func Text(msg string) (Finding, bool) {
 	return f, ok
 }
 
+// journalPrefix is journalctl's short-iso prefix: time, host, and unit[pid].
 var journalPrefix = regexp.MustCompile(`^\d{4}-\d\d-\d\dT[\d:.]+(?:[+-]\d{2}:?\d{2}|Z)?\s+\S+\s+[^:\s]+(?:\[\d+\])?:\s*`)
 
+// Strip removes the journal's time, host and process prefix, leaving the message.
 func Strip(line string) string {
 	return strings.TrimSpace(journalPrefix.ReplaceAllString(strings.TrimRight(line, "\r"), ""))
 }
 
 type rule struct {
 	id       string
-	rank     int
+	rank     int // higher is more likely the root cause
 	severity string
 	re       *regexp.Regexp
-	build    func(line string) (title, explain, fix string, ok bool)
+	// build fills in the finding from the matching line; it may refine or reject the match.
+	build func(line string) (title, explain, fix string, ok bool)
 }
 
 func fixed(title, explain, fix string) func(string) (string, string, string, bool) {
@@ -123,6 +136,7 @@ func first(re *regexp.Regexp, s string) string {
 	return ""
 }
 
+// path is the first absolute path in the line that is not just "/".
 func path(s string) string {
 	for _, m := range pathRe.FindAllStringSubmatch(s, -1) {
 		p := strings.TrimRight(m[1], ".:,")
@@ -135,6 +149,7 @@ func path(s string) string {
 
 func or(v, fallback string) string { return cmp.Or(v, fallback) }
 
+// named is ": " and the name, or nothing when there is none.
 func named(v string) string {
 	if v == "" {
 		return ""
@@ -324,6 +339,7 @@ func match(msg string) (Finding, bool) {
 	return Finding{}, false
 }
 
+// exit explains systemd's own exit codes and results when the log lines do not.
 func exit(c Context) (Finding, bool) {
 	codes := map[int]string{200: "chdir", 203: "exec_missing", 217: "user_missing", 137: "oom", 139: "segfault"}
 	results := map[string]string{"oom-kill": "oom", "core-dump": "segfault", "start-limit-hit": "start_limit", "timeout": "start_timeout"}
@@ -359,6 +375,7 @@ var (
 
 func looksLikeError(msg string) bool { return errorWords.MatchString(msg) }
 
+// shape is the message with everything that changes from one occurrence to the next masked out.
 func shape(msg string) string {
 	s := strings.ToLower(levelPrefix.ReplaceAllString(msg, ""))
 	for _, m := range masks {

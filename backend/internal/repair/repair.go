@@ -1,3 +1,6 @@
+// Package repair brings a down check back when the check says how: by restarting a systemd
+// service or running a script from the repairs folder. Each outage gets a few spaced attempts, all
+// recorded with whether the check came back.
 package repair
 
 import (
@@ -24,20 +27,24 @@ import (
 
 var log = logx.Component("Repair")
 
+// scriptTimeout is how long a repair script may run.
 const scriptTimeout = 2 * time.Minute
 
+// maxOutput is how much of a script's output is kept.
 const maxOutput = 4000
 
+// Runner repairs checks. Its methods are safe for concurrent use.
 type Runner struct {
-	Units  *units.Monitor
-	Docker *docker.Client
-	Dir    string
+	Units  *units.Monitor // nil without systemd
+	Docker *docker.Client // nil without Docker
+	Dir    string         // the repairs folder
 	Store  *storage.Store
 
 	mu      sync.Mutex
 	outages map[string]*outage
 }
 
+// outage is one check's time down: the attempts made, and the last that worked.
 type outage struct {
 	attempts int
 	last     float64
@@ -49,6 +56,8 @@ func New(u *units.Monitor, dir string, store *storage.Store) *Runner {
 	return &Runner{Units: u, Dir: dir, Store: store, outages: map[string]*outage{}}
 }
 
+// Due claims an attempt for a down check when its repair allows one now: none running, fewer
+// than its most, and long enough since the last. The caller then calls Run with outage true.
 func (r *Runner) Due(spec services.Spec, now float64) bool {
 	if r == nil || spec.Repair == nil {
 		return false
@@ -68,6 +77,7 @@ func (r *Runner) Due(spec services.Spec, now float64) bool {
 	return true
 }
 
+// Attempts is how many times the check's current outage has been repaired.
 func (r *Runner) Attempts(name string) int {
 	if r == nil {
 		return 0
@@ -80,6 +90,8 @@ func (r *Runner) Attempts(name string) int {
 	return 0
 }
 
+// Run repairs the check once and keeps the attempt. With outage, it is one of the outage's
+// attempts (claimed with Due); without, it was asked for from the dashboard.
 func (r *Runner) Run(ctx context.Context, spec services.Spec, detail string, now float64, outage bool) storage.Repair {
 	rec := storage.Repair{TS: now, Service: spec.Name}
 	if spec.Repair == nil {
@@ -134,6 +146,8 @@ func (r *Runner) Run(ctx context.Context, spec services.Spec, detail string, now
 	return rec
 }
 
+// Recovered ends the check's outage. It returns the last attempt that worked, marked as the fix,
+// or nil when the check came back without one.
 func (r *Runner) Recovered(name string) *storage.Repair {
 	if r == nil {
 		return nil
@@ -151,6 +165,7 @@ func (r *Runner) Recovered(name string) *storage.Repair {
 	return &fixed
 }
 
+// Forget drops a check's outage, when it is paused, changed or deleted.
 func (r *Runner) Forget(name string) {
 	if r == nil {
 		return
@@ -165,6 +180,8 @@ func (r *Runner) runScript(ctx context.Context, spec services.Spec, detail strin
 	if err != nil {
 		return false, err.Error(), ""
 	}
+	// A program the script starts in the background keeps the script's output. It goes to an unlinked
+	// temp file, not a pipe, so the program doesn't get SIGPIPE when Nightjar restarts.
 	out, err := os.CreateTemp("", "nightjar-repair-*")
 	if err != nil {
 		return false, err.Error(), ""
@@ -174,18 +191,24 @@ func (r *Runner) runScript(ctx context.Context, spec services.Spec, detail strin
 	ctx, cancel := context.WithTimeout(ctx, scriptTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path)
+	// Outside Nightjar's service, so the program survives its restart: systemd stops a service with
+	// everything in it.
 	if scope := ScopeCommand(); len(scope) > 0 {
 		cmd = exec.CommandContext(ctx, scope[0], append(scope[1:], path)...)
 	}
 	cmd.Dir = filepath.Dir(path)
+	// Without Nightjar's secrets (webhooks, tokens, passwords).
 	cmd.Env = append(config.Environ(),
 		"NIGHTJAR_CHECK="+spec.Name, "NIGHTJAR_TYPE="+spec.Type, "NIGHTJAR_TARGET="+spec.Target, "NIGHTJAR_DETAIL="+detail,
 		"NIGHTJAR_ATTEMPT="+strconv.Itoa(r.Attempts(spec.Name)))
 	cmd.Stdout, cmd.Stderr = out, out
+	// Own session and process group, so a timed-out script is stopped with everything it started and a
+	// background program isn't tied to Nightjar's terminal. systemd-run --scope puts it in its own scope.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
+	// What the script wrote; output from programs it started later is not kept.
 	text := tail(out)
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
@@ -200,6 +223,8 @@ func (r *Runner) runScript(ctx context.Context, spec services.Spec, detail strin
 	return true, "ran " + spec.Repair.Script, text
 }
 
+// ScopeCommand starts a script outside Nightjar's service in a transient systemd scope. Without
+// systemd or root it runs directly, in its own session. Tests replace it.
 var ScopeCommand = func() []string {
 	if os.Getenv("NIGHTJAR_REPAIR_NO_SYSTEMD") != "" {
 		return nil
@@ -207,6 +232,8 @@ var ScopeCommand = func() []string {
 	return scopeCommand()
 }
 
+// scopeCommand tries a scope once: one that can't be made (no systemd, not root, no bus) would
+// fail every repair before the script ran.
 var scopeCommand = sync.OnceValue(func() []string {
 	if os.Geteuid() != 0 {
 		return nil
@@ -228,6 +255,7 @@ var scopeCommand = sync.OnceValue(func() []string {
 	return argv
 })
 
+// tail is the last maxOutput bytes of what was written to f so far.
 func tail(f *os.File) string {
 	info, err := f.Stat()
 	if err != nil {
@@ -240,6 +268,8 @@ func tail(f *os.File) string {
 	return string(buf[:n])
 }
 
+// script is the path of a repair script, if it may run. As with plugins and sshd keys, a script
+// others could change is not run, since it runs as Nightjar.
 func (r *Runner) script(name string) (string, error) {
 	if name == "" || strings.ContainsAny(name, `/\`) || strings.HasPrefix(name, ".") {
 		return "", fmt.Errorf("%q is not a script's file name", name)
@@ -277,11 +307,13 @@ func (r *Runner) script(name string) (string, error) {
 	return path, nil
 }
 
+// Script is a file in the repairs folder, and why it cannot run, if it cannot.
 type Script struct {
 	Name    string `json:"name"`
 	Problem string `json:"problem,omitempty"`
 }
 
+// Scripts lists the repairs folder.
 func (r *Runner) Scripts() []Script {
 	out := []Script{}
 	entries, err := os.ReadDir(r.Dir)

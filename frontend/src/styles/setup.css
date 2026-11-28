@@ -1,3 +1,5 @@
+/* Setup guide */
+
 .setup-banner {
   display: flex;
   flex-wrap: wrap;
@@ -116,6 +118,7 @@
   gap: 0 16px;
   max-width: 560px;
 }
+/* Inputs line up across a row even when one label has a hint. */
 .setup-grid .setup-row {
   align-content: end;
 }

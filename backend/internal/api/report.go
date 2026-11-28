@@ -7,6 +7,7 @@ import (
 	"nightjar/internal/report"
 )
 
+// weeklyReport is the week so far as the Monday report would sum it up, and when the next goes out.
 func (s *Server) weeklyReport(w http.ResponseWriter, r *http.Request) {
 	cfg := s.ctx.Config()
 	out := map[string]any{"report": report.Make(s.ctx, time.Now()), "enabled": cfg.WeeklyReport, "at": cfg.WeeklyReportAt}
@@ -16,6 +17,7 @@ func (s *Server) weeklyReport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// sendReport sends the report now, to see it in Discord.
 func (s *Server) sendReport(w http.ResponseWriter, r *http.Request) {
 	if s.ctx.Webhook == nil {
 		writeJSON(w, http.StatusBadRequest, errBody("No alert channel is set up"))

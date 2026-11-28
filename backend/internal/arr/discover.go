@@ -23,11 +23,19 @@ import (
 
 var log = logx.Component("Cleanup")
 
+// Sonarr and Radarr keep their port, URL base and API key in config.xml, so they can be found
+// without configuration. Only a config.xml owned by root or the service's account is trusted, since
+// the result decides which app the cleanup deletes through.
+
+// Candidate is a config.xml to try, and the account that may own it besides root.
 type Candidate struct {
 	Path string
 	User string
 }
 
+// ConfigPaths lists where to look for an app's config.xml, best first: the service's data
+// directory (or its User's ~/.config/<App>), then the Debian package and install-script locations.
+// Tests replace it.
 var ConfigPaths = func(app string) []Candidate {
 	var out []Candidate
 	lower := strings.ToLower(app)
@@ -59,6 +67,7 @@ var ConfigPaths = func(app string) []Candidate {
 	return out
 }
 
+// systemctl answers a query about units, or "" when it cannot.
 var systemctl = func(args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -73,6 +82,7 @@ func systemctlValue(prop, unit string) string {
 	return systemctl("show", "-p", prop, "--value", unit)
 }
 
+// serviceUnits are the app's installed services: <app>.service and any <app>@<user> instances.
 func serviceUnits(lower string) []string {
 	var out []string
 	if systemctlValue("LoadState", lower+".service") == "loaded" {
@@ -88,6 +98,7 @@ func serviceUnits(lower string) []string {
 
 var argvRE = regexp.MustCompile(`argv\[\]=([^;]*)`)
 
+// execArgs is a unit's ExecStart command line.
 func execArgs(unit string) []string {
 	m := argvRE.FindStringSubmatch(systemctlValue("ExecStart", unit))
 	if m == nil {
@@ -96,8 +107,11 @@ func execArgs(unit string) []string {
 	return strings.Fields(m[1])
 }
 
+// maxConfig is far more than any config.xml holds.
 const maxConfig = 1 << 20
 
+// readConfig reads a config.xml that is a plain file owned by root, the current user or owner. It
+// never follows a final symlink or blocks on a FIFO or device.
 func readConfig(path, owner string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -127,12 +141,14 @@ func readConfig(path, owner string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxConfig))
 }
 
+// Found is an app found on this machine, and where.
 type Found struct {
 	URL  string `json:"url"`
 	Key  string `json:"-"`
 	From string `json:"from"`
 }
 
+// Discover finds Sonarr ("sonarr") or Radarr ("radarr") on this machine.
 func Discover(kind string) (Found, bool) {
 	app := "Sonarr"
 	if kind == "radarr" {
@@ -163,6 +179,8 @@ func Discover(kind string) (Found, bool) {
 	return Found{}, false
 }
 
+// Connect returns a client for url and key, or the discovered app when either is missing. It is nil
+// if there is neither.
 func Connect(kind, url, key string) *Client {
 	if strings.TrimSpace(url) == "" || key == "" {
 		if f, ok := Discover(kind); ok {
@@ -172,11 +190,13 @@ func Connect(kind, url, key string) *Client {
 	return New(kind, url, key)
 }
 
+// Queued is a download in the app's queue.
 type Queued struct {
 	ID    int    `json:"id"`
 	Title string `json:"title"`
 }
 
+// Queued finds the queued download for a torrent, by its info hash.
 func (c *Client) Queued(ctx context.Context, hash string) (Queued, bool, error) {
 	var r struct {
 		Records []struct {
@@ -200,6 +220,8 @@ func (c *Client) Queued(ctx context.Context, hash string) (Queued, bool, error) 
 	return Queued{}, false, nil
 }
 
+// Replace removes a queued download from the torrent client, blocklists the release and has the
+// app search for another.
 func (c *Client) Replace(ctx context.Context, id int) error {
 	return c.do(ctx, http.MethodDelete, "/queue/"+strconv.Itoa(id)+"?removeFromClient=true&blocklist=true&skipRedownload=false", nil)
 }

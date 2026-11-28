@@ -19,6 +19,8 @@ import (
 
 var errNoAgentVNC = noAgentError("this server has no agent; install it to use its remote desktop from here")
 
+// VNC opens a remote-desktop session to port on the server's loopback, relayed by its agent
+// over the token-pinned HTTPS connection. The returned conn carries raw RFB bytes.
 func (m *Monitor) VNC(ctx context.Context, id string, port int) (net.Conn, error) {
 	m.mu.Lock()
 	e := m.find(id)
@@ -45,6 +47,7 @@ func (m *Monitor) VNC(ctx context.Context, id string, port int) (net.Conn, error
 		addr = net.JoinHostPort(u.Hostname(), "443")
 	}
 	cfg := agent.ClientTLS(h.Token)
+	// Upgrade needs HTTP/1.1; HTTP/2 cannot hijack the connection.
 	cfg.NextProtos = []string{"http/1.1"}
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -83,6 +86,7 @@ func (m *Monitor) VNC(ctx context.Context, id string, port int) (net.Conn, error
 	return &bufConn{Conn: conn, r: br}, nil
 }
 
+// bufConn reads bytes buffered while parsing the upgrade response first.
 type bufConn struct {
 	net.Conn
 	r *bufio.Reader

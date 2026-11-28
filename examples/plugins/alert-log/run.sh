@@ -1,4 +1,8 @@
 #!/bin/sh
+# An alert channel: appends each alert to a file as one JSON line. Nightjar sends {"mode": "notify",
+# "settings": {…}, "alert": {"title", "description", "severity", "fields", "host", "category",
+# "dashboard_url", "time"}} on stdin; exit 0 means delivered, otherwise the last output line is the
+# failure reason.
 set -eu
 
 rank() {
@@ -15,5 +19,6 @@ if [ "$(rank "$severity")" -lt "$(rank "${NIGHTJAR_SETTING_MIN_SEVERITY:-info}")
 fi
 
 file=${NIGHTJAR_SETTING_FILE:-alerts.jsonl}
+# One alert per line.
 tr -d '\n' >>"$file"
 echo >>"$file"

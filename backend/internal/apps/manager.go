@@ -35,20 +35,25 @@ var (
 	ErrNotOurs   = errors.New("the store did not install this app, so it will not remove it")
 )
 
+// Status is an app and its state on this machine.
 type Status struct {
 	App
-	Installed bool   `json:"installed"`
-	By        string `json:"by,omitempty"`
-	Running   bool   `json:"running"`
-	Version   string `json:"version,omitempty"`
-	Unit      string `json:"unit,omitempty"`
-	Available bool   `json:"available"`
+	Installed bool `json:"installed"`
+	// By is who installed it: "store", "swizzin" or "system" (a package or a hand-made unit).
+	By      string `json:"by,omitempty"`
+	Running bool   `json:"running"`
+	Version string `json:"version,omitempty"`
+	// Unit is its systemd service, when known.
+	Unit string `json:"unit,omitempty"`
+	// Available says whether the store can install it on this machine (its architecture has a build).
+	Available bool `json:"available"`
 }
 
+// Job is one install or removal and its log.
 type Job struct {
 	ID       int      `json:"id"`
 	App      string   `json:"app"`
-	Action   string   `json:"action"`
+	Action   string   `json:"action"` // install or remove
 	Step     string   `json:"step"`
 	Started  float64  `json:"started"`
 	Finished float64  `json:"finished,omitempty"`
@@ -57,18 +62,27 @@ type Job struct {
 	Lines    []string `json:"lines"`
 }
 
+// Options set the manager up; zero values suit a real machine.
 type Options struct {
-	StateDir             string
-	GitHubToken          string
-	Run                  func(ctx context.Context, name, script string, line func(string)) error
-	Systemctl            func(args ...string) string
-	Processes            func() []string
+	// StateDir holds the scripts the jobs run.
+	StateDir string
+	// GitHubToken raises GitHub's rate limit for finding releases.
+	GitHubToken string
+	// Run runs a script, sending each line of output to line. Tests replace it.
+	Run func(ctx context.Context, name, script string, line func(string)) error
+	// Systemctl runs systemctl and returns its output. Tests replace it.
+	Systemctl func(args ...string) string
+	// Processes lists the names of running programs (as /proc/<pid>/comm has them). Tests replace it.
+	Processes func() []string
+	// ManifestDir and LockDir are where store manifests and swizzin locks live.
 	ManifestDir, LockDir string
 	HTTP                 *http.Client
 	Arch                 string
-	GitHubAPI            string
+	// GitHubAPI is GitHub's API address; tests point it at a fake.
+	GitHubAPI string
 }
 
+// Manager installs and removes store apps, one at a time. Its methods are safe for concurrent use.
 type Manager struct {
 	opt Options
 
@@ -110,6 +124,7 @@ type manifest struct {
 	Port    int    `json:"port"`
 }
 
+// Statuses reports every app in the catalog.
 func (m *Manager) Statuses() []Status {
 	files := m.opt.Systemctl("list-unit-files", "--no-legend", "--plain", "--type=service")
 	active := m.opt.Systemctl("list-units", "--no-legend", "--plain", "--type=service", "--state=active")
@@ -133,6 +148,8 @@ func (m *Manager) status(a App, files, active, procs []string) Status {
 		s.Running = slices.Contains(active, s.Unit)
 		return s
 	}
+	// Another installer: a swizzin lock, or one of the app's usual unit files ("name@.service"
+	// templates run as "name@user.service").
 	if a.lock != "" {
 		if _, err := os.Stat(filepath.Join(m.opt.LockDir, "."+a.lock+".lock")); err == nil {
 			s.Installed, s.By = true, "swizzin"
@@ -151,6 +168,7 @@ func (m *Manager) status(a App, files, active, procs []string) Status {
 			}
 		}
 	}
+	// Last, its program running under some other name: Docker, a hand-made unit, a terminal.
 	if !s.Running && slices.Contains(procs, comm(a.binary)) {
 		s.Installed, s.Running = true, true
 		s.By = cmp.Or(s.By, "system")
@@ -158,8 +176,10 @@ func (m *Manager) status(a App, files, active, procs []string) Status {
 	return s
 }
 
+// comm is a program name as the kernel keeps it, cut to 15 bytes.
 func comm(name string) string { return name[:min(len(name), 15)] }
 
+// processNames reads the name of every running process.
 func processNames() []string {
 	dirs, _ := os.ReadDir("/proc")
 	var out []string
@@ -174,6 +194,7 @@ func processNames() []string {
 	return out
 }
 
+// unitNames takes the first column of systemctl's plain listings.
 func unitNames(listing string) []string {
 	var out []string
 	for _, line := range strings.Split(listing, "\n") {
@@ -184,6 +205,7 @@ func unitNames(listing string) []string {
 	return out
 }
 
+// Job returns the current or last job, with its log lines after the first `after`.
 func (m *Manager) Job(after int) *Job {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -196,6 +218,8 @@ func (m *Manager) Job(after int) *Job {
 	return &j
 }
 
+// Install installs a store app on port (0 for its default) as user, in the background. then runs
+// after a successful install, e.g. to add an uptime check.
 func (m *Manager) Install(id string, port int, user string, then func(a App, port int)) (*Job, error) {
 	a, ok := Find(id)
 	if !ok {
@@ -215,6 +239,7 @@ func (m *Manager) Install(id string, port int, user string, then func(a App, por
 		if port < 1024 || port > 65535 {
 			return nil, errors.New("choose a port between 1024 and 65535")
 		}
+		// Reinstalling keeps the port the app already has: its config was written with it.
 		if st.Installed {
 			port = st.Port
 		} else if !portFree(port) {
@@ -243,6 +268,7 @@ func (m *Manager) Install(id string, port int, user string, then func(a App, por
 	})
 }
 
+// Remove uninstalls an app the store installed; purge also deletes its settings and data.
 func (m *Manager) Remove(id string, purge bool) (*Job, error) {
 	a, ok := Find(id)
 	if !ok {
@@ -267,11 +293,13 @@ func portFree(port int) bool {
 	return true
 }
 
+// jobLog appends to the running job under the manager's lock.
 type jobLog struct {
 	m *Manager
 	j *Job
 }
 
+// maxLines keeps a chatty install from growing without bound.
 const maxLines = 4000
 
 func (l *jobLog) line(s string) {
@@ -320,6 +348,7 @@ func (m *Manager) start(a App, action string, work func(context.Context, *jobLog
 	return m.Job(0), nil
 }
 
+// Wait blocks until the running job finishes or the timeout passes.
 func (m *Manager) Wait(timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -335,15 +364,20 @@ func (m *Manager) Wait(timeout time.Duration) {
 
 var versionRE = regexp.MustCompile(`v?(\d+(?:\.\d+)+)`)
 
+// release is what an install downloads.
 type release struct {
 	url, version string
-	sha256       string
+	// sha256 is the download's checksum as GitHub lists it, checked before anything is replaced.
+	// The *arr update services give none.
+	sha256 string
 }
 
 var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// resolve finds the download URL and version of an app's latest release for this machine.
 func (m *Manager) resolve(ctx context.Context, a App) (release, error) {
 	if u := a.source.urls[m.opt.Arch]; u != "" {
+		// The update service redirects to the release; the file name carries the version.
 		client := *m.opt.HTTP
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -381,7 +415,7 @@ func (m *Manager) resolve(ctx context.Context, a App) (release, error) {
 		Assets []struct {
 			Name   string `json:"name"`
 			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
+			Digest string `json:"digest"` // "sha256:…", for releases since mid-2025
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
@@ -393,6 +427,7 @@ func (m *Manager) resolve(ctx context.Context, a App) (release, error) {
 			if !safeURL(as.URL) {
 				return release{}, fmt.Errorf("%s's release has an unexpected download address %q", a.Name, as.URL)
 			}
+			// Unverifiable downloads are never run as root.
 			sum, ok := strings.CutPrefix(strings.ToLower(as.Digest), "sha256:")
 			if !ok || !sha256RE.MatchString(sum) {
 				return release{}, fmt.Errorf("GitHub lists no SHA-256 checksum for %s's download (%s), so it cannot be checked and is not installed", a.Name, as.Name)
@@ -403,12 +438,16 @@ func (m *Manager) resolve(ctx context.Context, a App) (release, error) {
 	return release{}, fmt.Errorf("%s's latest release (%s) has no build for %s", a.Name, rel.Tag, m.opt.Arch)
 }
 
+// safeURL accepts only plain https addresses, so a download URL can be quoted into the install
+// script safely.
 func safeURL(u string) bool {
 	return strings.HasPrefix(u, "https://") && urlRE.MatchString(u)
 }
 
 var urlRE = regexp.MustCompile(`^[A-Za-z0-9._~:/?#\[\]@!&()*+,;=%-]+$`)
 
+// safeVersion returns the version from a match, or "" if none. Digits and dots only, so a release
+// name can't inject into the install script.
 func safeVersion(match []string) string {
 	if len(match) < 2 {
 		return ""
@@ -416,6 +455,12 @@ func safeVersion(match []string) string {
 	return match[1]
 }
 
+// RunScript runs a job's script as a transient systemd unit, so it keeps full privileges when the
+// monitor's own service is locked down and outlives the monitor's process tree. Without systemd it
+// runs bash directly.
+//
+// Output goes to a log file that is tailed, not a pipe: Nightjar may restart mid-install, and a
+// script writing to an unread pipe would fail under set -e halfway through.
 func RunScript(ctx context.Context, dir, name, script string, line func(string)) error {
 	f, err := os.CreateTemp(dir, "nightjar-"+name+"-*.sh")
 	if err != nil {
@@ -435,13 +480,14 @@ func RunScript(ctx context.Context, dir, name, script string, line func(string))
 	defer logFile.Close()
 
 	var cmd *exec.Cmd
-	var own bytes.Buffer
+	var own bytes.Buffer // what systemd-run itself says, such as why it could not start the unit
 	if _, err := exec.LookPath("systemd-run"); err == nil && os.Getenv("NIGHTJAR_APPS_NO_SYSTEMD") == "" && !strings.ContainsAny(logFile.Name(), " \t\n\\'\"") {
 		unit := "nightjar-app-" + name + "-" + strconv.FormatInt(time.Now().Unix(), 10) + ".service"
 		cmd = exec.CommandContext(ctx, "systemd-run", "--quiet", "--collect", "--wait",
 			"--unit="+unit, "--description=Nightjar app store: "+name,
 			"--property=StandardOutput=append:"+logFile.Name(), "--property=StandardError=append:"+logFile.Name(),
 			"/bin/bash", f.Name())
+		// On timeout, stop the install itself, not just the systemd-run that waits for it.
 		cmd.Cancel = func() error {
 			stopCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -452,6 +498,7 @@ func RunScript(ctx context.Context, dir, name, script string, line func(string))
 		}
 		cmd.Stdout, cmd.Stderr = &own, &own
 	} else {
+		// Own handle, appending: sharing the reader's would move its offset.
 		w, err := os.OpenFile(logFile.Name(), os.O_WRONLY|os.O_APPEND, 0)
 		if err != nil {
 			return err
@@ -459,9 +506,12 @@ func RunScript(ctx context.Context, dir, name, script string, line func(string))
 		defer w.Close()
 		cmd = exec.CommandContext(ctx, "/bin/bash", f.Name())
 		cmd.Stdout, cmd.Stderr = w, w
+		// On timeout, kill the whole process group.
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	}
+	// Withhold Nightjar's secrets from the installer. Only applies to bash run directly; systemd-run
+	// units get systemd's environment.
 	cmd.Env = config.Environ()
 	cmd.WaitDelay = 10 * time.Second
 	if err := cmd.Start(); err != nil {
@@ -489,14 +539,17 @@ func RunScript(ctx context.Context, dir, name, script string, line func(string))
 	}
 }
 
+// maxLine is the longest log line kept whole; a longer one is passed on in pieces.
 const maxLine = 1 << 20
 
+// tailer passes on the lines written to a log file so far.
 type tailer struct {
 	f       *os.File
 	line    func(string)
 	partial []byte
 }
 
+// read passes on each whole line written since the last read; at the end, the last one too.
 func (t *tailer) read(end bool) {
 	chunk := make([]byte, 64*1024)
 	for {
@@ -524,12 +577,15 @@ func (t *tailer) read(end bool) {
 	}
 }
 
+// Running reports whether an install or removal is under way. Nightjar holds a restart for it.
 func (m *Manager) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.running
 }
 
+// RunAs is who store apps run as: swizzin's main user when there is one, so the apps can read and
+// write the same downloads as the rest, else DefaultUser.
 func RunAs() string {
 	raw, err := os.ReadFile("/root/.master.info")
 	if err == nil {

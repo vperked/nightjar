@@ -28,7 +28,7 @@ func TestTemperatureAlertWaitsForSustainedHeat(t *testing.T) {
 	temp(0, 90)
 	temp(20, 90)
 	expectTitles(t, wh)
-	temp(25, 60)
+	temp(25, 60) // cooling down resets the clock
 	temp(40, 90)
 	temp(65, 90)
 	expectTitles(t, wh)
@@ -58,6 +58,7 @@ func diskContext(wh *fakeSender) *monitor.Context {
 func TestFullPartitionAlertsOnce(t *testing.T) {
 	wh := &fakeSender{}
 	eval := evaluator(diskContext(wh))
+	// Above the alert threshold but below cleanup, so nothing on disk is touched.
 	mount := t.TempDir()
 	full := []collect.Partition{{Mountpoint: mount, Percent: 82, Total: 100 << 30, Used: 82 << 30}}
 	for i := range 3 {
@@ -146,6 +147,7 @@ func TestWatchdogAlertsOnceWhenTheLoopStops(t *testing.T) {
 }
 
 func TestFreezeMonitorFlagsStalls(t *testing.T) {
+	// Built directly to get timeouts shorter than NewFreezeMonitor allows.
 	f := &monitor.FreezeMonitor{Threshold: 0.05, HeartbeatTimeout: 0.05}
 	if st := f.Check(); !st.Frozen || !strings.Contains(strings.Join(st.Reasons, ","), "Heartbeat timeout") {
 		t.Fatalf("a monitor that never beat is frozen: %v", st.Reasons)
@@ -168,6 +170,7 @@ func TestFreezeMonitorIgnoresASlowCycle(t *testing.T) {
 	f := &monitor.FreezeMonitor{Threshold: 0.05, HeartbeatTimeout: 10}
 	f.Heartbeat()
 	f.UpdateMetrics(50, 40, &collect.IO{ReadBytes: 1}, nil)
+	// The rest of the cycle (cleanups, directory sizing) runs long before the freeze check.
 	time.Sleep(100 * time.Millisecond)
 	f.Heartbeat()
 	if st := f.Check(); st.Frozen {
@@ -175,6 +178,7 @@ func TestFreezeMonitorIgnoresASlowCycle(t *testing.T) {
 	}
 }
 
+// fakeQB is a qBittorrent Web API serving a mutable torrent list and recording actions.
 type fakeQB struct {
 	*httptest.Server
 	mu      sync.Mutex
@@ -235,6 +239,7 @@ func TestTorrentLifecycle(t *testing.T) {
 	eval := evaluator(ctx)
 	poll := func(now float64, list string, fail bool) {
 		qbServer.set(list, fail)
+		// The watcher acts on every second cycle.
 		eval(monitor.Snapshot{Now: now})
 		eval(monitor.Snapshot{Now: now})
 	}
@@ -247,15 +252,17 @@ func TestTorrentLifecycle(t *testing.T) {
 	poll(0, stalled, false)
 	poll(200, stalled, false)
 	expectTitles(t, wh)
-	poll(400, stalled, false)
-	poll(500, stalled, false)
+	poll(400, stalled, false) // stalled past the threshold: first recovery and one notification
+	poll(500, stalled, false) // action cooldown
 	poll(2300, stalled, false)
-	poll(5000, stalled, false)
+	poll(5000, stalled, false) // out of recovery attempts
 	expectTitles(t, wh, "Stalled: ")
 	if got := qbServer.recorded(); got != recovery+" "+recovery {
 		t.Fatalf("recovery actions %q", got)
 	}
 
+	// A failed list must not drop what the watcher knows: had it forgotten the torrent,
+	// the stall would count as new and be announced again.
 	poll(5050, "[]", true)
 	poll(5060, stalled, false)
 	poll(5400, stalled, false)
@@ -311,6 +318,7 @@ func TestTorrentBoardForTheDashboard(t *testing.T) {
 	}
 }
 
+// fakePlex serves a PMS whose availability and sessions the test controls.
 type fakePlex struct {
 	*httptest.Server
 	down     atomic.Bool
@@ -356,7 +364,7 @@ func TestPlexAlerts(t *testing.T) {
 	eval := evaluator(ctx)
 
 	pms.sessions.Store("[" + plexSession("1", "Heat", true) + "," + plexSession("2", "Ronin", true) + "]")
-	eval(monitor.Snapshot{Now: 0})
+	eval(monitor.Snapshot{Now: 0}) // streams already playing at startup are not announced
 	expectTitles(t, wh, "Plex is transcoding")
 
 	pms.sessions.Store("[" + plexSession("1", "Heat", true) + "," + plexSession("2", "Ronin", true) + "," + plexSession("3", "Thief", false) + "]")
@@ -364,7 +372,7 @@ func TestPlexAlerts(t *testing.T) {
 	expectTitles(t, wh, "Plex is transcoding", "Now playing: Thief")
 
 	pms.down.Store(true)
-	eval(monitor.Snapshot{Now: 30})
+	eval(monitor.Snapshot{Now: 30}) // first failure is within PLEX_RETRIES
 	expectTitles(t, wh, "Plex is transcoding", "Now playing: Thief")
 	eval(monitor.Snapshot{Now: 45})
 	expectTitles(t, wh, "Plex is transcoding", "Now playing: Thief", "Plex is down")
@@ -373,6 +381,7 @@ func TestPlexAlerts(t *testing.T) {
 	eval(monitor.Snapshot{Now: 60})
 	expectTitles(t, wh, "Plex is transcoding", "Now playing: Thief", "Plex is down", "Plex is back up")
 
+	// A second outage inside the first one's cooldown still alerts: Plex says "down" once per outage.
 	pms.down.Store(true)
 	eval(monitor.Snapshot{Now: 75})
 	eval(monitor.Snapshot{Now: 90})
@@ -397,6 +406,8 @@ func TestHardwareErrorDescriptions(t *testing.T) {
 	}
 }
 
+// Plex up and answering while playback fails: its log says it could not find the file, and a
+// player retrying every few seconds still makes one alert. A crash dump is its own alert.
 func TestPlexFailureAlerts(t *testing.T) {
 	pms := newFakePlex(t)
 	client, _ := plex.New(pms.URL, "tok", true, 2*time.Second)
@@ -419,7 +430,7 @@ func TestPlexFailureAlerts(t *testing.T) {
 	eval(monitor.Snapshot{Now: 0})
 	expectTitles(t, &wh.fakeSender)
 
-	gone := filepath.Join(dir, "media_hdd", "tv", "Carrie - S01E07.mkv")
+	gone := filepath.Join(dir, "media_hdd", "tv", "Carrie - S01E07.mkv") // its folder does not exist
 	line := "Nov 25, 2026 01:57:55.109 [1] ERROR - Couldn't find the file to stream: " + gone + "\n"
 	write(line + line)
 	eval(monitor.Snapshot{Now: 15})
@@ -428,7 +439,7 @@ func TestPlexFailureAlerts(t *testing.T) {
 		t.Fatalf("the alert should name the file and its missing folder:\n%s", text)
 	}
 	write(line)
-	eval(monitor.Snapshot{Now: 30})
+	eval(monitor.Snapshot{Now: 30}) // the player retries, within the cooldown
 	expectTitles(t, &wh.fakeSender, "Plex can't find media files")
 
 	os.WriteFile(filepath.Join(crashes, "abc.dmp"), []byte("x"), 0o644)

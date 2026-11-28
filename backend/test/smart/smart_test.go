@@ -155,6 +155,7 @@ func TestADriveThatStopsAnsweringIsNotAsleep(t *testing.T) {
 	r := smart.NewReader()
 	r.Run = f.run
 	r.Read(context.Background(), time.Unix(1000, 0), limits)
+	// Exit bit 2 is also "device open failed"; only a standby message means asleep.
 	f.sda = `{"smartctl":{"exit_status":2,"messages":[{"string":"Smartctl open device: /dev/sda [SAT] failed: No such device","severity":"error"}]}}`
 	drives, _ := r.Read(context.Background(), time.Unix(2000, 0), limits)
 	sda := drives[0]
@@ -182,6 +183,9 @@ func TestDrivesBehindARaidControllerAreKeptApart(t *testing.T) {
 	}
 }
 
+// A drive the scan stops finding is kept with its last reading and marked missing, not dropped; found
+// again, it is not. One found under a new device name after a reboot is not missing; one removed for
+// good is forgotten after a week.
 func TestADriveThatDisappearsIsMarkedMissing(t *testing.T) {
 	scan := `{"devices":[{"name":"/dev/sda","type":"sat"},{"name":"/dev/nvme0","type":"nvme"}]}`
 	f := &fake{sda: hdd, nvme: nvme}

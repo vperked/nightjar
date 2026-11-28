@@ -1,8 +1,11 @@
+/* Plex */
+
 .decision {
   font-size: 12px;
   color: var(--ink-2);
   white-space: nowrap;
 }
+/* Phone: each stream is two lines, title with bandwidth, then who and how it is delivered. */
 @media (max-width: 560px) {
   .table.np-table thead {
     display: none;
@@ -139,6 +142,7 @@
   border-bottom: 0;
 }
 
+/* Inline usage bar: two rows of dots, lit to the value. */
 .bar {
   --lit: var(--ink);
   height: 10px;
@@ -158,6 +162,7 @@
   --lit: var(--crit-mark);
 }
 
+/* Per-core columns of dots, lit from the bottom. */
 .cores {
   display: flex;
   align-items: stretch;
@@ -183,11 +188,14 @@
   margin-top: 6px;
 }
 
+/* Managing a stream */
+
 .np-manage {
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
 }
+/* The panel scrolls its body; the stop control stays at the bottom. */
 .sheet.stream-sheet {
   gap: 0;
   padding: 0;
@@ -203,6 +211,7 @@
   padding: 22px 22px 24px;
   scrollbar-width: thin;
 }
+/* The body scrolls; its blocks keep their height. */
 .stream-body > * {
   flex: none;
 }
@@ -316,6 +325,7 @@
   font-size: 12px;
 }
 
+/* Details: label left, value right, one per line. */
 .stream-facts {
   margin: 0;
   border: 1px solid var(--card-rule);
@@ -358,6 +368,7 @@
   font-size: 12px;
 }
 
+/* Formats: the file next to what the player is sent, one track a line. */
 .stream-formats {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -408,6 +419,7 @@
   color: var(--warn);
 }
 
+/* Message picker */
 .stream-messages {
   margin: 0;
   padding: 0;
@@ -453,6 +465,7 @@
   color: var(--ink);
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
+/* Radio dots are the page-wide ones (forms.css). */
 .stream-custom {
   position: relative;
   margin-top: 10px;
@@ -475,6 +488,7 @@
   pointer-events: none;
 }
 
+/* Footer: what stopping takes, and the button. */
 .stream-foot {
   flex: none;
   padding: 14px 22px calc(14px + env(safe-area-inset-bottom));
@@ -500,6 +514,7 @@
   font-size: 13px;
   color: var(--ink-3);
 }
+/* Stopping: quiet until confirmed, then one solid red button. */
 .btn-stop-quiet {
   height: 34px;
   padding: 0 14px;
@@ -530,6 +545,7 @@
   }
 }
 
+/* History: who watched, what, which days, and what Plex says was finished. */
 .plex-stats-row {
   margin-top: 0;
 }
@@ -595,6 +611,7 @@
   }
 }
 
+/* Media cleanup */
 .cleanup-off {
   margin: 20px 0 0;
   padding: 10px 14px;
@@ -625,6 +642,7 @@
   display: block;
 }
 
+/* Why a stream is converted, and what would let it play as is. */
 .stream-why {
   display: grid;
   gap: 2px;
@@ -637,6 +655,8 @@
 .stream-why span {
   color: var(--ink-2);
 }
+/* The reason wraps under the delivery rather than widening its column, which pushed phones
+   sideways. */
 .stream-reason {
   display: block;
   min-width: 12ch;

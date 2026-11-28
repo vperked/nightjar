@@ -9,6 +9,8 @@ import (
 	"nightjar/internal/kernel"
 )
 
+// A crash check the loop stopped waiting for goes on in the background while the next cycle's
+// checks run: they must not touch the monitor's state at the same time (run with -race).
 func TestChecksMayOverlap(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("linux only")

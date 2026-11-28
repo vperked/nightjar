@@ -11,6 +11,8 @@ import (
 	"nightjar/internal/updates"
 )
 
+// An update cut off by a restart is not started again on top of the one still running: the new process
+// waits for it, counts it as a run whose end it did not see, and checks again.
 func TestAnUpdateCutOffByARestartIsAccountedFor(t *testing.T) {
 	store := openStore(t)
 	g := newGated(&fakeHost{version: "1.0.0", next: "1.1.0", active: true})
@@ -50,6 +52,8 @@ func TestAnUpdateCutOffByARestartIsAccountedFor(t *testing.T) {
 	}
 }
 
+// A short window (04:00–04:05) can close while the check round it opened still runs. What that
+// round finds is installed when it ends, once.
 func TestAShortWindowInstallsWhatItsCheckFound(t *testing.T) {
 	g := newGated(&fakeHost{version: "1.0.0", next: "1.1.0", active: true})
 	m := newManager(t, openStore(t), g.run, github(t, "1.1.0").URL, nil)
@@ -61,10 +65,10 @@ func TestAShortWindowInstallsWhatItsCheckFound(t *testing.T) {
 	window := updates.MinuteWindow(240, 245)
 	at := func(h, min int) time.Time { return time.Date(2026, 3, 10, h, min, 0, 0, time.Local) }
 	g.holdOn("app --version")
-	m.Tick(at(4, 0), time.Hour, window)
+	m.Tick(at(4, 0), time.Hour, window) // opens the window: a check round first
 	<-g.started
 	m.Tick(at(4, 2), time.Hour, window)
-	m.Tick(at(4, 6), time.Hour, window)
+	m.Tick(at(4, 6), time.Hour, window) // closed, the round still running
 	g.holdOn("")
 	close(g.release)
 	deadline := time.Now().Add(10 * time.Second)
@@ -89,6 +93,7 @@ func TestAShortWindowInstallsWhatItsCheckFound(t *testing.T) {
 	}
 }
 
+// "settings" names the update schedule's route beside the targets', so no target can have it.
 func TestSettingsIsNotATargetID(t *testing.T) {
 	if got := updates.Slug("Settings"); got != "settings-target" {
 		t.Fatalf("Slug(Settings) = %q", got)
@@ -106,6 +111,8 @@ func TestSettingsIsNotATargetID(t *testing.T) {
 	}
 }
 
+// What sign-in guards is everything that decides what runs as root or where a stored key goes, and
+// a save from the dashboard, which leaves out a release's checked download, changes none of it.
 func TestLockedCoversWhatRunsAsRoot(t *testing.T) {
 	base := updates.Spec{ID: "qbt", Name: "qBittorrent", Kind: updates.KindRelease, Repo: "a/b", VersionCommand: "v", UpdateCommand: "u", Asset: "x.AppImage", AssetRepo: "c/d", Unit: "qbt"}
 	for name, change := range map[string]func(*updates.Spec){
@@ -130,6 +137,8 @@ func TestLockedCoversWhatRunsAsRoot(t *testing.T) {
 	}
 }
 
+// What a command prints is kept up to a limit, its start and its end: a build that prints without
+// end must not fill the agent's memory in the middle of an update.
 func TestCommandOutputIsCapped(t *testing.T) {
 	var b updates.OutputBuffer
 	chunk := []byte(strings.Repeat("x", 64<<10))

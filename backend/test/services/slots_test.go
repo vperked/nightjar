@@ -9,12 +9,14 @@ import (
 	"nightjar/internal/storage"
 )
 
+// slotSeconds is the in-memory history resolution; ranges of a slot or more per point are served from memory.
 const slotSeconds = 300
 
 func TestMemoryHistoryMatchesStore(t *testing.T) {
-	store := storage.Open(":memory:")
+	store := storage.Open(":memory:") // one connection, so the in-memory database persists across calls
 	defer store.Close()
 	m := services.NewMonitor([]services.Spec{{Name: "svc", Interval: 120}}, store)
+	// Slot-aligned range, checks every 2 minutes for 3 days: hourly buckets line up with slots.
 	until := float64(time.Now().Unix() / slotSeconds * slotSeconds)
 	since := until - 3*86400
 	for i := 3*720 - 1; i >= 0; i-- {
@@ -49,7 +51,7 @@ func TestMemoryHistoryMatchesStore(t *testing.T) {
 func TestMemoryHistoryReusesOldSlots(t *testing.T) {
 	m := services.NewMonitor([]services.Spec{{Name: "svc", Interval: 60}}, nil)
 	m.Record("svc", services.Result{Up: false, Detail: "old"}, 1000)
-	m.Record("svc", services.Result{Up: true}, 1000+30*86400)
+	m.Record("svc", services.Result{Up: true}, 1000+30*86400) // one lap of the 30-day ring later
 	if u := m.Uptime("svc", 0); u == nil || *u != 100 {
 		t.Fatalf("a slot from the previous lap must be reset, uptime %v", u)
 	}

@@ -1,3 +1,5 @@
+/* IBM Plex, latin subsets only (other scripts fall back to the system font), woff2 only. */
+
 @font-face {
   font-family: 'IBM Plex Sans';
   font-style: normal;

@@ -8,16 +8,20 @@ import (
 	"sync"
 )
 
+// Recent keeps the last few thousand log entries in memory for the dashboard's log viewer,
+// independent of the log file and journald.
 type Recent struct {
 	mu      sync.Mutex
-	entries []Entry
+	entries []Entry // a ring: next is where the next entry goes once it is full
 	next    int
 	seq     uint64
 	level   slog.Leveler
 }
 
+// RecentSize is how many entries the viewer can go back.
 const RecentSize = 3000
 
+// NewRecent keeps entries from level up; Setup makes the one the dashboard reads.
 func NewRecent(level slog.Leveler) *Recent {
 	return &Recent{entries: make([]Entry, 0, RecentSize), level: level}
 }
@@ -35,16 +39,18 @@ func (r *Recent) add(e Entry) {
 	r.next = (r.next + 1) % RecentSize
 }
 
+// Query filters the recent entries. Zero values match everything.
 type Query struct {
-	After     uint64
-	MinLevel  string
+	After     uint64 // only entries newer than this sequence number, for following the log
+	MinLevel  string // debug, info, warn or error
 	Component string
 	Search    string
-	Limit     int
+	Limit     int // the newest this many; 500 when zero
 }
 
 var levelRank = map[string]int{"debug": 0, "info": 1, "warn": 2, "error": 3}
 
+// Entries returns the matching entries, oldest first, and the newest sequence number overall.
 func (r *Recent) Entries(q Query) ([]Entry, uint64) {
 	r.mu.Lock()
 	all := append(slices.Clone(r.entries[r.next:]), r.entries[:r.next]...)
@@ -84,6 +90,7 @@ func (e Entry) matches(search string) bool {
 	return false
 }
 
+// Components lists the components seen, sorted, for the viewer's filter.
 func (r *Recent) Components() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -101,8 +108,10 @@ func (r *Recent) Components() []string {
 	return out
 }
 
+// Handler feeds r from slog.
 func (r *Recent) Handler() slog.Handler { return recentHandler{r: r} }
 
+// recentHandler feeds a Recent from slog.
 type recentHandler struct {
 	r     *Recent
 	attrs []slog.Attr

@@ -12,6 +12,7 @@ import (
 	"nightjar/internal/qbittorrent"
 )
 
+// fakeQB is a minimal qBittorrent Web API: cookie login, torrent list and torrent actions.
 type fakeQB struct {
 	*httptest.Server
 	mu       sync.Mutex
@@ -171,6 +172,7 @@ func TestFailingLoginOpensBreaker(t *testing.T) {
 	}
 }
 
+// qBittorrent 5.2 and later answer a good login with 204 and no body: that is a login, not a failure.
 func TestLoginToQBittorrent52AndLater(t *testing.T) {
 	f := newFakeQB(t)
 	f.v52 = true
@@ -191,6 +193,7 @@ func TestLoginToQBittorrent52AndLater(t *testing.T) {
 	}
 }
 
+// An IPv6 host without a port keeps its brackets when the configured port is added.
 func TestNewIPv6HostGetsPort(t *testing.T) {
 	for host, want := range map[string]string{"http://[::1]": "http://[::1]:8080", "[fd00::5]": "http://[fd00::5]:8080", "http://[::1]:9090": "http://[::1]:9090"} {
 		c, err := qbittorrent.New(host, 8080, "admin", "secret")
@@ -200,6 +203,7 @@ func TestNewIPv6HostGetsPort(t *testing.T) {
 	}
 }
 
+// Only a finished torrent is inactive: a download added stopped, or paused partway, is kept.
 func TestInactiveMeansFinished(t *testing.T) {
 	for _, tc := range []struct {
 		t    qbittorrent.Torrent

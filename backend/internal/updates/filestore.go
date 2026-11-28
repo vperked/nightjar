@@ -12,6 +12,9 @@ import (
 	"nightjar/internal/storage/record"
 )
 
+// FileStore keeps targets in one JSON file, for the agent, which has no database. Each change
+// rewrites the file through a temporary file and a rename, so a crash or full disk leaves the
+// last whole version in place. It is readable only by root: a target can hold an API key.
 type FileStore struct {
 	path string
 
@@ -20,9 +23,10 @@ type FileStore struct {
 }
 
 type fileDoc struct {
-	Targets  []fileTarget      `json:"targets"`
-	Meta     map[string]string `json:"meta,omitempty"`
-	Settings json.RawMessage   `json:"settings,omitempty"`
+	Targets []fileTarget      `json:"targets"`
+	Meta    map[string]string `json:"meta,omitempty"`
+	// Settings belong to whoever runs the manager (the agent's schedule), stored here as one file.
+	Settings json.RawMessage `json:"settings,omitempty"`
 }
 
 type fileTarget struct {
@@ -31,6 +35,9 @@ type fileTarget struct {
 	State json.RawMessage `json:"state,omitempty"`
 }
 
+// OpenFileStore reads the file at path; a missing file is an empty store. An unreadable file is
+// moved aside (path.bad) and the store starts empty, with the error to log: detection finds
+// the targets again, which beats never updating anything.
 func OpenFileStore(path string) (*FileStore, error) {
 	s := &FileStore{path: path}
 	raw, err := os.ReadFile(path)
@@ -99,18 +106,23 @@ func (s *FileStore) SetMeta(key, value string) error {
 	})
 }
 
+// Available is always true; a failed write reports its own error.
 func (s *FileStore) Available() bool { return true }
 
+// Settings are the settings kept with the targets, nil when none were saved.
 func (s *FileStore) Settings() json.RawMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.doc.Settings)
 }
 
+// SaveSettings keeps settings with the targets.
 func (s *FileStore) SaveSettings(raw json.RawMessage) error {
 	return s.change(func(d *fileDoc) { d.Settings = slices.Clone(raw) })
 }
 
+// change applies f and writes the file. If the write fails the store keeps its old contents, so
+// it matches what a restart would read.
 func (s *FileStore) change(f func(*fileDoc)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,6 +135,7 @@ func (s *FileStore) change(f func(*fileDoc)) error {
 	return nil
 }
 
+// clone copies what a change may alter in place; the JSON in it is only ever replaced.
 func (d fileDoc) clone() fileDoc {
 	return fileDoc{Targets: slices.Clone(d.Targets), Meta: maps.Clone(d.Meta), Settings: d.Settings}
 }
@@ -139,7 +152,8 @@ func writeFileAtomic(path string, doc fileDoc) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer os.Remove(tmp.Name()) // gone already once renamed
+	// CreateTemp already makes it 0600; set again so it does not rely on that.
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return err

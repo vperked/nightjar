@@ -18,6 +18,7 @@ function socketURL(id: string, port: number): string {
   return `${scheme}://${location.host}/api/hosts/${encodeURIComponent(id)}/vnc?port=${port}`;
 }
 
+/** Returns why the desktop can't be opened, or an empty string. */
 function whyNot(h: RemoteHost): string {
   if (h.address.startsWith('http://')) return 'Its agent serves plain HTTP. Reinstall it with HTTPS to use its remote desktop from here.';
   if (!h.readings) return h.status === 'offline' ? 'The agent is offline.' : '';
@@ -25,6 +26,10 @@ function whyNot(h: RemoteHost): string {
   return '';
 }
 
+/**
+ * Remote desktop for a server, relayed by its agent to a VNC server on that machine's loopback,
+ * so the VNC server needs no open port.
+ */
 export function RemoteDesktop({ h }: { h: RemoteHost }) {
   const found = h.readings?.vnc_ports ?? [];
   const [port, setPort] = useState(() => String(savedPort(h.id, found)));

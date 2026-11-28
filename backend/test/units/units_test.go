@@ -13,9 +13,10 @@ import (
 	"nightjar/internal/units"
 )
 
+// fakeSystemd serves list-units, show and journalctl from a table of services the test edits.
 type fakeSystemd struct {
 	mu    sync.Mutex
-	units map[string]map[string]string
+	units map[string]map[string]string // name → properties
 	calls []string
 }
 
@@ -232,6 +233,8 @@ func TestCauseShowsUntilRecovery(t *testing.T) {
 	}
 }
 
+// A service restarted from the dashboard while a poll reads systemd is not announced as failed on
+// the poll's older reading, then as running again on the next.
 func TestARestartDuringAPollRaisesNoAlerts(t *testing.T) {
 	f := newFake()
 	m := units.New()
@@ -243,6 +246,7 @@ func TestARestartDuringAPollRaisesNoAlerts(t *testing.T) {
 	restartMidPoll := true
 	m.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		out, err := f.run(ctx, name, args...)
+		// The poll's reading is taken; the dashboard restarts the service before the poll compares.
 		if restartMidPoll && name == "systemctl" && args[0] == "show" && len(args) > 4 {
 			restartMidPoll = false
 			f.set("sonarr.service", "active", "running", 0)

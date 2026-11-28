@@ -7,6 +7,11 @@ import type { HostUpdatesSummary, UpdatesResponse } from './types';
 const Ctx = createContext<Poll<UpdatesResponse> | null>(null);
 const HostsCtx = createContext<Poll<{ hosts: HostUpdatesSummary[] }> | null>(null);
 
+/**
+ * UpdatesProvider polls /api/updates for the whole app: every few seconds while something is
+ * checking or installing, otherwise twice a minute. It also polls the agent servers' summary, the
+ * main Nightjar's cache of its own polls, which costs the agents nothing.
+ */
 export function UpdatesProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {
   const [fast, setFast] = useState(false);
   const poll = usePoll(api.updates, fast ? 2000 : 30000, enabled);
@@ -21,6 +26,8 @@ export function UpdatesProvider({ children, enabled }: { children: ReactNode; en
   );
 }
 
+// Announces updates that finish while the dashboard is open; an agent server's are named with the
+// server.
 export function useRunToasts(data: UpdatesResponse | undefined, machine?: string) {
   const notify = useToast();
   const last = useRef<Map<string, number>>();
@@ -47,6 +54,10 @@ export function useUpdates(): Poll<UpdatesResponse> {
   return v;
 }
 
+/**
+ * useHostUpdates is the agent servers' updates summary: empty until it answers, and when it cannot
+ * (an older Nightjar).
+ */
 export function useHostUpdates(): { hosts: HostUpdatesSummary[]; loaded: boolean; refresh: () => void } {
   const v = useContext(HostsCtx);
   if (!v) throw new Error('useHostUpdates outside UpdatesProvider');
@@ -54,6 +65,10 @@ export function useHostUpdates(): { hosts: HostUpdatesSummary[]; loaded: boolean
   return { hosts: Array.isArray(hosts) ? hosts : [], loaded: v.data !== undefined || v.error !== undefined, refresh: v.refresh };
 }
 
+/**
+ * useWaitingUpdates counts updates waiting to be installed, here and on agent servers. `at` is
+ * where to look first: this machine if it has some, else the first server that does.
+ */
 export function useWaitingUpdates(): { total: number; here: number; at: string } {
   const { data } = useUpdates();
   const { hosts } = useHostUpdates();

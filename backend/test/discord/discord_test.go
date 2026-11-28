@@ -17,6 +17,7 @@ import (
 	"nightjar/internal/metrics"
 )
 
+// fakeDiscord answers every post with status and keeps the last payload.
 type fakeDiscord struct {
 	*httptest.Server
 	status atomic.Int32
@@ -50,6 +51,8 @@ func newTestWebhook(t *testing.T, url string) (*discord.Webhook, string) {
 	return w, logPath
 }
 
+// An alert sent while the network is not up yet, or while Discord fails for a moment, gets
+// through on a later try; a refusal (4xx) is not tried again.
 func TestAFailedDeliveryIsTriedAgain(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +68,7 @@ func TestAFailedDeliveryIsTriedAgain(t *testing.T) {
 		t.Fatalf("5xx twice, then delivered: %d calls, %q", calls.Load(), w.LastError())
 	}
 
+	// Nothing listening yet: the connection is refused at once, so it is tried again, and still fails.
 	ln := httptest.NewServer(http.NotFoundHandler())
 	gone := ln.URL
 	ln.Close()
@@ -86,6 +90,7 @@ func TestAFailedDeliveryIsTriedAgain(t *testing.T) {
 	}
 }
 
+// A webhook URL that redirects (and so would lose the POST's body) fails, saying where to.
 func TestARedirectedWebhookFails(t *testing.T) {
 	var gets atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,6 +121,8 @@ func TestSendEmbedDelivers(t *testing.T) {
 	if !w.SendEmbed("CPU", "high", discord.Critical, []discord.Field{{Name: "a", Value: "b"}, {Name: "empty", Value: " "}, {Name: "unknown", Value: "n/a"}}, "Disk") {
 		t.Fatal("send failed")
 	}
+	// A Components V2 message: one container in the severity's colour, with the title as a heading,
+	// the details without the empty fields, the source in small print and a link to the dashboard.
 	msg := d.last.Load().(map[string]any)
 	if msg["flags"].(float64) != discord.FlagComponentsV2 || msg["embeds"] != nil || d.query.Load() != "with_components=true" {
 		t.Fatalf("not a components message: %v ?%v", msg, d.query.Load())
@@ -190,6 +197,7 @@ func TestRefusedComponentsFallBackToEmbeds(t *testing.T) {
 	if !w.SendEmbed("Disk", "full", discord.Warning, nil, "") || !w.SendEmbed("Disk", "fuller", discord.Warning, nil, "") {
 		t.Fatal("the embed fallback should deliver")
 	}
+	// One refused components message, then embeds only, and nothing in the fallback log.
 	if calls.Load() != 3 {
 		t.Fatalf("calls %d", calls.Load())
 	}
@@ -220,6 +228,7 @@ func TestBreakerStopsCallingAFailingWebhook(t *testing.T) {
 	for range 8 {
 		w.SendMessage("down")
 	}
+	// Each delivery is tried 4 times (a 5xx may pass), and counts once: 5 deliveries, then none.
 	if got := d.calls.Load(); got != 5*4 {
 		t.Fatalf("breaker should open after 5 failed deliveries of 4 tries, server saw %d calls", got)
 	}
@@ -286,6 +295,8 @@ func TestBuildEmbedLimits(t *testing.T) {
 	}
 }
 
+// Discord refuses an embed over 6000 characters in all; the description gives way first, then
+// the last fields.
 func TestBuildEmbedKeepsWithinTheTotal(t *testing.T) {
 	total := func(e discord.Embed) int {
 		n := len([]rune(e.Title)) + len([]rune(e.Description))
@@ -312,6 +323,7 @@ func TestBuildEmbedKeepsWithinTheTotal(t *testing.T) {
 	}
 }
 
+// A webhook's URL holds its token; a network failure's error never carries it.
 func TestNetworkErrorsHideTheWebhookToken(t *testing.T) {
 	d := newFakeDiscord(t)
 	d.Close()

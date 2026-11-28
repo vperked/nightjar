@@ -86,6 +86,10 @@ export class UnauthorizedError extends Error {
   }
 }
 
+/**
+ * ApiError carries the server's message and, for rejected settings, the problem with each field.
+ * hostKey is the server's SSH host key when adding a key with a password waits for confirmation.
+ */
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -96,15 +100,25 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * errorText returns what went wrong as text for a toast or note: an error's message, or whatever
+ * was thrown.
+ */
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** transport sends API requests: the network normally, the in-browser demo data otherwise. */
 let transport: typeof fetch = (input, init) => fetch(input, init);
 let demo = false;
 
+/** isDemo reports whether the dashboard is showing demo data instead of a real backend. */
 export const isDemo = () => demo;
 
+// Demo data replaces the backend under `npm run dev` (alias `npm run demo`), and under `npm run
+// dev:live` when no backend answers. Both flags are build-time constants, so production builds drop
+// the demo code.
 const demoAllowed = import.meta.env.DEV || import.meta.env.VITE_DEMO === 'true';
 
+/** connect picks the transport before the app first renders. */
 export async function connect(): Promise<void> {
   if (!demoAllowed) return;
   if (import.meta.env.VITE_DEMO !== 'true' && (await backendAnswers())) return;
@@ -113,6 +127,7 @@ export async function connect(): Promise<void> {
   demo = true;
 }
 
+// Asks the real API for its config; the dev proxy's error page does not count.
 async function backendAnswers(): Promise<boolean> {
   try {
     const res = await fetch('/api/config', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
@@ -124,13 +139,20 @@ async function backendAnswers(): Promise<boolean> {
 
 let unauthorizedHandler = () => {};
 
+/** onUnauthorized registers the app's reaction to any 401 (asking to sign in again). */
 export function onUnauthorized(handler: () => void): void {
   unauthorizedHandler = handler;
 }
 
+// Changes still waiting for their answer; a reload now would cut them off.
 let writing = 0;
+// Requests of any kind still waiting for their answer.
 let inFlight = 0;
 
+/**
+ * whenQuiet resolves once no request has been waiting for a moment (or after waitMs regardless),
+ * for work that should not compete with page requests, such as prefetching code.
+ */
 export function whenQuiet(waitMs = 8000): Promise<void> {
   const until = Date.now() + waitMs;
   return new Promise((resolve) => {
@@ -144,22 +166,29 @@ export function whenQuiet(waitMs = 8000): Promise<void> {
   });
 }
 
+/** writesPending reports whether a change (any request but a GET) is still in flight. */
 export const writesPending = () => writing > 0;
 
+// The only calls made without a session: a 401 there means a wrong password or code. Any other
+// /api/auth/ call needs a session, so a 401 means it ended.
 const signInPaths = new Set(['/api/auth/login', '/api/auth/setup']);
 
+// The config request boot.js sent as the page arrived, taken once by the first config read. Demo
+// data answers in the browser, so the real answer is not used.
 function earlyConfig(path: string, method: string): Promise<Response> | undefined {
   const w = window as unknown as { __nightjarConfig?: Promise<Response> };
   const early = w.__nightjarConfig;
   if (!early || path !== '/api/config' || method !== 'GET') return undefined;
   w.__nightjarConfig = undefined;
   if (!demo) return early;
+  // Unused: release the response rather than leave the connection open.
   early.then((r) => r.body?.cancel()).catch(() => undefined);
   return undefined;
 }
 
 async function request<T>(path: string, init: { method?: string; body?: unknown } = {}, timeoutMs = 15000): Promise<T> {
   const method = init.method ?? 'GET';
+  // The server takes changes only as JSON, so an empty body still sends {}.
   const body = init.body ?? (method === 'GET' || method === 'DELETE' ? undefined : {});
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -170,8 +199,10 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
   inFlight++;
   try {
     const send = () => transport(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, cache: 'no-store' });
+    // A failed early config request (offline at page load) is no answer: ask again.
     const early = earlyConfig(path, method);
     const res = early ? await early.catch(send) : await send();
+    // A refused sign-in is an answer to show, not a sign that the session ended.
     if (res.status === 401 && !signInPaths.has(path)) {
       res.body?.cancel().catch(() => undefined);
       unauthorizedHandler();
@@ -183,6 +214,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
     }
     return (res.status === 204 ? undefined : await res.json()) as T;
   } catch (e) {
+    // Our own time limit ran out: say so rather than the browser's bare "signal is aborted".
     if (controller.signal.aborted) throw new ApiError(`No answer from Nightjar within ${Math.round(timeoutMs / 1000)} seconds`);
     throw e;
   } finally {
@@ -192,6 +224,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown 
   }
 }
 
+/** waitForRestart polls until a restarted monitor answers again, then reloads the page. */
 export async function waitForRestart(): Promise<void> {
   await new Promise((r) => setTimeout(r, 1500));
   for (let i = 0; i < 60; i++) {
@@ -208,19 +241,27 @@ export async function waitForRestart(): Promise<void> {
 
 const checkPath = (name: string) => `/api/checks/${encodeURIComponent(name)}`;
 const updatePath = (id: string) => `/api/updates/${encodeURIComponent(id)}`;
+// Path for an agent server's updates, or one target of them, through the main Nightjar.
 const hostUpdatePath = (host: string, id?: string) => `/api/hosts/${encodeURIComponent(host)}/updates${id ? `/${encodeURIComponent(id)}` : ''}`;
 
+// SSHD_WAIT is how long to wait on an SSH login change: a little over the minute the server gives
+// sshd to check and reload its config.
 const SSHD_WAIT = 65000;
 
+// TAILSCALE_WAIT is how long to wait on a Tailscale change: a little over the minute the server
+// allows (a key login waits on tailscaled connecting).
 const TAILSCALE_WAIT = 65000;
 
+// DETECT_WAIT is how long to wait for apps to be detected: the agent's two minutes plus margin.
 const DETECT_WAIT = 170000;
 
 export const api = {
   config: () => request<AppConfig>('/api/config'),
+  // Creates the admin account on a fresh install (with the setup code from the log) and signs in.
   createAdmin: (username: string, password: string, setupCode: string) => request<{ username: string }>('/api/auth/setup', { method: 'POST', body: { username, password, setup_code: setupCode } }),
   login: (username: string, password: string, code = '') => request<{ username: string }>('/api/auth/login', { method: 'POST', body: { username, password, code } }),
   twoFactorBegin: () => request<{ secret: string; link: string }>('/api/auth/2fa/begin', { method: 'POST', body: {} }),
+  // Turning it on asks for the password too, so an open session alone cannot.
   twoFactorEnable: (password: string, code: string) => request<{ recovery: string[] }>('/api/auth/2fa/enable', { method: 'POST', body: { password, code } }),
   twoFactorDisable: (password: string, code: string) => request<void>('/api/auth/2fa/disable', { method: 'POST', body: { password, code } }),
   activity: (before = 0) => request<{ activity: ActivityEntry[] }>(`/api/activity?limit=100${before ? `&before=${before}` : ''}`),
@@ -231,7 +272,9 @@ export const api = {
   addViewer: (username: string, password: string) => request<{ viewers: Viewer[] }>('/api/auth/viewers', { method: 'POST', body: { username, password } }),
   setViewerPassword: (username: string, password: string) => request<{ viewers: Viewer[] }>(`/api/auth/viewers/${encodeURIComponent(username)}`, { method: 'PUT', body: { password } }),
   removeViewer: (username: string) => request<{ viewers: Viewer[] }>(`/api/auth/viewers/${encodeURIComponent(username)}`, { method: 'DELETE' }),
+  // Signs every other browser out.
   changePassword: (current: string, next: string) => request<{ changed: boolean }>('/api/auth/password', { method: 'POST', body: { current, new: next } }),
+  // With `since`, returns only newer history samples.
   stats: (since?: number) => request<Stats>(since === undefined ? '/api/stats' : `/api/stats?since=${since}`),
   services: () => request<ServicesResponse>('/api/services'),
   history: (name: string, hours: number) => request<HistoryResponse>(`/api/services/history?name=${encodeURIComponent(name)}&hours=${hours}`),
@@ -239,6 +282,7 @@ export const api = {
   plugins: () => request<PluginsResponse>('/api/plugins'),
   rescanPlugins: () => request<PluginsResponse>('/api/plugins/rescan', { method: 'POST', body: {} }),
   configurePlugin: (id: string, c: PluginChange) => request<{ plugin: Plugin }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'PUT', body: c }),
+  // The server gives a plugin run up to 2 minutes.
   tryPlugin: (id: string, mode: 'check' | 'card', argument = '') =>
     request<{ check?: CheckResult; card?: PluginCard }>(`/api/plugins/${encodeURIComponent(id)}/try`, { method: 'POST', body: { mode, argument } }, 130000),
   pluginCards: () => request<{ cards: PluginCard[] }>('/api/plugins/cards'),
@@ -254,33 +298,46 @@ export const api = {
   report: () => request<ReportResponse>('/api/report'),
   sendReport: () => request<{ sent: boolean }>('/api/report/send', { method: 'POST', body: {} }, 60000),
   repairs: (check = '') => request<RepairsResponse>(`/api/repairs${check ? `?check=${encodeURIComponent(check)}` : ''}`),
+  // The server gives a repair up to 3 minutes.
   repairCheck: (name: string) => request<{ repair: RepairAttempt }>(`/api/checks/${encodeURIComponent(name)}/repair`, { method: 'POST', body: {} }, 190000),
   appearance: () => request<{ appearance: Appearance }>('/api/appearance'),
   saveAppearance: (a: Appearance) => request<{ appearance: Appearance }>('/api/appearance', { method: 'PUT', body: a }),
   statusDesign: () => request<StatusDesignResponse>('/api/statuspage'),
   saveStatusDesign: (d: StatusDesign) => request<{ design: StatusDesign }>('/api/statuspage', { method: 'PUT', body: d }),
+  // The status page's domain in nginx: read, set up (nginx and certbot take a while) and remove.
   statusProxy: () => request<StatusProxyResponse>('/api/statuspage/proxy'),
   setUpStatusProxy: (email: string) => request<StatusProxyResult>('/api/statuspage/proxy', { method: 'POST', body: { email } }, 5.5 * 60 * 1000),
   removeStatusProxy: () => request<StatusProxyResult>('/api/statuspage/proxy', { method: 'DELETE' }, 90 * 1000),
   checks: () => request<ChecksResponse>('/api/checks'),
+  // Creates a check, or replaces (and may rename) the one called `original`.
   saveCheck: (spec: CheckSpec, original?: string) =>
     original ? request<{ check: CheckSpec }>(checkPath(original), { method: 'PUT', body: spec }) : request<{ check: CheckSpec }>('/api/checks', { method: 'POST', body: spec }),
   deleteCheck: (name: string) => request<void>(checkPath(name), { method: 'DELETE' }),
+  // Runs a check once without saving it (timeout capped at 20s). original names the saved check
+  // being edited, so a test without the password retyped uses the saved one.
   testCheck: (spec: CheckSpec, original?: string) => request<{ result: CheckResult }>('/api/checks/test', { method: 'POST', body: { ...spec, original } }, 30000),
   settings: () => request<SettingsResponse>('/api/settings'),
   testAlerts: () => request<{ results: AlertTestResult[] }>('/api/alerts/test', { method: 'POST', body: {} }),
+  // Stores changes ('' restores the default). Most apply at once; connections restart the monitor.
   saveSettings: (values: Record<string, string>) => request<SaveResult>('/api/settings', { method: 'PUT', body: { values } }),
+  // Tries a connection with unsaved values; "alerts" sends a real test alert to each channel they
+  // set up.
   testSettings: (target: TestTarget, values: Record<string, string>) => request<ConnectionTest>('/api/settings/test', { method: 'POST', body: { target, values } }, 30000),
   setup: () => request<SetupStatus>('/api/setup'),
   qbittorrent: () => request<QBResponse>('/api/qbittorrent'),
   qbCategories: () => request<{ categories: string[] }>('/api/qbittorrent/categories'),
+  // deleteFiles removes the torrents' data too.
   qbAction: (action: QBAction, hashes: string[], deleteFiles = false) => request<QBResponse>('/api/qbittorrent/action', { method: 'POST', body: { action, hashes, delete_files: deleteFiles } }),
+  // Adds magnet links or URLs, one per line.
   qbAdd: (urls: string, category: string, stopped: boolean) => request<{ added: number }>('/api/qbittorrent/add', { method: 'POST', body: { urls, category, stopped } }),
   units: () => request<UnitsResponse>('/api/units'),
   unitLogs: (name: string, lines = 80) => request<{ lines: string[]; findings?: Finding[] }>(`/api/units/${encodeURIComponent(name)}/logs?lines=${lines}`),
   controlUnit: (name: string, action: UnitAction) => request<{ unit: Unit }>(`/api/units/${encodeURIComponent(name)}/${action}`, { method: 'POST', body: {} }, 95000),
   drives: () => request<DrivesResponse>('/api/drives'),
+  // The live meter, polled every second: a reply taking more than a few seconds is abandoned so the
+  // next poll can go out. With `since`, returns only newer samples.
   attacks: () => request<{ enabled: boolean; attacks?: AttackView }>('/api/attacks'),
+  // unblock lifts a block and leaves the address alone for an hour.
   setDefense: (on: boolean) => request<{ enabled: boolean; attacks?: AttackView }>('/api/attacks/defense', { method: 'PUT', body: { on } }),
   unblock: (address: string) => request<{ enabled: boolean; attacks?: AttackView }>(`/api/attacks/blocked/${encodeURIComponent(address)}`, { method: 'DELETE' }),
   firewall: () => request<{ enabled: boolean; firewall?: FirewallStatus }>('/api/firewall'),
@@ -307,10 +364,13 @@ export const api = {
   keepHostDefault: (id: string, keep: boolean) => request<AgentFirewall>(`/api/hosts/${encodeURIComponent(id)}/firewall/default/keep`, { method: 'POST', body: { keep } }, 40000),
   setHostDefense: (id: string, on: boolean) => request<AgentFirewall>(`/api/hosts/${encodeURIComponent(id)}/defense`, { method: 'PUT', body: { on } }, 40000),
   unblockHost: (id: string, address: string) => request<AgentFirewall>(`/api/hosts/${encodeURIComponent(id)}/blocked/${encodeURIComponent(address)}`, { method: 'DELETE' }, 40000),
+  // SSH logins: checking and reloading sshd can take the server up to a minute (sshdBudget).
+  // Passwords turned off come back by themselves unless kept.
   sshd: () => request<SSHAccess>('/api/sshd', undefined, SSHD_WAIT),
   addSSHDKey: (user: string, key: string) => request<SSHAccess>('/api/sshd/keys', { method: 'POST', body: { user, key } }, SSHD_WAIT),
   setKeysOnly: (on: boolean, user?: string) => request<SSHAccess>('/api/sshd/keys-only', { method: 'PUT', body: { on, user } }, SSHD_WAIT),
   keepKeysOnly: (keep: boolean) => request<SSHAccess>('/api/sshd/keys-only/keep', { method: 'POST', body: { keep } }, SSHD_WAIT),
+  // action is up, down or logout.
   tailscale: () => request<TailscaleState>('/api/tailscale', undefined, TAILSCALE_WAIT),
   tailscaleLogin: (authKey?: string) => request<TailscaleState>('/api/tailscale/login', { method: 'POST', body: { auth_key: authKey ?? '' } }, TAILSCALE_WAIT),
   tailscaleAction: (action: 'up' | 'down' | 'logout') => request<TailscaleState>(`/api/tailscale/${action}`, { method: 'POST', body: {} }, TAILSCALE_WAIT),
@@ -328,6 +388,7 @@ export const api = {
   setHostKeysOnly: (id: string, on: boolean, user?: string) => request<SSHAccess>(`/api/hosts/${encodeURIComponent(id)}/sshd/keys-only`, { method: 'PUT', body: { on, user } }, SSHD_WAIT),
   keepHostKeysOnly: (id: string, keep: boolean) => request<SSHAccess>(`/api/hosts/${encodeURIComponent(id)}/sshd/keys-only/keep`, { method: 'POST', body: { keep } }, SSHD_WAIT),
   network: (since?: number) => request<NetworkResponse>(since === undefined ? '/api/network' : `/api/network?since=${since}`, {}, 5000),
+  // With `after`, only newer entries, for following the log.
   logs: (q: { after?: number; level?: string; component?: string; q?: string; limit?: number }) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, String(v));
@@ -344,37 +405,55 @@ export const api = {
     return request<NotificationsResponse>(`/api/notifications${qs ? `?${qs}` : ''}`);
   },
   notificationSummary: () => request<NotificationSummary>('/api/notifications/summary'),
+  // No ids marks all.
   markRead: (ids?: number[], unread = false) => request<{ counts: NotificationCounts }>('/api/notifications/read', { method: 'POST', body: ids ? { ids, unread } : { all: true, unread } }),
   notificationRules: () => request<NotificationRules>('/api/notifications/rules'),
   saveNotificationRules: (rules: AlertRules, quiet: QuietHours) => request<NotificationRules>('/api/notifications/rules', { method: 'PUT', body: { rules, quiet } }),
+  // Silences a check:, unit:, drive:, host: or area: subject for some minutes; 0 unmutes it.
   mute: (subject: string, label: string, minutes: number) => request<{ mutes: Mute[] }>('/api/notifications/mute', { method: 'POST', body: { subject, label, minutes } }),
+  // Tokens never come back.
   hosts: () => request<HostsResponse>('/api/hosts'),
   host: (id: string) => request<{ host: RemoteHost }>(`/api/hosts/${encodeURIComponent(id)}`),
   hostToken: () => request<{ token: string; port: number }>('/api/hosts/token', { method: 'POST', body: {} }),
+  // Checks that the agent (or SSH port) answers before saving; a server added with just an SSH
+  // login comes back with its first login tried.
   addHost: (body: HostBody) => request<{ host: RemoteHost; test?: LoginTest }>('/api/hosts', { method: 'POST', body }, 60000),
+  // Keeps the saved token when token is empty.
   updateHost: (id: string, body: HostBody) => request<{ host: RemoteHost }>(`/api/hosts/${encodeURIComponent(id)}`, { method: 'PUT', body }),
+  // hostAnalytics takes one server ("local" for this one).
   analytics: (range: AnalyticsRangeName) => request<AnalyticsResponse>(`/api/analytics?range=${range}`),
   hostAnalytics: (id: string, range: AnalyticsRangeName) => request<{ host: HostAnalytics; step: number }>(`/api/analytics/${encodeURIComponent(id)}?range=${range}`),
   deleteHost: (id: string) => request<void>(`/api/hosts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   sshKeys: () => request<{ keys: SSHKey[] }>('/api/ssh/keys'),
   newSSHKey: (name: string) => request<{ key: SSHKey }>('/api/ssh/keys', { method: 'POST', body: { name } }),
+  // Keeps a private key already on this machine; it never comes back out.
   importSSHKey: (name: string, privateKey: string) => request<{ key: SSHKey }>('/api/ssh/keys', { method: 'POST', body: { name, private: privateKey } }),
   setHostSSH: (id: string, ssh: HostSSH | null) =>
     request<{ host: RemoteHost; test?: LoginTest }>(`/api/hosts/${encodeURIComponent(id)}/ssh`, ssh ? { method: 'PUT', body: ssh } : { method: 'DELETE' }, 60000),
+  // Puts a login's key on its server, logging in once with the password, which is kept nowhere. The
+  // server allows a minute and a half. The password only goes to a server whose host key someone
+  // confirmed; otherwise it fails with the key in ApiError.hostKey.
   authorizeSSHKey: (body: { id?: string; login: HostSSH; password: string }) => request<{ ok: boolean; output?: string }>('/api/ssh/authorize', { method: 'POST', body }, 100000),
   trustSSHHostKey: (body: { id?: string; login: HostSSH; host_key: string }) => request<{ ok: boolean }>('/api/ssh/trust', { method: 'POST', body }, 75000),
+  // Waits as long as the server lets the action run (5 minutes, for a reinstall over a slow link):
+  // the action finishes on the server either way, but giving up sooner would show it failed.
   runHostSSH: (id: string, action: SSHAction) => request<{ output: string }>(`/api/hosts/${encodeURIComponent(id)}/ssh/${action}`, { method: 'POST', body: {} }, 340000),
   apps: () => request<AppsResponse>('/api/apps'),
+  // `after` skips log lines already shown.
   appJob: (after = 0) => request<{ job: AppJob | null }>(`/api/apps/job?after=${after}`),
   installApp: (id: string, port: number, check: boolean) => request<{ job: AppJob }>(`/api/apps/${encodeURIComponent(id)}/install`, { method: 'POST', body: { port, check } }),
+  // purge deletes its settings and data too.
   removeApp: (id: string, purge: boolean) => request<{ job: AppJob }>(`/api/apps/${encodeURIComponent(id)}/remove`, { method: 'POST', body: { purge } }),
   updates: () => request<UpdatesResponse>('/api/updates'),
+  // Adds a target, or replaces the one with this id (an empty api_key keeps the stored one).
   saveUpdate: (spec: UpdateSpec, isNew: boolean) =>
     isNew ? request<{ target: UpdateTarget }>('/api/updates', { method: 'POST', body: spec }) : request<{ target: UpdateTarget }>(updatePath(spec.id), { method: 'PUT', body: spec }),
   deleteUpdate: (id: string) => request<void>(updatePath(id), { method: 'DELETE' }),
   checkUpdates: (id?: string) => request<{ queued: boolean }>(id ? `${updatePath(id)}/check` : '/api/updates/check', { method: 'POST', body: {} }),
   applyUpdate: (id: string) => request<{ queued: boolean }>(`${updatePath(id)}/update`, { method: 'POST', body: {} }),
+  // Detecting apps can take the machine up to two minutes (the agent's DetectWait).
   detectUpdates: () => request<{ added: UpdateTarget[] | null }>('/api/updates/detect', { method: 'POST', body: {} }, DETECT_WAIT),
+  // Same for an agent server through the main Nightjar; longer, since it waits on the agent.
   hostUpdatesSummary: () => request<{ hosts: HostUpdatesSummary[] }>('/api/hosts/updates'),
   hostUpdates: (host: string) => request<UpdatesResponse>(hostUpdatePath(host), undefined, 40000),
   saveHostUpdate: (host: string, spec: UpdateSpec, isNew: boolean) =>
@@ -384,7 +463,9 @@ export const api = {
   applyHostUpdate: (host: string, id: string) => request<{ queued: boolean }>(`${hostUpdatePath(host, id)}/update`, { method: 'POST', body: {} }, 40000),
   detectHostUpdates: (host: string) => request<{ added: UpdateTarget[] | null }>(`${hostUpdatePath(host)}/detect`, { method: 'POST', body: {} }, DETECT_WAIT),
   saveHostUpdateSettings: (host: string, s: UpdateSettings) => request<UpdatesResponse>(`${hostUpdatePath(host)}/settings`, { method: 'PUT', body: s }, 40000),
+  // The summary view omits charts, libraries and recent plays (used by the overview).
   cleanup: () => request<CleanupView>('/api/cleanup'),
+  // The server gives a scan up to 5 minutes.
   cleanupScan: () => request<CleanupView>('/api/cleanup/scan', { method: 'POST', body: {} }, 310000),
   cleanupKeep: (key: string, keep: boolean) => request<CleanupView>(`/api/cleanup/${encodeURIComponent(key)}/keep`, keep ? { method: 'PUT', body: {} } : { method: 'DELETE' }),
   plexStats: (days = 7) => request<{ enabled: boolean; stats?: PlexStats }>(`/api/plex/stats?days=${days}`),

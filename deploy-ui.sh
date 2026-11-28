@@ -1,4 +1,8 @@
 #!/usr/bin/env sh
+# Builds the UI and switches it live without restarting Nightjar. Requires FRONTEND_DIR=<repo>/web/current
+# in .env (one restart). Go changes still need a rebuild and restart.
+# Each build goes into web/releases/<time> and web/current is switched atomically; the last week's
+# assets are carried over so tabs on an older build still load their pages.
 set -eu
 cd "$(dirname "$0")"
 ROOT=$(pwd)
@@ -20,6 +24,7 @@ ln -sfn "$REL" "$WEB/current.next"
 mv -T "$WEB/current.next" "$WEB/current"
 echo "==> Live: $WEB/current -> $REL"
 
+# Keep the five newest builds.
 ls -1d "$WEB"/releases/* | head -n -5 | xargs -r rm -rf
 
 if ! grep -qs "^FRONTEND_DIR=$WEB/current\$" "$ROOT/.env"; then

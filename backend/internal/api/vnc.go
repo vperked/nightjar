@@ -12,11 +12,15 @@ import (
 	"nightjar/internal/wsock"
 )
 
+// vncProtocol is the WebSocket subprotocol the viewer requests.
 const vncProtocol = "binary"
 
+// vncPing keeps idle sessions alive through proxies such as nginx (60s default timeout).
 const vncPing = 25 * time.Second
 
+// hostVNC bridges a browser WebSocket to a VNC session relayed by the server's agent.
 func (s *Server) hostVNC(w http.ResponseWriter, r *http.Request) {
+	// Browsers always send Origin on a WebSocket, so a missing one is refused.
 	if r.Header.Get("Origin") == "" {
 		writeJSON(w, http.StatusForbidden, errBody("Open the remote desktop from the dashboard"))
 		return
@@ -43,6 +47,7 @@ func (s *Server) hostVNC(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	// Browsers can't read a failed handshake's body, so errors are sent after upgrading.
 	agentConn, err := s.ctx.Remote.VNC(r.Context(), id, port)
 	if err != nil {
 		var ae *remote.AgentError
@@ -61,6 +66,7 @@ func (s *Server) hostVNC(w http.ResponseWriter, r *http.Request) {
 	log.Info("Remote desktop closed", "server", host.Name, "port", port)
 }
 
+// bridgeVNC copies between the WebSocket and the agent connection until either ends.
 func bridgeVNC(ws *wsock.Conn, agent io.ReadWriteCloser) {
 	done := make(chan struct{})
 	go func() {

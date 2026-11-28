@@ -2,16 +2,19 @@ package storage
 
 import "database/sql"
 
+// Activity is one thing done: by someone on the dashboard, through a Discord button, or by
+// Nightjar itself.
 type Activity struct {
 	ID     int64   `json:"id"`
 	TS     float64 `json:"ts"`
 	Who    string  `json:"who"`
-	Kind   string  `json:"kind"`
+	Kind   string  `json:"kind"` // check, settings, account, discord, repair, cleanup…
 	Action string  `json:"action"`
 	Target string  `json:"target,omitempty"`
 	Detail string  `json:"detail,omitempty"`
 }
 
+// AddActivity keeps one entry.
 func (s *Store) AddActivity(a Activity) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("INSERT INTO activity (ts, who, kind, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)", a.TS, a.Who, a.Kind, a.Action, a.Target, a.Detail)
@@ -21,6 +24,7 @@ func (s *Store) AddActivity(a Activity) {
 	}
 }
 
+// Activities returns the newest entries, older than before (an ID) when it is set.
 func (s *Store) Activities(limit int, before int64) []Activity {
 	db, unlock := s.lock()
 	defer unlock()
@@ -46,6 +50,7 @@ func (s *Store) Activities(limit int, before int64) []Activity {
 	return out
 }
 
+// PruneActivity drops entries older than the cutoff.
 func (s *Store) PruneActivity(olderThan float64) {
 	if err := s.tx(func(tx *sql.Tx) error {
 		_, err := tx.Exec("DELETE FROM activity WHERE ts < ?", olderThan)

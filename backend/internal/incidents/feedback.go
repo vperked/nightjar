@@ -14,24 +14,31 @@ import (
 	"nightjar/internal/storage"
 )
 
+// Feedback is the owner's verdict on an incident's cause, the real cause if known, and a note.
+// It is stored against the subjects the incident affected.
 type Feedback struct {
-	Verdict  string   `json:"verdict"`
-	Kind     string   `json:"kind"`
+	Verdict  string   `json:"verdict"` // right or wrong
+	Kind     string   `json:"kind"`    // the cause Nightjar gave
 	Actual   string   `json:"actual,omitempty"`
 	Note     string   `json:"note,omitempty"`
 	Subjects []string `json:"subjects"`
 	At       float64  `json:"at"`
 }
 
+// Kinds are the causes Nightjar names.
 var Kinds = []string{"memory", "disk", "hardware", "restart", "crash", "network", "change", "overload", "check", "first"}
 
+// habit is how a learned cause reads: "plex going down has usually been a full disk".
 var habit = map[string]string{
 	"memory": "memory running out", "disk": "a full disk", "hardware": "a hardware fault", "restart": "the machine restarting",
 	"crash": "a crashed service or container", "network": "the network", "change": "a change made just before", "overload": "an overloaded processor",
 }
 
+// Learned is, per subject, how much the owner's feedback counts for each kind of cause.
 type Learned map[string]map[string]int
 
+// Learn tallies feedback: a confirmed cause counts two for its subjects, a rejected one two
+// against, and a cause the owner named instead two for.
 func Learn(all []Feedback) Learned {
 	l := Learned{}
 	bump := func(subject, kind string, n int) {
@@ -56,6 +63,7 @@ func Learn(all []Feedback) Learned {
 	return l
 }
 
+// Validate tidies feedback from the dashboard.
 func (f *Feedback) Validate() error {
 	f.Note = strings.TrimSpace(f.Note)
 	if f.Verdict != "right" && f.Verdict != "wrong" {
@@ -73,6 +81,7 @@ func (f *Feedback) Validate() error {
 	return nil
 }
 
+// Subjects is what an incident affected, as feedback keeps it.
 func (inc Incident) Subjects() []string {
 	out := []string{}
 	for _, a := range inc.Affected {
@@ -83,6 +92,7 @@ func (inc Incident) Subjects() []string {
 	return out
 }
 
+// Notice is an incident as visitors to the status page read it.
 type Notice struct {
 	ID        int64    `json:"id"`
 	Title     string   `json:"title"`
@@ -93,6 +103,7 @@ type Notice struct {
 	Updated   float64  `json:"updated,omitempty"`
 }
 
+// Validate tidies a notice from the dashboard.
 func (n *Notice) Validate() error {
 	n.Title, n.Text = strings.TrimSpace(n.Title), strings.TrimSpace(n.Text)
 	if n.Title == "" || len(n.Title) > 120 {
@@ -104,12 +115,15 @@ func (n *Notice) Validate() error {
 	return nil
 }
 
+// plain is a cause in words for visitors, without anything internal.
 var plain = map[string]string{
 	"memory": "the server ran out of memory", "disk": "a disk on the server filled up", "hardware": "a hardware fault",
 	"restart": "the server restarted", "crash": "a service on the server crashed", "network": "a network problem",
 	"change": "a change made to the server", "overload": "the server was overloaded",
 }
 
+// Draft words an incident for the status page: affected checks that are on the page, duration,
+// cause in plain terms and whether it is over. It is false if nothing on the page was affected.
 func Draft(inc Incident, public map[string]string, now float64) (Notice, bool) {
 	var names []string
 	for _, a := range inc.Affected {
@@ -162,6 +176,7 @@ func Draft(inc Incident, public map[string]string, now float64) (Notice, bool) {
 	return n, true
 }
 
+// words is a length of time for visitors: "7 minutes", "1 hour and 12 minutes".
 func words(seconds float64) string {
 	m := int(math.Round(seconds / 60))
 	plural := func(n int, w string) string {
@@ -181,6 +196,7 @@ func words(seconds float64) string {
 	return plural(m/60, "hour") + " and " + plural(m%60, "minute")
 }
 
+// Feedback and notices are kept in the store's meta table, keyed by incident.
 const (
 	feedbackKey = "incidents.feedback"
 	noticesKey  = "incidents.notices"
@@ -188,6 +204,7 @@ const (
 
 func load[T any](store *storage.Store, key string) (map[int64]T, error) {
 	out := map[int64]T{}
+	// A failed read is not an empty list: keep would write back only its own entry.
 	raw, err := store.MetaValue(key)
 	if err != nil {
 		return out, err
@@ -200,6 +217,7 @@ func load[T any](store *storage.Store, key string) (map[int64]T, error) {
 	return out, nil
 }
 
+// keeping serializes keep: each save rewrites every entry, so concurrent saves would lose one.
 var keeping sync.Mutex
 
 func keep[T any](store *storage.Store, key string, id int64, v *T) error {
@@ -207,6 +225,7 @@ func keep[T any](store *storage.Store, key string, id int64, v *T) error {
 	defer keeping.Unlock()
 	all, err := load[T](store, key)
 	if err != nil {
+		// Writing back only what could be read would wipe the other entries.
 		return err
 	}
 	if v == nil {
@@ -221,24 +240,29 @@ func keep[T any](store *storage.Store, key string, id int64, v *T) error {
 	return store.SetMeta(key, string(data))
 }
 
+// AllFeedback is every incident's feedback, by incident.
 func AllFeedback(store *storage.Store) map[int64]Feedback {
 	all, _ := load[Feedback](store, feedbackKey)
 	return all
 }
 
+// SetFeedback keeps (or, with nil, drops) an incident's feedback.
 func SetFeedback(store *storage.Store, id int64, f *Feedback) error {
 	return keep(store, feedbackKey, id, f)
 }
 
+// LearnedFrom is what the stored feedback teaches.
 func LearnedFrom(store *storage.Store) Learned {
 	return Learn(slices.Collect(maps.Values(AllFeedback(store))))
 }
 
+// AllNotices is every incident's status page notice, by incident.
 func AllNotices(store *storage.Store) map[int64]Notice {
 	all, _ := load[Notice](store, noticesKey)
 	return all
 }
 
+// SetNotice keeps (or, with nil, drops) an incident's notice.
 func SetNotice(store *storage.Store, id int64, n *Notice) error {
 	return keep(store, noticesKey, id, n)
 }

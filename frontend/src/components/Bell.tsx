@@ -10,6 +10,8 @@ import { useNow } from '../hooks/useNow';
 import { AREA_SHORT, delivery, linkFor, plain } from './notifications';
 import { useToast } from './Toasts';
 
+// Header bell: unread count and a panel of the latest notifications.
+
 const GLYPH: Record<Severity, string> = { critical: 'M8 8l8 8M16 8l-8 8', warning: 'M12 7v6M12 16.5v.5', ok: 'M7.5 12.5l3 3 6-6.5', info: 'M12 11v5.5M12 7.5v.5' };
 
 export const SeverityIcon = ({ severity }: { severity: Severity }) => (
@@ -53,6 +55,7 @@ export function Bell() {
   const [items, setItems] = useState<Notification[]>();
   const [ringing, setRinging] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  // Not modal: focus moves to the panel on open and back to the bell on close.
   const panel = useRef<HTMLDivElement>(null);
   useDialog(panel, open, { modal: false, focus: 'self' });
   const seen = useRef<number>();
@@ -61,8 +64,11 @@ export function Bell() {
   const navigate = useNavigate();
   const now = useNow(30000);
   const counts = summary?.counts;
+  // Read state is shared with the admin, so viewers don't mark anything.
   const canEdit = useCanEdit();
 
+  // The stop timer lives in a ref because counts change on every refresh and cleanup would cancel
+  // it.
   useEffect(() => {
     if (!counts) return;
     const before = seen.current;
@@ -105,6 +111,7 @@ export function Bell() {
     if (!n.read && canEdit) api.markRead([n.id]).then(refresh, () => undefined);
     go(linkFor(n));
   };
+  // Mark read only once the server has them, or they come back unread.
   const readAll = async () => {
     try {
       await api.markRead();

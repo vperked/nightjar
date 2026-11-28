@@ -19,6 +19,8 @@ export function Section({ label, aside, children }: { label: string; aside?: Rea
 
 const WORD: Record<ServiceStatus, string> = { up: 'Up', down: 'Down', unknown: 'Pending', paused: 'Paused', maintenance: 'Maintenance' };
 
+// State is a square mark plus a word, so colour never carries the status alone. It flashes once
+// when the status changes on screen.
 export function State({ status }: { status: ServiceStatus }) {
   const last = useRef(status);
   const [changes, setChanges] = useState(0);
@@ -27,6 +29,7 @@ export function State({ status }: { status: ServiceStatus }) {
     last.current = status;
     setChanges((n) => n + 1);
   }, [status]);
+  // A new key per change remounts the mark, restarting its flash.
   return (
     <span key={changes} className={`state ${status}${changes ? ' changed' : ''}`}>
       {WORD[status]}
@@ -34,6 +37,7 @@ export function State({ status }: { status: ServiceStatus }) {
   );
 }
 
+// Ticks shows the last `slots` checks, oldest on the left, padded with empty slots.
 export function Ticks({ beats, slots = 40, tall = false }: { beats: Beat[]; slots?: number; tall?: boolean }) {
   const recent = beats.slice(-slots);
   const fails = recent.filter((b) => !b.up).length;
@@ -64,6 +68,8 @@ export function Bar({ percent, label }: { percent: number; label: string }) {
   );
 }
 
+// slide moves a highlight (thumb) under element `on` inside box, gliding unless asked to jump.
+// It works in offsets, so the box may scroll.
 function slide(thumb: HTMLElement | null, on: HTMLElement | null | undefined, jump: boolean) {
   if (!thumb) return;
   if (!on) {
@@ -75,11 +81,13 @@ function slide(thumb: HTMLElement | null, on: HTMLElement | null | undefined, ju
   thumb.style.width = `${on.offsetWidth}px`;
   thumb.style.transform = `translateX(${on.offsetLeft}px)`;
   if (jump) {
-    void thumb.offsetWidth;
+    void thumb.offsetWidth; // apply the jump before re-enabling the glide
     thumb.style.transition = '';
   }
 }
 
+// onResize calls fn when el's size changes, skipping the observer's first report, which would cut
+// short a glide that has just begun.
 function onResize(el: HTMLElement, fn: () => void): () => void {
   if (typeof ResizeObserver === 'undefined') return () => undefined;
   let size = '';
@@ -92,6 +100,8 @@ function onResize(el: HTMLElement, fn: () => void): () => void {
   return () => ro.disconnect();
 }
 
+// useSlide keeps a thumb under a group's chosen item (found by `selector`), gliding on each change
+// and jumping when the group itself resizes.
 function useSlide<E extends HTMLElement>(selector: string, deps: readonly unknown[]) {
   const box = useRef<E>(null);
   const thumb = useRef<HTMLSpanElement>(null);
@@ -99,7 +109,6 @@ function useSlide<E extends HTMLElement>(selector: string, deps: readonly unknow
   useLayoutEffect(() => {
     slide(thumb.current, box.current?.querySelector<HTMLElement>(selector), !placed.current);
     placed.current = true;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   useEffect(() => {
     const el = box.current;
@@ -122,6 +131,7 @@ export function Seg<T extends string | number>({ options, value, onChange, label
   );
 }
 
+// DemoBanner marks pages showing demo data instead of a real backend.
 export function DemoBanner() {
   if (!isDemo()) return null;
   return (
@@ -131,6 +141,8 @@ export function DemoBanner() {
   );
 }
 
+// SubTabs switches between pages that share one nav tab. Each page creates a new element, so the
+// underline's last position is kept here by group, letting it glide on the next page.
 const lastTab = new Map<string, { left: number; width: number }>();
 
 export function SubTabs({ label, items, current }: { label: string; items: { to: string; label: string }[]; current: string }) {
@@ -172,6 +184,7 @@ export function SubTabs({ label, items, current }: { label: string; items: { to:
   );
 }
 
+// ServersTabs switches between the servers and their analytics.
 export function ServersTabs({ current }: { current: '/servers' | '/servers/analytics' }) {
   return (
     <SubTabs
@@ -185,6 +198,7 @@ export function ServersTabs({ current }: { current: '/servers' | '/servers/analy
   );
 }
 
+// Switch is an on/off switch with a word beside it: On/Off, or custom text such as Auto.
 export function Switch({ on, label, title = label, disabled, text, onChange }: { on: boolean; label: string; title?: string; disabled?: boolean; text?: ReactNode; onChange: (on: boolean) => void }) {
   return (
     <label className={`switch ${disabled ? 'disabled' : ''}`} title={title}>
@@ -195,6 +209,7 @@ export function Switch({ on, label, title = label, disabled, text, onChange }: {
   );
 }
 
+// NetworkTabs switches between the live network meter, the firewall and Tailscale.
 export function NetworkTabs({ current }: { current: '/network' | '/network/firewall' | '/network/tailscale' }) {
   return (
     <SubTabs
@@ -209,6 +224,7 @@ export function NetworkTabs({ current }: { current: '/network' | '/network/firew
   );
 }
 
+// MediaTabs joins Plex, qBittorrent and the media cleanup under one Media tab, for those watched.
 export function MediaTabs({ current }: { current: '/plex' | '/qbittorrent' | '/plex/cleanup' }) {
   const config = useConfig();
   const items = [
@@ -220,6 +236,7 @@ export function MediaTabs({ current }: { current: '/plex' | '/qbittorrent' | '/p
   return <SubTabs label="Media" current={current} items={items} />;
 }
 
+// AppsTabs joins the app store and updates under one Apps tab.
 export function AppsTabs({ current }: { current: '/apps' | '/updates' }) {
   return (
     <SubTabs

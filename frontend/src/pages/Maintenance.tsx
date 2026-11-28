@@ -13,10 +13,14 @@ import { useNow } from '../hooks/useNow';
 import { usePoll } from '../hooks/usePoll';
 import { IncidentsTabs } from './Incidents';
 
+// Planned downtime. While a window is on, the checks it covers don't run: no alerts, no repairs and
+// no uptime impact. A window over everything also holds back every other alert.
+
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const stamp = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
+// local converts a unix time to a datetime-local input's value, and back.
 const local = (ts?: number) => {
   if (!ts) return '';
   const d = new Date(ts * 1000);
@@ -40,6 +44,7 @@ function blank(): MaintenanceWindow {
 function WindowForm({ initial, onDone }: { initial: MaintenanceWindow; onDone: (saved: boolean) => void }) {
   const [w, setW] = useState(initial);
   const [error, setError] = useState('');
+  // While a save is in flight a second submit does nothing, so one click adds one window.
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const checks = useServices().data?.services.map((s) => s.name) ?? [];
@@ -215,6 +220,7 @@ export function MaintenancePage() {
       </div>
       {canEdit && editing && (
         <WindowForm
+          // Keyed so Edit on another window restarts the form, which holds its own copy.
           key={editing.id || 'new'}
           initial={editing}
           onDone={(saved) => {

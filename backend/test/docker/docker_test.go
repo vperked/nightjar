@@ -12,6 +12,7 @@ import (
 	"nightjar/internal/docker"
 )
 
+// engine serves the bits of Docker's API the client uses, from a socket in a temporary folder.
 func engine(t *testing.T, containers map[string]map[string]any) (*docker.Client, *[]string) {
 	t.Helper()
 	socket := filepath.Join(t.TempDir(), "docker.sock")

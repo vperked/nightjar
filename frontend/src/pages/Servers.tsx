@@ -24,6 +24,10 @@ import { Readout } from './Overview';
 import { DriveRow } from './overview/Drives';
 import { BulkBar, BulkFirewall, BulkResults, useBulk } from './servers/Bulk';
 
+// Other servers, watched through the small agent installed on each. Whether something merely
+// answers (a router's page, a port, a ping) is an uptime check under Services; a check can name its
+// server, and that server's page lists it. The dashboard does the asking; servers never reach it.
+
 const series = (h: HostPoint[], pick: (p: HostPoint) => number | null): Point[] => h.map((p) => ({ t: p.t, v: pick(p) }));
 const deg = (v: number) => `${Math.round(v)}°`;
 const pct = (v: number) => `${Math.round(v)}%`;
@@ -32,11 +36,13 @@ function osLine(r: RemoteReadings): string {
   return `${r.system.platform_version || r.system.platform} · up ${formatUptime(r.system.uptime_seconds)}`;
 }
 
+// hottestDrive is the warmest drive that reported a temperature.
 function hottestDrive(r: RemoteReadings): number | undefined {
   const temps = r.drives.map((d) => d.temperature).filter((t): t is number => t !== undefined);
   return temps.length ? Math.max(...temps) : undefined;
 }
 
+// Metric is one of a server card's three headline numbers, with its last ten minutes underneath.
 function Metric({
   label,
   value,
@@ -80,12 +86,15 @@ interface Kept {
   step: number;
 }
 
+// useStored reads a server's stored minutes for ranges past the live hour; undefined while loading.
 function useStored(id: string, range: AnalyticsRangeName): Kept | undefined {
   const fetchRange = useCallback(() => (range === '1h' ? Promise.resolve(null) : api.hostAnalytics(id, range)), [id, range]);
   const { data, stale } = usePoll(fetchRange, 60000, true, `host-range:${id}:${range}`);
+  // Points from the previous range aren't this one's: stay loading until the new range answers.
   return range === '1h' || !data || stale ? undefined : { points: data.host.points ?? [], step: data.step };
 }
 
+// stored is one metric of the kept points, with a gap where buckets are missing.
 const stored = (kept: Kept | undefined, pick: (p: AnalyticsPoint) => number | null): Point[] =>
   kept
     ? withGaps(
@@ -103,8 +112,10 @@ function RangeBar({ range, setRange }: { range: AnalyticsRangeName; setRange: (r
   );
 }
 
+// shownProblems leaves out "offline" when the page already says so with the error.
 const shownProblems = (h: RemoteHost) => (h.status === 'offline' ? h.problems.filter((p) => !p.startsWith('Offline')) : h.problems);
 
+// HostCard is one server in the list: a link to its page, or while choosing, a box to tick.
 function HostCard({ h, now, select }: { h: RemoteHost; now: number; select?: { on: boolean; toggle: () => void } }) {
   const r = h.readings;
   const problems = shownProblems(h);
@@ -194,10 +205,13 @@ function HostCard({ h, now, select }: { h: RemoteHost; now: number; select?: { o
 
 export function ServersPage() {
   const { data, error, refresh } = usePoll(api.hosts, 10000);
+  // A viewer gets neither adding nor choosing: every bulk action is a change.
   const canEdit = useCanEdit();
   const [adding, setAdding] = useState(false);
+  // selected is the servers ticked while choosing; null when not choosing.
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const bulk = useBulk(refresh);
+  // firewalling is whether the panel picking rules for every selected server's firewall is open.
   const [firewalling, setFirewalling] = useState(false);
   const now = useNow(10000);
   useEffect(() => {
@@ -208,6 +222,7 @@ export function ServersPage() {
   }, [selected, bulk.busy]);
   if (!data) return error ? <main className="alert">{error.message}</main> : <Skeleton kind="dashboard" />;
   const down = data.hosts.filter((h) => h.status === 'offline').length;
+  // Selections only hold servers that are still watched.
   const picked = selected ? data.hosts.filter((h) => selected.has(h.id)) : [];
   const allPicked = picked.length === data.hosts.length;
   const toggle = (id: string) =>
@@ -315,6 +330,7 @@ export function ServersPage() {
   );
 }
 
+// Command is a shell command with a copy button.
 function Command({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const code = useRef<HTMLElement>(null);
@@ -324,6 +340,7 @@ function Command({ text }: { text: string }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
+      // Plain http has no clipboard access: select the text so Ctrl+C copies it.
       const range = document.createRange();
       if (code.current) range.selectNodeContents(code.current);
       window.getSelection()?.removeAllRanges();
@@ -340,6 +357,7 @@ function Command({ text }: { text: string }) {
   );
 }
 
+// hostPart is the host name and port in what was typed as the address.
 function hostPart(address: string): { host: string; port: string } {
   const bare = address
     .trim()
@@ -361,7 +379,9 @@ function AddServerSheet({ port, builds, onClose, onAdded }: { port: number; buil
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // hostKey is the server's host key, waiting to be checked before the password goes to it.
   const [hostKey, setHostKey] = useState('');
+  // A key shown for one login is not the one to confirm for another.
   useEffect(() => setHostKey(''), [login, address]);
 
   useEffect(() => {
@@ -380,6 +400,7 @@ function AddServerSheet({ port, builds, onClose, onAdded }: { port: number; buil
   const where = hostPart(address);
   const file = build ? build.file : `nightjar-agent-linux-${arch}`;
   const flags = `${where.port && Number(where.port) !== port ? ` -listen :${where.port}` : ''}${https ? '' : ' -tls=false'}`;
+  // An address typed without a scheme gets the one the agent will serve.
   const agentAddress = /^https?:\/\//.test(address.trim()) ? address.trim() : `${https ? 'https' : 'http'}://${address.trim()}`;
 
   const connect = async (trusted = '') => {
@@ -562,8 +583,11 @@ function EditServer({ h, onSaved, onRemoved }: { h: RemoteHost; onSaved: () => v
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState('');
+  // move is the command that reinstalls a plain-HTTP agent for HTTPS, on a token made for the move.
   const [move, setMove] = useState('');
   const plain = h.kind === 'agent' && h.address.startsWith('http://');
+  // A plain agent's token has crossed the network and over HTTPS it is also the key, so the move to
+  // HTTPS takes a new one; the dashboard refuses the old.
   const toHTTPS = async () => {
     setError('');
     try {
@@ -683,6 +707,7 @@ function EditServer({ h, onSaved, onRemoved }: { h: RemoteHost; onSaved: () => v
   );
 }
 
+// sshTarget is where an SSH login connects when no host of its own is given: the server's address.
 function sshTarget(h: RemoteHost): string {
   try {
     return new URL(h.address).hostname;
@@ -691,6 +716,8 @@ function sshTarget(h: RemoteHost): string {
   }
 }
 
+// ReinstallNow puts this dashboard's build on a server whose agent can't update itself, over its
+// SSH login; without one it says where to set that up.
 function ReinstallNow({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
   const notify = useToast();
   const [busy, setBusy] = useState(false);
@@ -714,6 +741,7 @@ function ReinstallNow({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
   );
 }
 
+// AGENT_UPDATE says how keeping an agent on this dashboard's build is going.
 const AGENT_UPDATE: Record<AgentUpdate['state'], string> = { current: 'up to date', updating: 'updating…', updated: 'updated', failed: 'update failed', manual: 'reinstall to auto-update' };
 
 const NEW_KEY = '\u0000new';
@@ -721,8 +749,12 @@ const OWN_KEY = '\u0000own';
 
 const SSH_DONE: Record<SSHAction, string> = { test: 'Logged in', 'restart-agent': 'Agent restarted', 'reinstall-agent': 'Agent reinstalled', reboot: 'Rebooting' };
 
+// KeyPlace is how a login's key gets onto the server: already there, added by Nightjar logging in
+// once with the password, or added by hand.
 type KeyPlace = 'there' | 'password' | 'self';
 
+// Login is an SSH login as typed: key path, user, port, a host if it differs from the server's
+// address, and how its key gets onto the server.
 interface Login {
   key: string;
   user: string;
@@ -734,8 +766,14 @@ interface Login {
 
 const loginOf = (h?: RemoteHost): Login => ({ key: h?.ssh?.key ?? '', user: h?.ssh?.user ?? 'root', port: String(h?.ssh?.port ?? 22), host: h?.ssh?.host ?? '', place: 'there', password: '' });
 
+// loginReady says whether a login can be saved: a key chosen, and the password when Nightjar adds
+// it.
 const loginReady = (l: Login, keyReady: boolean) => keyReady && (l.place !== 'password' || !!l.password);
 
+// placeKey adds the login's key on the server first when a password was given; the password is
+// used for that login only and kept nowhere. It throws when the server refuses, and throws the
+// ApiError with its hostKey until the server's host key is confirmed. trusted is the host key
+// someone just checked; it is kept before the password goes.
 async function placeKey(l: Login, where: { id?: string; target?: string }, trusted = '') {
   if (l.place !== 'password') return;
   const login = { ...sshBody(l), host: l.host.trim() || where.target?.trim() || undefined };
@@ -748,6 +786,8 @@ async function placeKey(l: Login, where: { id?: string; target?: string }, trust
   }
 }
 
+// HostKeyCheck shows the host key a server presents before the password goes to it; the key is
+// kept and added only once it matches the key on the server itself.
 function HostKeyCheck({ hostKey, serverName, busy, onConfirm, onCancel }: { hostKey: string; serverName: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   const kind = hostKey.split(' ')[0].toLowerCase();
   return (
@@ -768,8 +808,11 @@ function HostKeyCheck({ hostKey, serverName, busy, onConfirm, onCancel }: { host
   );
 }
 
+// saveLabel names what saving a login does.
 const saveLabel = (l: Login, busy: boolean) => (busy ? (l.place === 'password' ? 'Adding the key…' : 'Logging in…') : l.place === 'password' ? 'Add key, save and test' : 'Save and test');
 
+// SSHLoginFields picks a key (on this machine, pasted, or new), user, port and host to log in with,
+// and how the key gets onto the server.
 function SSHLoginFields({
   login,
   onChange,
@@ -780,11 +823,15 @@ function SSHLoginFields({
   onReady,
 }: {
   login: Login;
+  // onChange takes an update to the latest login, as a state setter does, so changes made after a
+  // request returns keep what was typed meanwhile.
   onChange: (update: (l: Login) => Login) => void;
   serverName: string;
   hostLabel?: string;
   hostPlaceholder?: string;
+  // showHost is false where the host is asked for elsewhere.
   showHost?: boolean;
+  // onReady says whether a usable key is chosen.
   onReady: (ready: boolean) => void;
 }) {
   const notify = useToast();
@@ -804,11 +851,12 @@ function SSHLoginFields({
       },
       (err) => setError(errorText(err)),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Only once: the keys on this machine don't change while the form is open.
   }, []);
   const chosen = keys?.find((k) => k.path === login.key);
   useEffect(() => onReady(!!chosen), [chosen, onReady]);
 
+  // A key just made or added is on no server yet, so it is put there with the password.
   const added = (k: SSHKey, title: string, body: string) => {
     setKeys((ks) => [k, ...(ks ?? [])]);
     set({ key: k.path, place: 'password' });
@@ -961,6 +1009,8 @@ function SSHLoginFields({
 
 const sshBody = (l: Login) => ({ key: l.key, user: l.user.trim(), port: Number(l.port) || 22, host: l.host.trim() || undefined });
 
+// LoginStatus says whether a server's saved login works, from its last use, and which host key it
+// trusts.
 function LoginStatus({ h, busy }: { h: RemoteHost; busy: boolean }) {
   const now = useNow(30000);
   const c = h.ssh_check;
@@ -1002,8 +1052,11 @@ function LoginStatus({ h, busy }: { h: RemoteHost; busy: boolean }) {
   );
 }
 
+// SSHAccess is the way in when the agent can't help: a login Nightjar keeps for the server, used to
+// test, restart the agent or reboot. A server watched through SSH alone always has one.
 function SSHAccess({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
   const notify = useToast();
+  // A viewer sees how the login stands, without testing, changing or using it.
   const canEdit = useCanEdit();
   const sshOnly = h.kind === 'ssh';
   const [editing, setEditing] = useState(false);
@@ -1014,7 +1067,9 @@ function SSHAccess({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
   const [result, setResult] = useState<{ action: SSHAction; ok: boolean; text: string } | null>(null);
   const [confirmReboot, setConfirmReboot] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
+  // hostKey is the server's host key, waiting to be checked before the password goes to it.
   const [hostKey, setHostKey] = useState('');
+  // A key shown for one login is not the one to confirm for another.
   useEffect(() => setHostKey(''), [login]);
 
   const open = () => {
@@ -1065,6 +1120,7 @@ function SSHAccess({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
     setResult(null);
     try {
       const { output } = await api.runHostSSH(h.id, action);
+      // A test speaks through the status above; the others show what the server said.
       setResult(action === 'test' ? null : { action, ok: true, text: output });
       if (action !== 'test') notify({ tone: 'ok', title: `${SSH_DONE[action]} · ${h.name}` });
     } catch (err) {
@@ -1211,6 +1267,7 @@ function SSHAccess({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
   );
 }
 
+// ServicesOn are the uptime checks of things that run on this server.
 function ServicesOn({ h }: { h: RemoteHost }) {
   const { data } = useServices();
   const now = useNow(10000);
@@ -1252,6 +1309,8 @@ function ServicesOn({ h }: { h: RemoteHost }) {
   );
 }
 
+// SSHServerDetail is the page of a server watched through its SSH login alone: whether SSH answers,
+// its checks, and the login.
 function SSHServerDetail({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
   const navigate = useNavigate();
   const now = useNow(10000);
@@ -1296,6 +1355,7 @@ function Detail({ h, refresh }: { h: RemoteHost; refresh: () => void }) {
   const navigate = useNavigate();
   const notify = useToast();
   const now = useNow(10000);
+  // Its defense is managed through its agent; its firewall on the Firewall page.
   const toggleDefense = async (on: boolean) => {
     try {
       await api.setHostDefense(h.id, on);

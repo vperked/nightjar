@@ -5,6 +5,9 @@ import { plural } from '../format';
 import { usePoll } from '../hooks/usePoll';
 import { Section, Seg } from './ui';
 
+// Plex activity over recent days, from Nightjar's stream record and Plex's own watch history,
+// which also covers time when Nightjar wasn't running.
+
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hours = (h: number) => (h < 1 ? `${Math.round(h * 60)} min` : `${h.toFixed(h < 10 ? 1 : 0)} h`);
 const when = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -12,6 +15,7 @@ const when = (ts: number) => new Date(ts * 1000).toLocaleString(undefined, { wee
 function Ranked({ list, unit }: { list: PlexCount[]; unit: 'hours' | 'plays' }) {
   if (!list.length) return <p className="note plex-stats-none">Nothing yet.</p>;
   const value = (c: PlexCount) => (unit === 'hours' ? (c.hours ?? 0) : c.n);
+  // Rankings read top-down, so sort the biggest first.
   const ranked = [...list].sort((a, b) => value(b) - value(a));
   const most = Math.max(...ranked.map(value), 1e-9);
   return (
@@ -103,10 +107,12 @@ export function PlexStatsBody({ st }: { st: PlexStats }) {
   );
 }
 
+// PlexStatsSection is the Plex page's look back over the last week or month.
 export function PlexStatsSection() {
   const [days, setDays] = useState(7);
   const fetch = useCallback(() => api.plexStats(days), [days]);
   const { data, error, stale } = usePoll(fetch, 60000, true, `plex-stats:${days}`);
+  // Avoid showing the other range's numbers under this range's label until it answers.
   const st = stale ? undefined : data?.stats;
   return (
     <Section
